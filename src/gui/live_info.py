@@ -42,15 +42,27 @@ def _pick(*values):
     return None
 
 
+def _pick_num(*values):
+    """First numeric field that is present; explicit zero is a real value."""
+    for v in values:
+        if v is None or v == "":
+            continue
+        return v
+    return None
+
+
 def _avatar_url(value) -> str | None:
     """TikTok avatar objects may carry an empty url_list; never index it blind."""
     if isinstance(value, dict):
         urls = value.get("url_list") or []
-        if urls:
-            return urls[0]
-        return value.get("url")
+        if isinstance(urls, list):
+            for url in urls:
+                if isinstance(url, str) and url.strip():
+                    return url
+        url = value.get("url")
+        return url if isinstance(url, str) and url.strip() else None
     if isinstance(value, str):
-        return value
+        return value or None
     return None
 
 
@@ -88,12 +100,12 @@ def parse_room_payload(data: dict, room_id: str | None = None) -> LiveInfo:
         )
         info.nickname = _pick(owner.get("nickname"), owner.get("display_id"))
         info.title = _pick(room.get("title"), room.get("live_title"), room.get("desc"))
-        info.viewers = _int(_pick(
+        info.viewers = _int(_pick_num(
             stats.get("user_count"), stats.get("viewer_count"),
             room.get("user_count"), room.get("viewer_count"),
             room.get("audience_count"),
         ))
-        info.likes = _int(_pick(stats.get("like_count"), room.get("like_count")))
+        info.likes = _int(_pick_num(stats.get("like_count"), room.get("like_count")))
         info.avatar_url = _pick(
             _avatar_url(owner.get("avatar_large")),
             _avatar_url(owner.get("avatar_medium")),
@@ -165,7 +177,10 @@ class LiveInfoFetcher:
 
         # Short links without @ still need the network to resolve them.
         if re.search(r"(?:https?://)?(?:vm|vt)\.tiktok\.com/[^\s]+", v, re.IGNORECASE):
-            return {"username": "", "url": v if v.startswith("http") else "https://" + v}
+            return {
+                "username": "",
+                "url": v if re.match(r"^https?://", v, re.IGNORECASE) else "https://" + v,
+            }
 
         # Fallback: legacy behaviour (strip query/path fragments).
         return {"username": re.split(r"[/?#\s]", v.lstrip("@"))[0], "url": ""}

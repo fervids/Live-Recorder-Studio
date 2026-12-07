@@ -9,6 +9,7 @@ Wraps the same TikTok webcast APIs as the CLI recorder but:
 from __future__ import annotations
 
 import inspect
+import os
 import random
 import re
 import shutil
@@ -194,14 +195,36 @@ def _is_ssl_error(ex) -> bool:
     return False
 
 
+def _non_transient_request_errors() -> tuple[type[BaseException], ...]:
+    """Permanent Requests errors that must never enter transport retries."""
+    try:
+        import requests.exceptions as request_errors
+    except Exception:
+        return ()
+    names = (
+        "HTTPError", "InvalidURL", "InvalidSchema", "MissingSchema",
+        "InvalidHeader", "TooManyRedirects", "RetryError",
+    )
+    return tuple(
+        cls
+        for name in names
+        if isinstance((cls := getattr(request_errors, name, None)), type)
+        and issubclass(cls, BaseException)
+    )
+
+
 def _is_retryable_network_error(ex) -> bool:
     """True for transient transport/TLS failures that warrant a reconnect.
 
     Deliberately broad on the *chain* (urllib3 wraps raw ssl errors) but narrow
     on plain text: only OSError-like failures with connection/TLS text qualify,
-    so a genuine application error with the word "ssl" stays fatal.
+    so a genuine application error with the word "ssl" stays fatal. Permanent
+    Requests errors are rejected before inspecting chained transport context.
     """
     if ex is None:
+        return False
+    non_transient = _non_transient_request_errors()
+    if non_transient and isinstance(ex, non_transient):
         return False
     types = _network_error_types()
     for item in _exception_chain(ex):
@@ -536,6 +559,7 @@ class RecordingJob:
 
         self.stop_event = threading.Event()
         self._start_lock = threading.Lock()
+        self._api_lock = threading.Lock()
         self.thread: threading.Thread | None = None
         self.stats = RecordingStats(username=self.username, room_id=self.room_id)
         self._start_time: float = 0.0
@@ -611,6 +635,17 @@ class RecordingJob:
             extras.pop("default_timeout", None)
         return TikTokAPI(**kwargs, **extras)
 
+    def _set_api(self, api):
+        with self._api_lock:
+            old = getattr(self, "_api_client", None)
+            self._api_client = api
+            return old
+
+    def _clear_api(self, api) -> None:
+        with self._api_lock:
+            if getattr(self, "_api_client", None) is api:
+                self._api_client = None
+
     def _shutdown_api(self):
         """Interrupt pacing/backoff waits in the currently active API client.
 
@@ -618,7 +653,8 @@ class RecordingJob:
         thread to wake in-flight waits, without tearing down sockets that the
         recorder thread may still be using.
         """
-        api = getattr(self, "_api_client", None)
+        with self._api_lock:
+            api = getattr(self, "_api_client", None)
         if api is None:
             return
         try:
@@ -655,19 +691,36 @@ class RecordingJob:
         # into the capture path (the CLI recorder applies the same rule).
         user = _safe_user_component(user)
         stamp = time.strftime('%Y.%m.%d_%H-%M-%S', time.localtime())
-        filename = f"TK_{user}_{stamp}_flv.mp4"
+        root = Path(self.output_dir) if self.output_dir else Path(".")
         if self.output_dir:
-            root = Path(self.output_dir)
             root.mkdir(parents=True, exist_ok=True)
-            path = root / filename
-            # Two jobs started in the same second must never share a capture
-            # path; -c copy/ffmpeg -y would overwrite one of them.
-            suffix = 1
-            while path.exists():
-                path = root / f"TK_{user}_{stamp}_{suffix}_flv.mp4"
+        base = f"TK_{user}_{stamp}"
+        suffix = 0
+        while True:
+            extra = "" if suffix == 0 else f"_{suffix}"
+            filename = f"{base}{extra}_flv.mp4"
+            raw = root / filename
+            final = Path(_renamed(str(raw), ".mp4"))
+            honest = Path(_renamed(str(raw), ".flv"))
+            sidecar = final.with_suffix(".json")
+            thumbnail = final.with_suffix(".jpg")
+            artifacts = (raw, final, honest, sidecar, thumbnail)
+            if any(os.path.lexists(os.fspath(p)) or p.is_symlink() for p in artifacts):
                 suffix += 1
-            return str(path)
-        return filename
+                continue
+            # Reserve exclusively when possible. A failed reservation check
+            # falls back to the exclusive reservation in _record_stream; the
+            # full output checks above still prevent known collisions.
+            try:
+                fd = os.open(os.fspath(raw), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+            except FileExistsError:
+                suffix += 1
+                continue
+            except OSError:
+                # Do not silently pick an existing output on permission errors.
+                raise
+            return str(raw) if self.output_dir else filename
 
     # -- public ----------------------------------------------------------
     def start(self):
@@ -679,18 +732,22 @@ class RecordingJob:
             self.stop_event.clear()
             self._finished_sent = False
             self._last_push = 0.0
-            self._api_client = None
+            with self._api_lock:
+                self._api_client = None
             fresh = RecordingStats(username=self.username, room_id=self.room_id)
             self.stats.__dict__.update(fresh.__dict__)
             self.thread = threading.Thread(target=self._run, daemon=True, name=f"rec-{self.username or self.room_id}")
+            # Start before releasing the same lock request_stop() uses, so a
+            # concurrent stop cannot be erased or land in a pre-start gap.
             self.thread.start()
 
     def request_stop(self) -> bool:
         """Ask the job to stop. Returns True when a stop was actually requested."""
-        running = self.is_running()
-        # Set the event unconditionally: a stop arriving in the small window
-        # before the worker becomes alive must still be recorded.
-        self.stop_event.set()
+        with self._start_lock:
+            running = self.is_running()
+            # Set the event unconditionally: a stop arriving in the small window
+            # before the worker becomes alive must still be recorded.
+            self.stop_event.set()
         if not running:
             return False
         # Wake the API's cooperative waits now; otherwise the recorder can stay
@@ -758,7 +815,8 @@ class RecordingJob:
             # The API is no longer used on any exit path: release its sessions,
             # not just its pacing event. request_stop() still uses the lighter
             # _shutdown_api() for cross-thread stop signalling.
-            self._close_api(getattr(self, "_api_client", None))
+            api = self._set_api(None)
+            self._close_api(api)
             # Every exit path must land on a terminal status and emit "finished",
             # otherwise the UI keeps believing the job is still running.
             if self.stats.status in ("starting", "recording", "stopping"):
@@ -810,90 +868,115 @@ class RecordingJob:
 
         if self.stop_event.is_set():
             return
-        api = self._api()
-        self._api_client = api
-
-        user = self.username or None
-        room_id = self.room_id
-        url = self.live_url or None
-
-        if url and not user and not room_id:
-            user, room_id = api.get_room_and_user_from_url(url)
-        if not user and room_id:
-            try:
-                user = api.get_user_from_room_id(room_id)
-            except Exception:
-                user = self.username or user
-        if not room_id and user:
-            room_id = api.get_room_id_from_user(user)
-
-        if not room_id:
-            raise UserLiveError("Could not resolve room — user may have never been live.")
-        if not user:
-            user = self.username or "unknown"
-
-        self.stats.username = user
-        self.stats.room_id = room_id
-
-        # direct connection for download if proxy was used for checks. The
-        # first client is superseded, so tear it down fully before dropping it.
-        if self.proxy:
-            try:
-                new_api = self._api(proxy_override=None)
-                old_api = api
-                self._close_api(old_api)
-                api = new_api
-                self._api_client = api
-            except Exception:
-                pass
-
-        # One resolver call replaces is_room_alive() + get_live_url_candidates()
-        # and their two separate room/info requests. Reuse fresh prefetched
-        # streams from an immediately preceding live check when available.
-        live_urls = []
-        used_prefetch = False
-        if (
-            self.prefetched_streams
-            and self.prefetched_at > 0
-            and (time.time() - self.prefetched_at) <= 30.0
-        ):
-            live_urls = [
-                s.get("url")
-                for s in self.prefetched_streams
-                if isinstance(s, dict) and s.get("url")
-            ]
-            used_prefetch = bool(live_urls)
-            self.prefetched_streams = None
-
-        if not live_urls:
-            alive, _payload, streams = api.resolve_stream(room_id, user=user)
-            if not alive:
-                raise UserLiveError(f"@{user} is not live right now.")
-            live_urls = [s.get("url") for s in streams if s.get("url")]
-        if not live_urls:
-            raise LiveNotFound("Unable to retrieve live stream URL.")
-        self.stats.live_url_total = len(live_urls)
-
-        output = self._build_output_path(user)
-        self.stats.output_file = output
-        if self.stop_event.is_set():
-            return
-        self._emit("log", message=f"Recording @{user} → {Path(output).name} (1/{len(live_urls)} streams)")
+        api = None
+        # Each automatic iteration owns a complete API session. Release any
+        # prior client before constructing its replacement.
+        previous = self._set_api(None)
+        self._close_api(previous)
         try:
-            self._record_stream(api, user, room_id, live_urls, output)
-        except LiveNotFound:
-            if not used_prefetch or self.stop_event.is_set():
-                raise
-            alive, _payload, streams = api.resolve_stream(room_id, user=user)
-            if not alive:
-                raise UserLiveError(f"@{user} is not live right now.")
-            fresh_urls = [s.get("url") for s in streams if s.get("url")]
-            if not fresh_urls:
-                raise
-            self.stats.live_url_total = len(fresh_urls)
+            api = self._api()
+            self._set_api(api)
+
+            user = self.username or None
+            room_id = self.room_id
+            url = self.live_url or None
+
+            if url and not user and not room_id:
+                user, room_id = api.get_room_and_user_from_url(url)
+            if not user and room_id:
+                try:
+                    user = api.get_user_from_room_id(room_id)
+                except Exception:
+                    user = self.username or user
+            if not room_id and user:
+                room_id = api.get_room_id_from_user(user)
+
+            if not room_id:
+                raise UserLiveError("Could not resolve room — user may have never been live.")
+            if not user:
+                user = self.username or "unknown"
+
+            self.stats.username = user
+            self.stats.room_id = room_id
+
+            # Direct connection for download if proxy was used for checks.
+            # Construct replacement first; only then close the old client.
+            if self.proxy:
+                try:
+                    new_api = self._api(proxy_override=None)
+                except Exception as exc:
+                    # Explicit fallback: use the already working proxy client,
+                    # never silently claim a direct connection was established.
+                    self._emit(
+                        "error",
+                        message=(
+                            "Direct download connection could not be created; "
+                            f"continuing with proxy ({type(exc).__name__})."
+                        ),
+                    )
+                else:
+                    self._close_api(api)
+                    api = new_api
+                    self._set_api(api)
+                    if self.stop_event.is_set():
+                        self._shutdown_api()
+                        return
+
+            if self.stop_event.is_set():
+                return
+
+            # One resolver call replaces is_room_alive() + get_live_url_candidates()
+            # and their two separate room/info requests. Reuse fresh prefetched
+            # streams from an immediately preceding live check when available.
+            live_urls = []
+            used_prefetch = False
+            if (
+                self.prefetched_streams
+                and self.prefetched_at > 0
+                and (time.time() - self.prefetched_at) <= 30.0
+            ):
+                live_urls = [
+                    s.get("url")
+                    for s in self.prefetched_streams
+                    if isinstance(s, dict) and s.get("url")
+                ]
+                used_prefetch = bool(live_urls)
+                self.prefetched_streams = None
+
+            if not live_urls:
+                if self.stop_event.is_set():
+                    return
+                alive, _payload, streams = api.resolve_stream(room_id, user=user)
+                if not alive:
+                    raise UserLiveError(f"@{user} is not live right now.")
+                live_urls = [s.get("url") for s in streams if s.get("url")]
+            if not live_urls:
+                raise LiveNotFound("Unable to retrieve live stream URL.")
+            self.stats.live_url_total = len(live_urls)
+
             output = self._build_output_path(user)
             self.stats.output_file = output
-            self._record_stream(api, user, room_id, fresh_urls, output)
+            if self.stop_event.is_set():
+                return
+            self._emit("log", message=f"Recording @{user} → {Path(output).name} (1/{len(live_urls)} streams)")
+            try:
+                self._record_stream(api, user, room_id, live_urls, output)
+            except LiveNotFound:
+                if not used_prefetch or self.stop_event.is_set():
+                    raise
+                alive, _payload, streams = api.resolve_stream(room_id, user=user)
+                if not alive:
+                    raise UserLiveError(f"@{user} is not live right now.")
+                fresh_urls = [s.get("url") for s in streams if isinstance(s, dict) and s.get("url")]
+                if not fresh_urls:
+                    raise
+                self.stats.live_url_total = len(fresh_urls)
+                output = self._build_output_path(user)
+                self.stats.output_file = output
+                self._record_stream(api, user, room_id, fresh_urls, output)
+        finally:
+            if api is not None:
+                self._close_api(api)
 
     def _record_stream(self, api, user, room_id, live_urls, output):
         _ensure_src_path()
@@ -1114,14 +1197,35 @@ class RecordingJob:
                 self._push_stats()
                 # A partial capture must not masquerade as a finished MP4: the
                 # recordings browser globs *.mp4 and would list it as completed.
+                raw = Path(output)
                 try:
-                    if Path(output).exists():
-                        honest = _renamed(output, ".flv")
-                        if honest != output:
-                            Path(output).rename(honest)
-                            self.stats.output_file = honest
-                except OSError:
-                    pass
+                    if raw.exists() or raw.is_symlink():
+                        honest = Path(_renamed(output, ".flv"))
+                        if honest != raw:
+                            raw.rename(honest)
+                            self.stats.output_file = str(honest)
+                except OSError as rename_error:
+                    # If an honestly named FLV cannot be produced, remove the
+                    # raw `_flv.mp4`; leaving it would list partial FLV as MP4.
+                    try:
+                        raw.unlink(missing_ok=True)
+                        self._emit(
+                            "log",
+                            message=f"Could not preserve raw FLV; removed {raw.name}: {rename_error}",
+                        )
+                    except OSError as cleanup_error:
+                        # Last resort: rename away from *.mp4 without claiming
+                        # it was preserved as .flv.
+                        try:
+                            quarantine = raw.with_name(raw.name + ".partial")
+                            raw.rename(quarantine)
+                            self.stats.output_file = str(quarantine)
+                        except OSError:
+                            pass
+                        self._emit(
+                            "error",
+                            message=f"Could not remove misnamed partial output {raw}: {cleanup_error}",
+                        )
                 return
 
             avc_config_changed = avc_config_changed or normalizer.avc_config_changed
@@ -1211,6 +1315,7 @@ class RecordingJob:
             else:
                 final, converted = self._convert(output)
             self.stats.output_file = final
+            stopped = stopped or self.stop_event.is_set() or abort_job
             if converted:
                 self.stats.status = "stopped" if stopped else "done"
                 self.stats.message = (
@@ -1340,22 +1445,71 @@ class RecordingJob:
                 self._emit("log", message=f"ffmpeg conversion notes: {stderr.strip()[:400]}")
             if validate and not self._decode_ok(out_mp4):
                 raise RuntimeError("converted MP4 failed decode validation")
+            source = Path(output)
+            raw_flv = Path(_renamed(output, ".flv"))
             try:
-                Path(output).unlink(missing_ok=True)
-            except Exception:
-                pass
+                source.unlink(missing_ok=True)
+            except OSError as unlink_error:
+                # Conversion succeeded, but raw `_flv.mp4` must not remain
+                # listed as a second completed MP4. Preserve it honestly as
+                # FLV; if that also fails, at least move it out of *.mp4.
+                renamed = False
+                try:
+                    if source.exists():
+                        source.rename(raw_flv)
+                        renamed = True
+                except OSError:
+                    try:
+                        if source.exists():
+                            source.rename(source.with_name(source.name + ".partial"))
+                            renamed = True
+                    except OSError:
+                        pass
+                if source.exists() and not renamed:
+                    self._emit(
+                        "error",
+                        message=f"Raw capture could not be renamed or removed: {source}",
+                    )
+                self._emit(
+                    "log",
+                    message=f"Raw capture removal failed; converted MP4 exists: {unlink_error}",
+                )
             return out_mp4, True
         except Exception as e:
             raw_path = output
             raw_flv = _renamed(output, ".flv")
-            if raw_flv != output and Path(output).exists():
+            source = Path(output)
+            if raw_flv != output and source.exists():
                 try:
-                    Path(output).rename(raw_flv)
+                    source.rename(raw_flv)
                     raw_path = raw_flv
+                except OSError as rename_error:
+                    # Never leave raw FLV bytes under a `_flv.mp4` name.
+                    try:
+                        source.unlink(missing_ok=True)
+                    except OSError as cleanup_error:
+                        try:
+                            quarantine = source.with_name(source.name + ".partial")
+                            source.rename(quarantine)
+                            raw_path = str(quarantine)
+                        except OSError:
+                            pass
+                        self._emit(
+                            "error",
+                            message=f"Could not clean misnamed raw capture {source}: {cleanup_error}",
+                        )
+                    self._emit(
+                        "log",
+                        message=f"Could not preserve raw FLV rename; cleanup attempted: {rename_error}",
+                    )
+            elif source.exists():
+                try:
+                    source.unlink(missing_ok=True)
                 except OSError:
                     pass
             # Decode validation failures land here too: in every failure case
-            # the raw capture is kept, but no finished-looking MP4 may remain.
+            # the raw capture is kept honestly when possible, but no
+            # finished-looking MP4 may remain.
             _discard_partial_outputs(out_mp4)
             self._emit("error", message=f"ffmpeg conversion failed — kept raw capture: {e}")
             return raw_path, False
@@ -1392,16 +1546,28 @@ class RecordingJob:
             )
             return
 
+        # A stop may have arrived while we were waiting for the shared slot.
+        if self.stop_event.is_set():
+            telegram_mod.release_upload_slot()
+            self._emit("log", message="Telegram upload skipped: stopping.")
+            return
+
         outcome = {}
 
         def _worker():
             try:
+                if self.stop_event.is_set():
+                    outcome["cancelled"] = True
+                    return
                 outcome["ok"] = _do_telegram_upload(file_path)
             except Exception as e:
                 outcome["error"] = e
 
         self._emit("log", message="Uploading to Telegram…")
         try:
+            if self.stop_event.is_set():
+                self._emit("log", message="Telegram upload skipped: stopping.")
+                return
             worker = threading.Thread(target=_worker, daemon=True, name="telegram-upload")
             worker.start()
             worker.join(limit)

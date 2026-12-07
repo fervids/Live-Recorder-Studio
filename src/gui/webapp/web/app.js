@@ -661,19 +661,28 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
       { signal: controller.signal });
     // A newer tile/quality click (or a stop) superseded this request.
     if (gen !== state.heroToken || state.heroController !== controller) return;
-    if (res.error) throw new Error(res.error);
+    if (res?.error) throw new Error(res.error);
+    if (!res || typeof res.mode !== "string" || typeof res.url !== "string" || !res.url) {
+      throw new Error("Invalid preview response");
+    }
     if (res.mode === "flv") startFlv(res.url, retries);
-    else startHls(res.url, retries);
+    else if (res.mode === "hls") startHls(res.url, retries);
+    else throw new Error("Unsupported preview mode");
     $("#heroHint").textContent = `${res.quality || "Auto"} · ${res.mode.toUpperCase()} · ${state.audioEnabled ? "audio on" : "muted"}`;
     if (res.qualities) renderQualities(res.qualities, quality);
   } catch (e) {
     if (e?.name === "AbortError" || gen !== state.heroToken || state.heroController !== controller) return;
+    // A synchronous failure after startFlv/startHls may have created a partial
+    // stream; always tear it down before presenting no playable stream.
+    if (gen === state.heroToken && state.heroController === controller) {
+      destroyPlayer();
+    }
     $("#heroSpinner").classList.remove("on");
     $("#heroStage").classList.remove("connecting");
     state.heroStreamFailed = true;
     $("#heroHint").textContent = "No playable stream — check again";
     renderHero();
-    toast(`Preview: ${e.message}`, "warn");
+    toast(`Preview: ${e?.message || "playback failed"}`, "warn");
   } finally {
     if (state.heroController === controller) state.heroController = null;
   }
@@ -682,14 +691,17 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
 function renderQualities(list, selected = 0) {
   const sel = $("#quality");
   sel.innerHTML = "";
-  (list || []).forEach((q, i) => {
+  const safeList = Array.isArray(list)
+    ? list.filter((q) => q && typeof q === "object")
+    : [];
+  safeList.forEach((q, i) => {
     const opt = document.createElement("option");
     opt.value = String(i);
-    opt.textContent = `${q.label || `Stream ${i + 1}`} · ${(q.format || "").toUpperCase()}`;
+    opt.textContent = `${q.label || `Stream ${i + 1}`} · ${String(q.format || "").toUpperCase()}`;
     if (i === selected) opt.selected = true;
     sel.appendChild(opt);
   });
-  if (!list || !list.length) {
+  if (!safeList.length) {
     sel.innerHTML = '<option value="0">Auto</option>';
   }
   const label = sel.selectedOptions[0]?.textContent?.split(" · ")[0];
@@ -858,11 +870,11 @@ function isGridPlaying(name) {
 function evictPausedPlayer(skip) {
   // The click that pushed us over the cap may only evict a *different* tile:
   // drop the playing tile with the fewest viewers to return to the cap.
-  if (state.gridPlaying.size <= gridPlayerLimit()) return;
-  const asc = state.accounts
-    .filter((a) => a.live && isGridPlaying(a.username) && a.username !== skip)
-    .sort((a, b) => (a.viewers || 0) - (b.viewers || 0));
-  if (asc.length) {
+  while (state.gridPlaying.size > gridPlayerLimit()) {
+    const asc = state.accounts
+      .filter((a) => a.live && isGridPlaying(a.username) && a.username !== skip)
+      .sort((a, b) => (a.viewers || 0) - (b.viewers || 0));
+    if (!asc.length) break;
     // The victim becomes an explicitly paused placeholder; without the mark
     // a within-cap slot after eviction would promote it straight back.
     state.gridPlaying.delete(userKey(asc[0].username));
@@ -1045,13 +1057,10 @@ function playGridTile(acc) {
   state.gridPlaying.add(userKey(acc.username));
   state.gridPaused.delete(userKey(acc.username));  // an explicit pause is over
   evictPausedPlayer(acc.username);
-  // Force a real rebuild: the clicked tile was a paused placeholder, so an
-  // in-place reconciliation would drop it instead of spawning its player.
+  // Force a real rebuild: renderGrid() starts exactly one player per player
+  // slot. Do not issue a second request for this tile.
   gridSignature = "";
   renderStrip(); // membership changed: rebuild the grid with the new slotting
-  const el = $(`.tile.video[data-user="${CSS.escape(acc.username)}"]`);
-  const video = el && el.querySelector("video");
-  if (el && video) startTilePlayer(acc, video, el);
 }
 
 async function pauseGridTile(acc) {
@@ -1110,28 +1119,6 @@ function renderGrid(live) {
   // grid. Membership (not viewer counts) decides when players are rebuilt.
   // Pending and queued accounts are the same placeholder slot: resolving an
   // add updates just that tile in place instead of restarting every player.
-  const members = [];
-  const seen = new Set();
-  const addMember = (username, acc, player = false) => {
-    const key = userKey(username);
-    if (!key || seen.has(key)) return;
-    seen.add(key);
-    members.push({ key, username, acc: acc || null, player });
-  };
-  live.forEach((a, i) => addMember(
-    a.username,
-    a,
-    isGridPlaying(a.username) || (i < gridPlayerLimit() && !isGridPaused(a.username)),
-  ));
-  state.pendingAdds.forEach((key) => {
-    const acc = findAccount(key);
-    addMember(acc?.username || key, acc);
-  });
-  state.queuedAdds.forEach((key) => {
-    const acc = findAccount(key);
-    if (acc && !acc.live) addMember(acc.username, acc);
-  });
-
   // A tile the user played stays reserved only while the account is still
   // tracked and live; an offline/removed account must free its slot instead
   // of silently reserving a decoder the next time it streams.
@@ -1143,6 +1130,53 @@ function renderGrid(live) {
     const acc = state.accounts.find((a) => userKey(a.username) === name);
     if (!acc || !acc.live) state.gridPaused.delete(name);
   }
+
+  // Reconcile actual active players BEFORE rendering. A reduced cap, hidden
+  // view, restored gridPlaying, or stale explicit picks cannot leave more than
+  // `gridPlayerLimit()` decoders alive. Evict weakest viewers first; convert
+  // evicted keys to paused placeholders, then fill remaining slots normally.
+  const playerCap = gridPlayerLimit();
+  const liveByKey = new Map(live.map((a) => [userKey(a.username), a]));
+  const activeKeys = [...state.gridPlaying].filter((key) => liveByKey.has(key));
+  if (activeKeys.length > playerCap || state.gridPlaying.size > playerCap) {
+    const keep = new Set(
+      activeKeys
+        .sort((a, b) => ((liveByKey.get(b)?.viewers || 0) - (liveByKey.get(a)?.viewers || 0)))
+        .slice(0, playerCap),
+    );
+    for (const key of [...state.gridPlaying]) {
+      if (keep.has(key)) continue;
+      state.gridPlaying.delete(key);
+      if (liveByKey.has(key)) state.gridPaused.add(key);
+    }
+  }
+
+  const members = [];
+  const seen = new Set();
+  const addMember = (username, acc, player = false) => {
+    const key = userKey(username);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    members.push({ key, username, acc: acc || null, player });
+  };
+  let autoBudget = Math.max(0, playerCap - state.gridPlaying.size);
+  live.forEach((a) => {
+    const key = userKey(a.username);
+    let player = state.gridPlaying.has(key);
+    if (!player && autoBudget > 0 && !state.gridPaused.has(key)) {
+      player = true;
+      autoBudget -= 1;
+    }
+    addMember(a.username, a, player);
+  });
+  state.pendingAdds.forEach((key) => {
+    const acc = findAccount(key);
+    addMember(acc?.username || key, acc);
+  });
+  state.queuedAdds.forEach((key) => {
+    const acc = findAccount(key);
+    if (acc && !acc.live) addMember(acc.username, acc);
+  });
 
   // Only a real player <-> placeholder slot change rebuilds the grid. A
   // pending -> queued transition keeps both the key and the slot kind, so the
@@ -1378,7 +1412,7 @@ function accountRowDeltaKey(acc) {
     acc.nickname, acc.title, acc.room_id, Boolean(acc.live),
     Number(acc.viewers || 0), Number(acc.last_checked || 0),
     (acc.tags || []).join(), String(acc.notes || ""), Number(acc.priority || 0),
-    Number(acc.cookie_profile ?? 0), Boolean(acc.auto_record), acc.avatar_cached || "",
+    Number(acc.cookie_profile ?? 0), Boolean(acc.auto_record), acc.avatar_cached || "", acc.avatar || "",
     // Record-button/recording state comes from job fields; transitions are
     // rare, so including them does not reintroduce churn.
     String(acc.job_status || "idle"), Boolean(acc.recording),
@@ -1532,22 +1566,24 @@ function buildAccountRow(acc, idx) {
     return row;
 }
 
+function renderAccountsHint() {
+  const anyAuto = state.accounts.some((a) => a.auto_record);
+  const master = !!state.settings.auto_record;
+  const hint = $("#accountsHint");
+  if (!hint) return;
+  hint.textContent =
+    anyAuto && !master
+      ? "Auto-record is on for some accounts — enable the master switch in Settings."
+      : "Choose which accounts should be recorded automatically";
+  hint.classList.toggle("warn-text", anyAuto && !master);
+}
+
 function renderAccounts() {
   const list = $("#accountsList");
   list.innerHTML = "";
   $("#accountsEmpty").classList.toggle("on", !state.accounts.length);
   updateNavBadges();
-
-  const anyAuto = state.accounts.some((a) => a.auto_record);
-  const master = !!state.settings.auto_record;
-  const hint = $("#accountsHint");
-  if (hint) {
-    hint.textContent =
-      anyAuto && !master
-        ? "Auto-record is on for some accounts — enable the master switch in Settings."
-        : "Choose which accounts should be recorded automatically";
-    hint.classList.toggle("warn-text", anyAuto && !master);
-  }
+  renderAccountsHint();
   state.accounts.forEach((acc, idx) => list.appendChild(buildAccountRow(acc, idx)));
 }
 
@@ -1562,14 +1598,22 @@ function renderAccountsChanged(prev, next) {
     renderAccounts();  // reorder/add/remove: in-place updates can no longer hold
     return;
   }
+  const anyAutoPrev = prev.some((a) => a.auto_record);
+  const anyAutoNext = next.some((a) => a.auto_record);
+  const anyAutoChanged = anyAutoPrev !== anyAutoNext;
+  if (anyAutoChanged) {
+    renderAccounts();  // per-row `warn` classes depend on global anyAuto
+    return;
+  }
   const rows = new Map();
   for (const r of list.children) rows.set(userKey(r.dataset.username), r);
   next.forEach((acc, idx) => {
     if (accountRowDeltaKey(prev[idx]) === accountRowDeltaKey(acc)) return;
     const row = rows.get(userKey(acc.username));
-    if (!row) return;  // partial state after an add/remove: next render fixes row order
+    if (!row) return;  // partial state after add/remove: next render fixes order
     list.replaceChild(buildAccountRow(acc, idx), row);
   });
+  renderAccountsHint();
 }
 
 function replaceAccountRow(acc) {
@@ -1747,7 +1791,7 @@ function renderCookieProfiles(profiles) {
     row.innerHTML = `
       <div>
         <div class="cookie-name">${esc(p.name)}</div>
-        <div class="cookie-meta">${esc(p.source)} · device ${esc(String(p.device_id).slice(0, 10))}…</div>
+        <div class="cookie-meta">${esc(p.source)}</div>
       </div>
       <div class="cookie-meta">${p.keys.length} keys ${p.has_session ? "· session ✓" : '· <b class="warn-text">no session</b>'}</div>
       <div class="cookie-meta">${p.accounts.length ? esc(p.accounts.join(", ")) : "unassigned"}</div>
@@ -1871,7 +1915,7 @@ function renderRecordings() {
       .join(" · ");
     row.innerHTML = `
       <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""}/></label>
-      <div class="rec-thumb">${thumbnail ? `<img src="${thumbnail}" alt="" />` : '<span>▶</span>'}</div>
+      <div class="rec-thumb">${thumbnail ? `<img src="${esc(thumbnail)}" alt="" />` : '<span>▶</span>'}</div>
       <div>
         <div class="rec-name">${esc(rec.name)}</div>
         <div class="rec-sub">${esc(when)}${metaLine ? ` · ${esc(metaLine)}` : ""}${rec.faststart === false ? ' · <b class="warn-text">not seekable</b>' : ""}</div>
@@ -1945,40 +1989,54 @@ function createRecordingThumbnail(rec) {
   video.preload = "metadata";
   video.muted = true;
   video.src = recordingUrl(rec);
+  let done = false;
+  const cleanup = () => {
+    if (done) return;
+    done = true;
+    state.thumbnailPending.delete(rec.path);
+    try { video.pause(); } catch (_) {}
+    try { video.removeAttribute("src"); video.load(); } catch (_) {}
+    try { video.remove(); } catch (_) {}
+  };
   video.addEventListener("loadeddata", () => {
-    video.currentTime = Math.min(1, Math.max(0, (video.duration || 2) / 10));
+    try { video.currentTime = Math.min(1, Math.max(0, (video.duration || 2) / 10)); }
+    catch (_) { cleanup(); }
   }, { once: true });
   video.addEventListener("seeked", () => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 160;
-    canvas.height = 90;
-    const context = canvas.getContext("2d");
-    const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
-    const width = video.videoWidth * scale;
-    const height = video.videoHeight * scale;
-    context.fillStyle = "#08090a";
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(
-      video,
-      (canvas.width - width) / 2,
-      (canvas.height - height) / 2,
-      width,
-      height
-    );
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
-    state.thumbnailCache.set(rec.path, dataUrl);
-    state.thumbnailPending.delete(rec.path);
-    // Rebuilding the whole table for every generated thumbnail is O(n²).
-    // Update just this row's cell; the row is absent if the page/filter changed.
-    const cell = $(`.rec-row[data-path="${CSS.escape(rec.path)}"] .rec-thumb`);
-    if (cell) cell.innerHTML = `<img src="${dataUrl}" alt="" />`;
-    video.remove();
+    try {
+      if (!(video.videoWidth > 0) || !(video.videoHeight > 0)) return;
+      const canvas = document.createElement("canvas");
+      canvas.width = 160;
+      canvas.height = 90;
+      const context = canvas.getContext("2d");
+      if (!context) return;
+      const scale = Math.min(canvas.width / video.videoWidth, canvas.height / video.videoHeight);
+      const width = video.videoWidth * scale;
+      const height = video.videoHeight * scale;
+      if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) return;
+      context.fillStyle = "#08090a";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(
+        video,
+        (canvas.width - width) / 2,
+        (canvas.height - height) / 2,
+        width,
+        height
+      );
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      state.thumbnailCache.set(rec.path, dataUrl);
+      // Rebuilding the whole table for every generated thumbnail is O(n²).
+      // Update just this row's cell; absent if page/filter changed.
+      const cell = $(`.rec-row[data-path="${CSS.escape(rec.path)}"] .rec-thumb`);
+      if (cell) cell.innerHTML = `<img src="${esc(dataUrl)}" alt="" />`;
+    } catch (_) {
+      state.thumbnailCache.delete(rec.path);
+    } finally {
+      cleanup();
+    }
   }, { once: true });
-  video.addEventListener("error", () => {
-    state.thumbnailPending.delete(rec.path);
-    video.remove();
-  }, { once: true });
-  video.load();
+  video.addEventListener("error", cleanup, { once: true });
+  try { video.load(); } catch (_) { cleanup(); }
 }
 
 function updateRecordingBulkActions() {
@@ -2008,12 +2066,16 @@ function playerDuration() {
 
 function seekTo(t, precise = false) {
   const v = $("#recordingPlayer");
-  const target = Math.max(0, Math.min(playerDuration(), t));
+  const numeric = Number(t);
+  if (!Number.isFinite(numeric)) return;
+  const target = Math.max(0, Math.min(playerDuration(), numeric));
   // fastSeek is snappier for dragging; exact currentTime is used for stepping.
   try {
     if (!precise && typeof v.fastSeek === "function") v.fastSeek(target);
     else v.currentTime = target;
-  } catch (_) { v.currentTime = target; }
+  } catch (_) { 
+    try { v.currentTime = target; } catch (_) { /* invalid target */ }
+  }
   updateScrubber();
   ensureScrubLoop();
 }
@@ -2027,7 +2089,7 @@ function stepFrames(delta) {
 function stepSeconds(delta) {
   const v = $("#recordingPlayer");
   v.pause();
-  seekTo(v.currentTime + delta);
+  seekTo(v.currentTime + delta, true);
 }
 
 function updatePlayToggle() {
@@ -2392,7 +2454,10 @@ function closeRecordingPlayer() {
 
 function scrubFraction(ev) {
   const rect = $("#scrubTrack").getBoundingClientRect();
-  return Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+  if (!rect.width) return 0;
+  const raw = (ev.clientX - rect.left) / rect.width;
+  if (!Number.isFinite(raw)) return 0;
+  return Math.max(0, Math.min(1, raw));
 }
 
 /* ------------------------------------------------------------ video editor */
@@ -2409,6 +2474,12 @@ function editFps() {
   return Number.isFinite(fps) && fps > 0 ? fps : 30;
 }
 function snapEditTime(t) { return Math.round(Number(t) * editFps()) / editFps(); }
+function formatEditTime(t) {
+  const snapped = snapEditTime(Number(t) || 0);
+  // String(Number) preserves frame-level precision; two-decimal formatting
+  // silently changes 24/30/60/120 fps boundaries.
+  return String(Number(snapped.toFixed(12)));
+}
 
 // Same pattern as queueSeek, but with its own queue so hover previews and the
 // filmstrip never fight the recording player's #scrubVideo.
@@ -2442,15 +2513,15 @@ function editBounds(writeInputs = false) {
   let e = Number($("#editEnd").value);
   if (!Number.isFinite(s)) s = 0;
   if (!Number.isFinite(e)) e = dur;
-  s = Math.max(0, Math.min(s, dur));
-  e = Math.max(0, Math.min(e, dur));
+  s = Math.max(0, Math.min(snapEditTime(s), dur));
+  e = Math.max(0, Math.min(snapEditTime(e), dur));
   if (e <= s + EDIT_MIN_LEN) {
     if (e + EDIT_MIN_LEN <= dur) e = s + EDIT_MIN_LEN;
     else { e = dur; s = Math.max(0, e - EDIT_MIN_LEN); }
   }
   if (writeInputs) {
-    $("#editStart").value = s.toFixed(2);
-    $("#editEnd").value = e.toFixed(2);
+    $("#editStart").value = formatEditTime(s);
+    $("#editEnd").value = formatEditTime(e);
   }
   return { s, e, dur };
 }
@@ -2528,14 +2599,14 @@ function editMarkIn() {
   if (state.editBusy || !editDuration()) return;
   const { e } = editBounds();
   const t = snapEditTime($("#editVideo").currentTime || 0);
-  $("#editStart").value = Math.max(0, Math.min(t, Math.max(0, e - EDIT_MIN_LEN))).toFixed(2);
+  $("#editStart").value = formatEditTime(Math.max(0, Math.min(t, Math.max(0, e - EDIT_MIN_LEN))));
   updateEditSelection(true);
 }
 function editMarkOut() {
   if (state.editBusy || !editDuration()) return;
   const { s, dur } = editBounds();
   const t = snapEditTime($("#editVideo").currentTime || 0);
-  $("#editEnd").value = Math.min(dur, Math.max(t, Math.min(dur, s + EDIT_MIN_LEN))).toFixed(2);
+  $("#editEnd").value = formatEditTime(Math.min(dur, Math.max(t, Math.min(dur, s + EDIT_MIN_LEN))));
   updateEditSelection(true);
 }
 function editPreviewSelection() {
@@ -2554,7 +2625,7 @@ function editReset() {
   state.editResult = null;
   editSeek(0, true);
   $("#editStart").value = "0";
-  $("#editEnd").value = dur ? dur.toFixed(2) : "0";
+  $("#editEnd").value = dur ? formatEditTime(dur) : "0";
   $("#editName").value = `${String(state.editRec?.name || "clip").replace(/\.[^.]+$/, "")}_trim`;
   $("#editMode").value = "precise";
   $("#editOpenResult").hidden = true;
@@ -2689,7 +2760,7 @@ async function openRecordingEditor(rec) {
     editSeek(0, true);
     return;
   }
-  $("#editEnd").value = dur.toFixed(2);
+  $("#editEnd").value = formatEditTime(dur);
   updateEditSelection(true);
   cancelAnimationFrame(state.editRAF);
   state.editRAF = 0;
@@ -2817,13 +2888,18 @@ function waitForHeavyJob(heavyToken, editToken) {
       if (Date.now() > deadline) { reject(new Error("Trim is still queued — check Activity")); return; }
       try {
         const data = await api(`/api/heavy-job?id=${encodeURIComponent(heavyToken)}`);
+        // Cancellation/close/supersede can happen while this request is in
+        // flight. Re-check before applying ANY result, rejection or UI update.
+        if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
         const job = data?.job || {};
         if (job.id) { resolve(job.id); return; }
         if (job.status === "error") { reject(new Error(job.error || "Trim failed")); return; }
         showEditProgress(0, "Queued — waiting for a trim slot…");
       } catch (e) {
+        if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
         // Transient poll failure: keep waiting until the deadline.
       }
+      if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
       setTimeout(tick, 350);
     };
     tick();
@@ -2913,9 +2989,9 @@ function applyEditDrag(ev) {
   const snapped = Math.round(t * editFps()) / editFps();
   const { s, e } = editBounds();
   if (drag.type === "start") {
-    $("#editStart").value = Math.min(snapped, Math.max(0, e - EDIT_MIN_LEN)).toFixed(2);
+    $("#editStart").value = formatEditTime(Math.min(snapped, Math.max(0, e - EDIT_MIN_LEN)));
   } else {
-    $("#editEnd").value = Math.max(snapped, Math.min(dur, s + EDIT_MIN_LEN)).toFixed(2);
+    $("#editEnd").value = formatEditTime(Math.max(snapped, Math.min(dur, s + EDIT_MIN_LEN)));
   }
   updateEditSelection();
 }
@@ -3017,8 +3093,14 @@ function initVideoEditor() {
         const step = (ev.shiftKey ? 10 : 1) / editFps();
         const { s, e, dur } = editBounds();
         const current = isStart ? s : e;
-        const next = current + (ev.key === "ArrowLeft" ? -step : step);
-        $(isStart ? "#editStart" : "#editEnd").value = Math.max(0, Math.min(dur, next)).toFixed(2);
+        const rawNext = current + (ev.key === "ArrowLeft" ? -step : step);
+        let next;
+        if (isStart) {
+          next = Math.max(0, Math.min(e - EDIT_MIN_LEN, rawNext));
+        } else {
+          next = Math.max(s + EDIT_MIN_LEN, Math.min(dur, rawNext));
+        }
+        $(isStart ? "#editStart" : "#editEnd").value = formatEditTime(next);
         updateEditSelection(true);
       } else {
         ev.preventDefault(); ev.stopPropagation();
@@ -3315,12 +3397,23 @@ function _numValue(id, fallback, lo, hi) {
   return Math.max(lo, Math.min(hi, n));
 }
 
+let saveSettingsSeq = 0;
+let saveSettingsAbort = null;
+
 async function saveSettings(savedMessage = "Settings saved") {
   // Guard against event objects leaking in from DOM handlers (click/change):
   // a PointerEvent/Event must never become the toast message or a setting value.
   if (typeof savedMessage !== "string") savedMessage = "Settings saved";
   const saveBtn = $("#saveSettings");
   if (saveBtn.disabled) return;
+  const token = ++saveSettingsSeq;
+  // Invalidate + abort an earlier retry/save. Only the newest response may
+  // update shared settings or reset shared button state.
+  if (saveSettingsAbort) {
+    try { saveSettingsAbort.abort(); } catch (_) {}
+  }
+  const controller = new AbortController();
+  saveSettingsAbort = controller;
   saveBtn.disabled = true;
   saveBtn.textContent = "Saving…";
   // Never await a permission prompt here: in WebView2 the native prompt can
@@ -3375,31 +3468,47 @@ async function saveSettings(savedMessage = "Settings saved") {
   };
   // Safety net: never leave the button wedged on "Saving…" if a request hangs.
   const guard = setTimeout(() => {
-    if (!saveBtn.disabled) return;
+    if (token !== saveSettingsSeq || !saveBtn.disabled) return;
+    // Invalidate before releasing retry; abort the stale in-flight request so
+    // a late response cannot overwrite a newer save.
+    saveSettingsSeq += 1;
+    if (saveSettingsAbort) {
+      try { saveSettingsAbort.abort(); } catch (_) {}
+      saveSettingsAbort = null;
+    }
     saveBtn.disabled = false;
     saveBtn.textContent = "Save changes";
     toast("Saving took too long — check Activity and try again.", "warn");
   }, 15000);
   try {
-    const res = await api("/api/settings", { method: "PUT", body: JSON.stringify(payload) });
+    const res = await api("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    if (token !== saveSettingsSeq) return;
     state.settings = res.settings;
     document.body.dataset.theme = state.settings.theme || "dark";
-    fillSettings();  // show the canonical (clamped) values the server accepted
+    fillSettings();  // show canonical (clamped) server-accepted values
     renderAccounts();
     $("#settingsDirty").textContent = "";
     toast(savedMessage, "success");
-    // Ask for notification permission only after the settings are safely
-    // saved, and never block the UI on the native prompt.
+    // Ask for notification permission only after settings are saved, but only
+    // for a still-current request; never block on a native prompt.
     if (wantsNotifications && "Notification" in window
         && Notification.permission === "default") {
       Promise.resolve(Notification.requestPermission()).catch(() => {});
     }
   } catch (e) {
+    if (token !== saveSettingsSeq) return;
     toast(e.message, "error");
   } finally {
     clearTimeout(guard);
-    saveBtn.disabled = false;
-    saveBtn.textContent = "Save changes";
+    if (token === saveSettingsSeq) {
+      if (saveSettingsAbort === controller) saveSettingsAbort = null;
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save changes";
+    }
   }
 }
 
@@ -3557,7 +3666,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.7.11";
+    $("#version").textContent = data.version || "7.8.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     fillSettings();
@@ -3640,6 +3749,11 @@ async function quickAdd() {
     return;
   }
   const controller = new AbortController();
+  controller.cancelToken = (
+    window.crypto?.randomUUID
+      ? window.crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+  );
   state.addControllers.set(key, controller);
   state.pendingAdds.add(key);
   mvAddBusy(true);
@@ -3652,7 +3766,7 @@ async function quickAdd() {
   try {
     const res = await api("/api/accounts/quick-add", {
       method: "POST",
-      body: JSON.stringify({ username: raw }),
+      body: JSON.stringify({ username: raw, cancel_token: controller.cancelToken }),
       signal: controller.signal,  // api() forwards fetch options to fetch()
     });
     if (!isCurrent()) return;
@@ -3698,7 +3812,15 @@ async function quickAdd() {
 function cancelQuickAdd(key) {
   const controller = state.addControllers.get(key);
   state.addControllers.delete(key);
-  if (controller) controller.abort();
+  if (controller) {
+    try { controller.abort(); } catch (_) {}
+    if (controller.cancelToken) {
+      api("/api/accounts/quick-add-cancel", {
+        method: "POST",
+        body: JSON.stringify({ cancel_token: controller.cancelToken }),
+      }).catch(() => {});
+    }
+  }
   state.pendingAdds.delete(key);
   mvAddBusy(state.addControllers.size > 0);
   renderStrip();
@@ -3834,8 +3956,19 @@ $("#cookieAdd").addEventListener("click", async () => {
   let cookies;
   try { cookies = JSON.parse(raw); }
   catch (e) { toast("Cookies must be valid JSON", "error"); return; }
-  if (!cookies || typeof cookies !== "object" || Array.isArray(cookies) || !Object.keys(cookies).length) {
-    toast("Cookies must be a non-empty JSON object", "error");
+  // Cookie-Editor's JSON export is an array of {name, value, ...}; Studio's
+  // API accepts a simple name→value object. Convert both exports faithfully.
+  if (Array.isArray(cookies)) {
+    cookies = Object.fromEntries(
+      cookies
+        .filter((item) => item && typeof item === "object")
+        .filter((item) => typeof item.name === "string" && item.name)
+        .map((item) => [item.name, item.value == null ? "" : String(item.value)])
+        .filter(([, value]) => value !== ""),
+    );
+  }
+  if (!cookies || typeof cookies !== "object" || !Object.keys(cookies).length) {
+    toast("Cookies must be a non-empty JSON object or Cookie-Editor export", "error");
     return;
   }
   const idx = $("#cookieAdd").dataset.editIndex;
@@ -3998,7 +4131,7 @@ $("#jumpStart").addEventListener("click", () => {
   $("#recordingPlayer").pause(); updatePlayToggle(); seekTo(0);
 });
 $("#jumpEnd").addEventListener("click", () => {
-  $("#recordingPlayer").pause(); updatePlayToggle(); seekTo(playerDuration());
+  $("#recordingPlayer").pause(); updatePlayToggle(); seekTo(playerDuration(), true);
 });
 $("#stepBack").addEventListener("click", () => stepFrames(-1));
 $("#stepFwd").addEventListener("click", () => stepFrames(1));
@@ -4059,7 +4192,7 @@ document.addEventListener("keydown", (e) => {
   else if (e.key === ",") stepFrames(-1);
   else if (e.key === ".") stepFrames(1);
   else if (e.key === "Home") { e.preventDefault(); v.pause(); updatePlayToggle(); seekTo(0); }
-  else if (e.key === "End") { e.preventDefault(); v.pause(); updatePlayToggle(); seekTo(playerDuration()); }
+  else if (e.key === "End") { e.preventDefault(); v.pause(); updatePlayToggle(); seekTo(playerDuration(), true); }
   else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBy(ZOOM_FACTOR); }
   else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomBy(1 / ZOOM_FACTOR); }
   else if (e.key === "0") { e.preventDefault(); resetZoom(); }

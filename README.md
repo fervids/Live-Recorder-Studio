@@ -307,7 +307,10 @@ Tests (653 tests):
 
 ## Changelog
 
-**7.7.11** (current)
+**7.8.0** (current)
+- **The Lockdown.** Massive security + recording-certainty campaign: exclusive output-path reservations (no more same-second overwrites), partial captures can no longer masquerade as finished MP4s, resilient transient-failure handling with live URL refresh, HLS/RTMP rejection in FLV pipelines, a hospital-grade request-body / keep-alive / Host validation suite, RFC-strict range handling, strict numerical validation (no silent truncation), single-source tray integration, OAuth-friendly Telegram session/config management, and multiview preview-cap discipline. Read the full [v7.8.0 release notes](docs/releases/v7.8.0.md). (703 tests passing, up from ~655.)
+
+**7.7.11**
 - Cookie import now assigns the profile the importer actually filled, so imports stop "succeeding" while every account keeps its old cookies.
 - Editing accounts parses string booleans properly (`"false"` really turns auto-record off), reorders reject malformed payloads with 400, and patching a nonexistent account 404s instead of returning 200 with a null account.
 - A fresh window no longer inherits the "quitting" flag left by a previous tray Quit, so closing it hides to the tray again instead of quitting the app.

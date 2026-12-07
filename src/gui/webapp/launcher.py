@@ -244,6 +244,8 @@ def _app_icon() -> str | None:
 _quitting = False
 _main_window = None
 _hwnd_ref = {"value": None}
+_NOTIFYICONDATAW_TYPE = None
+_TRAY_STOP = None
 
 
 def _start_background_tray() -> None:
@@ -338,6 +340,9 @@ def _start_background_tray() -> None:
             ("szInfoTitle", wintypes.WCHAR * 64),
             ("dwInfoFlags", wintypes.DWORD),
         ]
+
+    global _NOTIFYICONDATAW_TYPE
+    _NOTIFYICONDATAW_TYPE = NOTIFYICONDATAW
     shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
     shell32.Shell_NotifyIconW.restype = wintypes.BOOL
 
@@ -351,9 +356,12 @@ def _start_background_tray() -> None:
         if w is None:
             return
         try:
-            w.show()
             w.restore()
-            w.focus()
+            w.show()
+            # pywebview exposes show(); some backends also expose focus/activate.
+            focus = getattr(w, "focus", None) or getattr(w, "activate", None)
+            if callable(focus):
+                focus()
         except Exception as exc:
             logger.warning("Could not restore the window: %s", exc)
 
@@ -362,13 +370,15 @@ def _start_background_tray() -> None:
         _quitting = True
         w = _main_window
         try:
-            nid = NOTIFYICONDATAW()
-            nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
-            nid.hWnd = hwnd_ref["value"]
-            nid.uID = 1
-            shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
-        except Exception:
-            pass
+            nid_type = _NOTIFYICONDATAW_TYPE
+            if nid_type is not None:
+                nid = nid_type()
+                nid.cbSize = ctypes.sizeof(nid_type)
+                nid.hWnd = hwnd_ref["value"]
+                nid.uID = 1
+                shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(nid))
+        except Exception as exc:
+            logger.warning("Could not remove the system-tray icon: %s", exc)
         try:
             if w is not None:
                 w.destroy()
@@ -393,9 +403,10 @@ def _start_background_tray() -> None:
         except Exception as exc:
             logger.warning("Could not show the background notice: %s", exc)
 
-    global _hwnd_ref
+    global _hwnd_ref, _TRAY_STOP
     _hwnd_ref = {"value": None}
     hwnd_ref = _hwnd_ref
+    _TRAY_STOP = _quit
 
     def wndproc(hwnd, msg, wparam, lparam):
         if msg == WM_TRAYICON:
@@ -476,32 +487,15 @@ def _notify_background() -> None:
         from ctypes import wintypes
 
         shell32 = ctypes.windll.shell32
-
-        class NOTIFYICONDATAW(ctypes.Structure):
-            _fields_ = [
-                ("cbSize", wintypes.DWORD),
-                ("hWnd", wintypes.HWND),
-                ("uID", wintypes.UINT),
-                ("uFlags", wintypes.UINT),
-                ("uCallbackMessage", wintypes.UINT),
-                ("hIcon", wintypes.HICON),
-                ("szTip", wintypes.WCHAR * 128),
-                ("dwState", wintypes.DWORD),
-                ("dwStateMask", wintypes.DWORD),
-                ("szInfo", wintypes.WCHAR * 256),
-                ("uVersion", wintypes.UINT),
-                ("szInfoTitle", wintypes.WCHAR * 64),
-                ("dwInfoFlags", wintypes.DWORD),
-            ]
-
-        shell32.Shell_NotifyIconW.argtypes = [wintypes.DWORD, ctypes.POINTER(NOTIFYICONDATAW)]
-        shell32.Shell_NotifyIconW.restype = wintypes.BOOL
+        nid_type = _NOTIFYICONDATAW_TYPE
+        if nid_type is None:
+            return
 
         hwnd = _hwnd_ref.get("value") if isinstance(_hwnd_ref, dict) else None
         if not hwnd:
             return
-        nid = NOTIFYICONDATAW()
-        nid.cbSize = ctypes.sizeof(NOTIFYICONDATAW)
+        nid = nid_type()
+        nid.cbSize = ctypes.sizeof(nid_type)
         nid.hWnd = hwnd
         nid.uID = 1
         nid.uFlags = 0x10  # NIF_INFO
@@ -511,6 +505,16 @@ def _notify_background() -> None:
         shell32.Shell_NotifyIconW(1, ctypes.byref(nid))  # NIM_MODIFY
     except Exception as exc:
         logger.warning("Could not show the background notice: %s", exc)
+
+
+def _stop_background_tray() -> None:
+    """Remove an installed tray icon and stop its message loop, best effort."""
+    callback = _TRAY_STOP
+    if callable(callback):
+        try:
+            callback()
+        except Exception as exc:
+            logger.warning("Could not stop the system-tray helper: %s", exc)
 
 
 def _open_native_window(url: str, title: str = WINDOW_TITLE):
@@ -555,11 +559,14 @@ def _open_native_window(url: str, title: str = WINDOW_TITLE):
             # cancel the close before we touch the window again.
             def _hide_later():
                 time.sleep(0.15)
+                if _quitting:
+                    return
                 try:
                     window.hide()
                 except Exception as exc:
                     logger.warning("Could not hide the window: %s", exc)
-                _notify_background()
+                if not _quitting:
+                    _notify_background()
             threading.Thread(target=_hide_later, daemon=True).start()
             return False
 
@@ -579,6 +586,7 @@ def _open_native_window(url: str, title: str = WINDOW_TITLE):
         return True
     except Exception as exc:
         logger.warning("Native WebView2 window failed: %s", exc)
+        _stop_background_tray()
         return False
 
 
@@ -594,6 +602,13 @@ def _wait_for_ui_exit(proc: subprocess.Popen | None, grace_s: float = 20.0) -> N
     """
     deadline = time.monotonic() + grace_s
     while True:
+        if _quitting:
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.terminate()
+                except Exception as exc:
+                    logger.warning("Could not stop fallback browser: %s", exc)
+            return
         if ui_alive():
             deadline = time.monotonic() + grace_s
         elif proc is None or proc.poll() is not None:
@@ -688,33 +703,27 @@ def launch() -> int:
 
     url = f"http://127.0.0.1:{port}/"
     window_title = WINDOW_TITLE + TEST_BUILD_SUFFIX if test_build() else WINDOW_TITLE
-    if window_title != WINDOW_TITLE:
-        # Heads-up in the console for users running from a terminal.
-        print("[i] Test build: this is not a release build.")
-    print(f"[*] TikTok Live Recorder UI running at {url}")
-    print("[*] Close the app window to stop the server.")
-
-    # Never show a browser error page on a cold start: wait until the loopback
-    # API really answers before creating the window.
-    if not _wait_for_server(url):
-        logger.error("Local server did not become ready in time")
-        print("[!] The local server did not start. Check the Activity log for details.")
-        raise SystemExit(1)
-
-    # Non-blocking: the UI picks the result up from /api/bootstrap and SSE.
-    if STATE.settings.get("update_check_enabled", True):
-        UPDATER.start_check(VERSION)
-
-    # Boot from a local file so a slow/raced server can never show Chromium's
-    # own "127.0.0.1 refused to connect" page. The page polls the API and only
-    # navigates to the Studio once it really answers in the browser process.
-    start_url, boot_file = _boot_url(url)
-    exit_code = 0
+    boot_file: Path | None = None
     profile: Path | None = None
     proc = None
-    opened = False
-
     try:
+        if window_title != WINDOW_TITLE:
+            print("[i] Test build: this is not a release build.")
+        print(f"[*] TikTok Live Recorder UI running at {url}")
+        print("[*] Close the app window to stop the server.")
+
+        if not _wait_for_server(url):
+            logger.error("Local server did not become ready in time")
+            print("[!] The local server did not start. Check the Activity log for details.")
+            raise SystemExit(1)
+
+        if STATE.settings.get("update_check_enabled", True):
+            UPDATER.start_check(VERSION)
+
+        start_url, boot_file = _boot_url(url)
+        exit_code = 0
+        opened = False
+
         opened = _open_native_window(start_url, window_title)
         if not opened and not _browser_fallback_disabled():
             print("[i] Native window unavailable; opening an Edge/Chrome app window instead.")
@@ -724,12 +733,12 @@ def launch() -> int:
             print("    Install the WebView2 Runtime, or check Edge/Chrome is installed.")
             print(f"    Set {BROWSER_FALLBACK_ENV}=0 to disable the automatic fallback.")
             exit_code = 1
+
+        if exit_code:
+            raise SystemExit(exit_code)
+        return 0
     finally:
         _shutdown(httpd, proc, profile, boot_file)
-
-    if exit_code:
-        raise SystemExit(exit_code)
-    return 0
 
 
 if __name__ == "__main__":

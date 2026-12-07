@@ -17,6 +17,35 @@ PREMIUM_USER_MAX_FILE_SIZE = 4 * 1024 * 1024 * 1024
 _SESSION_NAME = "tiktok_live_recorder_session"
 _SESSION_FILE = f"{_SESSION_NAME}.session"
 
+
+def _remove_session_artifacts(path) -> None:
+    """Best-effort removal of SQLite session + journal/WAL sidecars."""
+    if not path:
+        return
+    base = os.fspath(path)
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        try:
+            Path(base + suffix).unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
+def _shared_session_path() -> Path:
+    """Authorized shared session in app-data, with legacy checkout fallback."""
+    try:
+        from gui.webapp.paths import telegram_path
+
+        app_data = telegram_path().parent
+    except Exception:
+        app_data = Path(".")
+    preferred = app_data / _SESSION_FILE
+    if preferred.is_file():
+        return preferred
+    legacy = Path(_SESSION_FILE)
+    if legacy.is_file():
+        return legacy.resolve()
+    return preferred
+
 # Telethon persists auth state in a single SQLite session file. Two open
 # connections to that file can lock or corrupt it. A Semaphore has no owner,
 # unlike threading.Lock: the *parent* thread that starts an upload worker can
@@ -62,30 +91,45 @@ def _attempt_session_path() -> str:
     except OSError:
         pass
     try:
-        source = Path(_SESSION_FILE)
+        source = _shared_session_path()
         if source.is_file():
             shutil.copyfile(source, path)
     except Exception as e:
-        # A fresh (unauthorized) session simply takes the existing
-        # non-interactive "not authorized" path below.
+        # Never return a known-poisoned/partial SQLite session. A cleanly
+        # removed absent per-attempt session simply takes "not authorized";
+        # a removal failure is an explicit construction error, not corruption.
+        _remove_session_artifacts(path)
         logger.warning(f"Could not copy Telegram session for upload: {e}")
+        if os.path.lexists(path):
+            raise RuntimeError("Could not remove partial Telegram session") from e
+        # With no destination bytes, Telethon creates a clean session which
+        # simply takes the existing non-interactive unauthorized path.
     return path
 
 
 class Telegram:
     def __init__(self):
         config = read_telegram_config()
+        if not config.get("api_id") or not str(config.get("api_hash") or "").strip():
+            raise RuntimeError(
+                "Telegram is not configured: api_id and api_hash are required; "
+                "put them in %LOCALAPPDATA%\\TikTokLiveRecorder\\telegram.json"
+            )
 
         self.api_id = config["api_id"]
         self.api_hash = config["api_hash"]
         self.chat_id = config["chat_id"]
 
         self._session_path = _attempt_session_path()
-        self.client = TelegramClient(
-            self._session_path,
-            api_id=self.api_id,
-            api_hash=self.api_hash,
-        )
+        try:
+            self.client = TelegramClient(
+                self._session_path,
+                api_id=self.api_id,
+                api_hash=self.api_hash,
+            )
+        except Exception:
+            _remove_session_artifacts(self._session_path)
+            raise
 
     def upload(self, file_path: str) -> bool:
         """
@@ -166,12 +210,9 @@ class Telegram:
                 except Exception as e:
                     logger.error(f"Error disconnecting Telegram: {e}\n")
                 # This is a per-attempt copy, not the user's authorized session.
-                try:
-                    session_path = getattr(self, "_session_path", None)
-                    if session_path:
-                        Path(session_path).unlink(missing_ok=True)
-                except Exception:
-                    pass
+                session_path = getattr(self, "_session_path", None)
+                if session_path:
+                    _remove_session_artifacts(session_path)
             return sent
 
         return asyncio.run(_upload())

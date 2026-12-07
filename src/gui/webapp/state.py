@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import json
 import base64
+import copy
 import hashlib
 import logging
+import math
 import os
 import queue
 import re
@@ -27,7 +29,11 @@ from utils.notifier import notify_async
 from utils.encoder import resolve_encoder, encoder_args
 from utils.ffmpeg import is_ffmpeg_available, resolve_ffmpeg
 from utils.request_metrics import bump
-from gui.webapp.storage import StateStorage, default_payload
+from gui.webapp.storage import (
+    CURRENT_SCHEMA_VERSION,
+    StateStorage,
+    default_payload,
+)
 from gui.webapp.paths import (
     DATA_DIR_ENV,
     ROOT as _ROOT,
@@ -43,6 +49,12 @@ from gui.webapp.paths import (
 _LOG = logging.getLogger(__name__)
 _LOG_EVENT_MESSAGE_LIMIT = 500
 _STATS_FLUSH_INTERVAL_S = 60.0
+
+
+class StateLoadProtectionError(RuntimeError):
+    """Refuse a destructive in-memory snapshot after a failed initial load."""
+
+
 # Accounts with auto-record get an independent, faster detection deadline.
 # 60 s is the floor: below that TikTok starts challenging requests and the
 # pacer's rate-limit backoff would be fighting the scheduler.
@@ -362,8 +374,40 @@ def _integer(value, default):
         if value is None or value == "":
             return int(default)
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return int(default)
+
+
+def _finite_number(value, default=0.0) -> float:
+    try:
+        number = float(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+    return number if math.isfinite(number) else float(default)
+
+
+def _safe_session_samples(value) -> list:
+    """Return only renderable `[timestamp, viewers]` sample pairs."""
+    if not isinstance(value, list):
+        return []
+    samples = []
+    for item in value[-720:]:
+        if not isinstance(item, (list, tuple)) or len(item) < 2:
+            continue
+        timestamp = _finite_number(item[0], -1)
+        viewers = _finite_number(item[1], -1)
+        if timestamp < 0 or viewers < 0:
+            continue
+        samples.append([int(timestamp), int(viewers)])
+    return samples
+
+
+def _safe_nonnegative_int(value) -> int:
+    return max(0, int(_finite_number(value, 0)))
+
+
+def _safe_nonnegative_float(value) -> float:
+    return max(0.0, _finite_number(value, 0.0))
 
 
 def _settings_signature(settings: dict, keys) -> tuple:
@@ -534,9 +578,7 @@ def cookie_profiles_public() -> list[dict]:
             {
                 "index": index,
                 "name": profile["name"],
-                "device_id": profile["device_id"],
                 "source": Path(profile["source"]).name,
-                "keys": sorted(profile["cookies"].keys()),
                 "has_session": bool(
                     profile["cookies"].get("sessionid")
                     or profile["cookies"].get("sessionid_ss")
@@ -705,6 +747,7 @@ class AppState:
         # snapshot; surfaced in the bootstrap payload and the Activity log.
         self._recovered_from_backup = False
         self._last_load_error = None
+        self._load_failed = False
         # No watcher thread here: importing state/server must not spawn work.
         # The launcher (or an explicit test) calls start() once the app runs.
         self._load()
@@ -829,7 +872,8 @@ class AppState:
     @staticmethod
     def _has_state(raw) -> bool:
         return isinstance(raw, dict) and any(
-            raw.get(key) for key in ("accounts", "order", "settings")
+            raw.get(key)
+            for key in ("accounts", "order", "stats", "sessions_log")
         )
 
     @staticmethod
@@ -939,11 +983,19 @@ class AppState:
             return None
         if not self._has_state(raw):
             return None
+        schema_version = _integer(raw.get("schema_version"), 1)
+        if schema_version > CURRENT_SCHEMA_VERSION:
+            _LOG.warning(
+                "Could not restore state from backup %s: schema version %s "
+                "is newer than supported version %s",
+                target, schema_version, CURRENT_SCHEMA_VERSION,
+            )
+            return None
         clean = self._normalise_legacy_payload(raw)
         if clean is None:
             return None
         try:
-            self.storage.save(clean)
+            self.storage.save(clean, allow_empty=True)
         except Exception as exc:
             _LOG.warning("Could not restore state from backup %s: %s", target, exc)
             return None
@@ -962,6 +1014,9 @@ class AppState:
 
     def _write_state_backup(self) -> None:
         """Snapshot the database to the sidecar path after a clean save."""
+        if getattr(self, "_load_failed", False):
+            _LOG.warning("Skipping state backup because initial load failed")
+            return
         try:
             if self.storage.backup_to(self.state_backup_path):
                 _LOG.info("State backup written to %s", self.state_backup_path)
@@ -988,15 +1043,19 @@ class AppState:
         ``gui_state.sqlite3``).  Both are imported into the app-data database
         only when it holds no real data; the sources are never written to.
         """
+        self._load_failed = False
+        load_exception = None
         try:
             raw = self.storage.load() or {}
-        except Exception:
+        except Exception as exc:
             raw = {}
+            load_exception = exc
         if not isinstance(raw, dict):
             raw = {}
-        load_error = getattr(self.storage, "last_load_error", None)
+        load_error = getattr(self.storage, "last_load_error", None) or load_exception
         if load_error is not None:
             # A failed load previews as a mysteriously empty studio; say so.
+            self._load_failed = True
             self._last_load_error = str(load_error)
             _LOG.warning("State load failed; starting from defaults: %s", load_error)
 
@@ -1057,6 +1116,7 @@ class AppState:
             recovered = self._recover_from_backup()
             if recovered is not None:
                 raw = recovered
+                self._load_failed = False
 
         raw = self._migrate(raw)
         settings_raw = raw.get("settings")
@@ -1117,9 +1177,21 @@ class AppState:
                 self.accounts[name]["cookie_profile"] = index % max(1, profile_count)
 
         stats_raw = raw.get("stats")
-        self.stats = {
-            str(k).lower(): v for k, v in stats_raw.items() if isinstance(v, dict)
-        } if isinstance(stats_raw, dict) else {}
+        self.stats = {} if not isinstance(stats_raw, dict) else {}
+        if isinstance(stats_raw, dict):
+            for raw_key, raw_value in stats_raw.items():
+                if not isinstance(raw_value, dict):
+                    continue
+                key = str(raw_key).lower()
+                self.stats[key] = {
+                    "samples": _safe_session_samples(raw_value.get("samples")),
+                    "sessions": _safe_nonnegative_int(raw_value.get("sessions")),
+                    "seconds": _safe_nonnegative_float(raw_value.get("seconds")),
+                    **{
+                        k: v for k, v in raw_value.items()
+                        if k not in ("samples", "sessions", "seconds")
+                    },
+                }
         sessions_raw = raw.get("sessions_log")
         self.sessions_log = (
             [s for s in sessions_raw if isinstance(s, dict)][-200:]
@@ -1161,6 +1233,11 @@ class AppState:
     def save(self):
         """Persist atomically through the embedded SQLite store."""
         try:
+            if getattr(self, "_load_failed", False):
+                raise StateLoadProtectionError(
+                    "initial state load failed; refusing to overwrite existing "
+                    "data with in-memory defaults"
+                )
             # Snapshot AND write under one lock: another thread cannot mutate
             # state between building the payload and handing it to SQLite.
             with self.lock:
@@ -1183,7 +1260,9 @@ class AppState:
 
     def export_json(self) -> str:
         """Human-readable JSON snapshot for the backup endpoint."""
-        return json.dumps(self._payload(), indent=2, ensure_ascii=False)
+        with self.lock:
+            snapshot = copy.deepcopy(self._payload())
+        return json.dumps(snapshot, indent=2, ensure_ascii=False)
 
     @staticmethod
     def sanitize_username(value) -> str:
@@ -1443,19 +1522,35 @@ class AppState:
             raise outcome["error"]
         return outcome.get("account")
 
-    def quick_add_and_resolve(self, username: str) -> tuple[dict | None, bool, str | None]:
+    def quick_add_and_resolve(
+        self, username: str, *, cancel_event=None
+    ) -> tuple[dict | None, bool, str | None]:
         """Add an account and resolve its live status in a single call.
 
         Returns ``(public_account, added, error)``. ``error`` is ``None`` when
         the status was resolved and a short, human-readable message when the
         check failed. Internal exception text/paths are never returned.
+        ``cancel_event``, when supplied, cancels this request. Rollback only
+        removes an account this call created; pre-existing accounts stay.
         """
+        def cancelled() -> bool:
+            return bool(cancel_event is not None and cancel_event.is_set())
+
+        def rollback_added(key: str, added: bool) -> None:
+            if added and key in self.accounts:
+                self.remove_account(key)
+
+        if cancelled():
+            return None, False, None
         # ``created`` is determined under the insert lock, so two simultaneous
         # adds of the same name cannot both claim to have created the account.
         account, added = self._insert_account(username)
         if not account:
             return None, False, None
         key = str(account.get("username") or "").lower()
+        if cancelled():
+            rollback_added(key, added)
+            return None, added, None
 
         # check_account runs in wait mode: a scheduled poll or another
         # simultaneous quick-add that is already resolving this creator is
@@ -1470,6 +1565,9 @@ class AppState:
             # account is still added, but its status could not be resolved.
             resolved = None
             check_failed = True
+        if cancelled():
+            rollback_added(key, added)
+            return None, added, None
         if not resolved:
             resolved = self.public_account(key) or dict(account)
 
@@ -1650,6 +1748,11 @@ class AppState:
                         proxy=self.settings.get("proxy") or None,
                     )
             with self.lock:
+                # The account may have been removed or re-added, or another
+                # check may own it, while network I/O was in flight. Never
+                # mutate a stale incarnation or recreate removed state.
+                if self.accounts.get(key) is not acc:
+                    return self.public_account(key) if key in self.accounts else None
                 was_live = bool(acc.get("live"))
                 acc.update(
                     {
@@ -1741,24 +1844,39 @@ class AppState:
             return self.public_account(key)
         except Exception as e:
             with self.lock:
-                acc["error"] = str(e)
-                backoff = min(self._check_backoff.get(key, 0) + 1, 5)
-                self._check_backoff[key] = backoff
-                base = self._poll_interval()
-                delay = min(base * (2 ** backoff), 15 * 60)
-                self._next_check[key] = time.time() + self._paced_delay(delay, acc)
-            self.log("error", f"Check failed for @{acc['username']}: {e}")
-            return self.public_account(key)
+                if self.accounts.get(key) is acc:
+                    acc["error"] = str(e)
+                    backoff = min(self._check_backoff.get(key, 0) + 1, 5)
+                    self._check_backoff[key] = backoff
+                    base = self._poll_interval()
+                    delay = min(base * (2 ** backoff), 15 * 60)
+                    self._next_check[key] = time.time() + self._paced_delay(delay, acc)
+                    username = acc.get("username", key)
+                else:
+                    username = key
+                    if key in self.accounts:
+                        return self.public_account(key)
+                    return None
+            self.log("error", f"Check failed for @{username}: {e}")
+            return self.public_account(key) if key in self.accounts else None
         finally:
             with self.lock:
                 self._checking.discard(key)
 
     def _sample(self, key: str, viewers: int, live: bool):
-        s = self.stats.setdefault(key, {"samples": [], "sessions": 0, "seconds": 0.0})
-        s.setdefault("samples", [])
+        if key not in self.accounts:
+            return
+        s = self.stats.get(key)
+        if not isinstance(s, dict):
+            s = {"samples": [], "sessions": 0, "seconds": 0.0}
+            self.stats[key] = s
+        samples = _safe_session_samples(s.get("samples"))
+        s["samples"] = samples
+        s["sessions"] = _safe_nonnegative_int(s.get("sessions"))
+        s["seconds"] = _safe_nonnegative_float(s.get("seconds"))
         if live:
-            s["samples"].append([int(time.time()), int(viewers or 0)])
-            s["samples"] = s["samples"][-720:]
+            samples.append([int(time.time()), _safe_nonnegative_int(viewers)])
+            s["samples"] = samples[-720:]
 
     def mark_offline(self, name: str):
         """Cheap offline update from a batch gate — no room/info request."""
@@ -2045,12 +2163,14 @@ class AppState:
                 # a finished job from an earlier session — replace it
                 self.jobs.pop(key, None)
             running = sum(1 for j in self.jobs.values() if j.is_running())
-            if running >= int(self.settings.get("max_concurrent", 9)):
+            max_concurrent = max(1, _integer(self.settings.get("max_concurrent"), 9))
+            if running >= max_concurrent:
                 self.log("warn", "Concurrent recording limit reached.")
                 return self.public_account(key)
             try:
                 free = shutil.disk_usage(self.output_folder()).free / (1024 ** 3)
-                if free < float(self.settings.get("min_free_gb") or 0):
+                min_free_gb = max(0.0, _finite_number(self.settings.get("min_free_gb"), 0))
+                if free < min_free_gb:
                     self.log("error", f"Recording blocked: only {free:.1f} GB free.")
                     return self.public_account(key)
             except OSError:
@@ -2083,9 +2203,9 @@ class AppState:
                 ffmpeg_path=self.settings.get("ffmpeg_path") or "ffmpeg",
                 use_telegram=bool(self.settings.get("telegram")),
                 use_tikrec=bool(self.settings.get("use_tikrec", True)),
-                min_free_gb=float(self.settings.get("min_free_gb") or 0),
+                min_free_gb=max(0.0, _finite_number(self.settings.get("min_free_gb"), 0)),
                 encoder=str(self.settings.get("encoder") or "auto"),
-                duration=int(self.settings.get("max_recording_seconds") or 0) or None,
+                duration=max(0, _integer(self.settings.get("max_recording_seconds"), 0)) or None,
                 prefetched_streams=prefetched_streams,
                 prefetched_at=prefetched_at,
             )
@@ -2180,7 +2300,7 @@ class AppState:
     def _on_job_event(self, key: str, kind: str, payload: dict, job=None):
         acc = self.accounts.get(key) or {}
         current = self.jobs.get(key)
-        superseded = job is not None and current is not None and current is not job
+        superseded = job is not None and current is not job
         if kind == "log":
             self.log("info", payload.get("message", ""))
         elif kind == "error":
@@ -2202,25 +2322,35 @@ class AppState:
             stats = payload.get("stats")
             session = None
             with self.lock:
-                if kind == "finished" and not superseded:
+                if kind == "finished" and not superseded and key in self.accounts:
                     self._last_job_end[key] = time.time()
-                st = self.stats.setdefault(key, {"samples": [], "sessions": 0, "seconds": 0.0})
+                # Late terminal events from removed, replaced, or superseded
+                # jobs must not recreate/resettle per-account statistics.
+                accepts_session = key in self.accounts and not superseded
                 if stats and getattr(stats, "elapsed", 0):
-                    st["sessions"] = int(st.get("sessions", 0)) + 1
-                    st["seconds"] = float(st.get("seconds", 0)) + float(stats.elapsed)
-                    started = float(getattr(stats, "started_at", 0) or 0)
-                    ended = time.time()
-                    session = {
-                        "username": acc.get("username", key),
-                        "start": started or (ended - float(stats.elapsed)),
-                        "end": ended,
-                        "seconds": round(float(stats.elapsed), 1),
-                        "status": getattr(stats, "status", ""),
-                        "output": getattr(stats, "output_file", "") or "",
-                    }
-                    self.sessions_log.append(session)
-                    self.sessions_log = self.sessions_log[-200:]
-                if key in self.accounts and not superseded:
+                    elapsed = max(0.0, _finite_number(getattr(stats, "elapsed", 0)))
+                else:
+                    elapsed = 0.0
+                if accepts_session:
+                    st = self.stats.get(key)
+                    if not isinstance(st, dict):
+                        st = {"samples": [], "sessions": 0, "seconds": 0.0}
+                        self.stats[key] = st
+                    if elapsed:
+                        st["sessions"] = _safe_nonnegative_int(st.get("sessions")) + 1
+                        st["seconds"] = _safe_nonnegative_float(st.get("seconds")) + elapsed
+                        started = _finite_number(getattr(stats, "started_at", 0))
+                        ended = time.time()
+                        session = {
+                            "username": acc.get("username", key),
+                            "start": started or (ended - elapsed),
+                            "end": ended,
+                            "seconds": round(elapsed, 1),
+                            "status": getattr(stats, "status", ""),
+                            "output": getattr(stats, "output_file", "") or "",
+                        }
+                        self.sessions_log.append(session)
+                        self.sessions_log = self.sessions_log[-200:]
                     self.accounts[key]["recording"] = False
             self.save()
             if session and session["status"] == "done" and session["output"]:
@@ -2230,7 +2360,7 @@ class AppState:
                     daemon=True,
                     name="sidecar",
                 ).start()
-            if stats and stats.status == "done":
+            if accepts_session and stats and stats.status == "done":
                 self.log("success", f"Saved recording for @{acc.get('username', key)}.")
                 self._notify(
                     "Recording saved",
@@ -2239,7 +2369,7 @@ class AppState:
                     "done",
                     "notify_on_finish",
                 )
-            elif stats and stats.status == "error":
+            elif accepts_session and stats and stats.status == "error":
                 self._notify(
                     "Recording failed",
                     f"@{acc.get('username', key)}: {getattr(stats, 'message', '')}",
@@ -2261,12 +2391,14 @@ class AppState:
             for key, st in self.stats.items():
                 if key not in self.accounts:
                     continue
-                seconds = float(st.get("seconds", 0) or 0)
-                sessions = int(st.get("sessions", 0) or 0)
+                if not isinstance(st, dict):
+                    st = {"samples": [], "sessions": 0, "seconds": 0.0}
+                seconds = _safe_nonnegative_float(st.get("seconds"))
+                sessions = _safe_nonnegative_int(st.get("sessions"))
                 total_seconds += seconds
                 total_sessions += sessions
-                samples = (st.get("samples") or [])[-240:]
-                viewers = [int(s[1]) for s in samples if len(s) > 1]
+                samples = _safe_session_samples(st.get("samples"))[-240:]
+                viewers = [int(s[1]) for s in samples]
                 peak = max(viewers) if viewers else 0
                 global_peak = max(global_peak, peak)
                 per[self.accounts.get(key, {}).get("username", key)] = {
@@ -2371,9 +2503,7 @@ class AppState:
                 "bytes": path.stat().st_size,
                 "file": path.name,
             }
-            path.with_suffix(".json").write_text(
-                json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
+            _atomic_write_json(path.with_suffix(".json"), data)
             thumb = path.with_suffix(".jpg")
             ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
             subprocess.run(
@@ -2632,17 +2762,28 @@ class AppState:
 
     @staticmethod
     def _recording_age(path: Path, recording: dict, sidecar) -> float:
-        """Prefer sidecar ``recorded_at``; fall back to file mtime."""
+        """Prefer a plausible sidecar ``recorded_at``; fall back to file mtime."""
         if isinstance(sidecar, dict):
             try:
-                recorded_at = float(sidecar.get("recorded_at"))
-                if recorded_at > 0:
-                    return recorded_at
-            except (TypeError, ValueError):
+                raw_recorded_at = sidecar.get("recorded_at")
+                if not isinstance(raw_recorded_at, bool):
+                    recorded_at = float(raw_recorded_at)
+                    now = time.time()
+                    if (
+                        math.isfinite(recorded_at)
+                        and recorded_at > 0
+                        # Freshly created matching metadata with a bogus epoch
+                        # must not override the actual file age. Legacy records
+                        # predating 1980 simply fall back to mtime.
+                        and recorded_at >= 315532800.0
+                        and recorded_at <= now + 300.0
+                    ):
+                        return recorded_at
+            except (TypeError, ValueError, OverflowError):
                 pass
         try:
             return float(recording.get("mtime") or path.stat().st_mtime)
-        except (OSError, TypeError, ValueError):
+        except (OSError, TypeError, ValueError, OverflowError):
             return 0.0
 
     def cleanup_retention(self) -> int:
@@ -2652,12 +2793,26 @@ class AppState:
         cutoff = time.time() - days * 86400
         active = self.active_recording_paths()
         deleted = 0
+        output_root = self.output_folder().resolve()
+        app_root = ROOT.resolve()
         for recording in self.recordings():
             raw_path = recording.get("path")
             if not isinstance(raw_path, str):
                 continue
             path = self.safe_recording_path(raw_path, must_exist=True)
             if not path or path.suffix.lower() != ".mp4":
+                continue
+            try:
+                canonical = path.resolve()
+            except (OSError, ValueError):
+                continue
+            # `recordings()` can list legacy app-root MP4s. Retention may only
+            # remove app-generated recordings; arbitrary user media next to the
+            # executable (or in app root) is never expired. Everything listed
+            # under the configured output directory is eligible.
+            in_output = canonical == output_root or output_root in canonical.parents
+            legacy_recorder = canonical.parent == app_root and canonical.name.startswith("TK_")
+            if not (in_output or legacy_recorder):
                 continue
             if path.name.endswith(".tmp.mp4") or str(path) in active:
                 continue

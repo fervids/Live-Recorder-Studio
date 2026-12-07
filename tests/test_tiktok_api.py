@@ -457,11 +457,10 @@ class DownloadTlsRecoveryTests(unittest.TestCase):
         with patch.object(api, "_room_info_payload", side_effect=blocked):
             with self.assertRaises(RateLimitedError):
                 api.resolve_stream("123", user="creator")
-        # A *transient* transport error is still treated as "not reachable",
-        # not as live data.
+        # A *transient* transport error is UNKNOWN, not verified offline.
         with patch.object(api, "_room_info_payload", side_effect=OSError("reset")):
-            live, _, streams = api.resolve_stream("123", user="creator")
-        self.assertEqual(live, False)
+            with self.assertRaises(OSError):
+                api.resolve_stream("123", user="creator")
 
 
 class DownloadHeaderTests(unittest.TestCase):

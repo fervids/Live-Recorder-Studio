@@ -133,6 +133,14 @@ _EXPECTED_COLUMNS = {
     "sessions": ("id", "payload"),
 }
 
+_REQUIRED_COLUMNS = {
+    "meta": ("key", "value"),
+    "settings": ("key", "value"),
+    "accounts": ("username", "payload"),
+    "stats": ("username", "payload"),
+    "sessions": ("payload",),
+}
+
 _KNOWN_KEYS = (
     "schema_version", "settings", "order", "stats", "sessions_log", "accounts",
 )
@@ -231,6 +239,34 @@ class StateStorage:
                 payload = self._read_payload(conn, self._version(conn))
                 self.last_load_error = None
                 return payload
+            except sqlite3.DatabaseError as exc:
+                _LOG.warning("Could not load state from %s: %s", self._path, exc)
+                self.last_load_error = exc
+                conn = self._conn
+                if (
+                    conn is not None
+                    and not _is_busy(exc)
+                    and self._is_file_corruption(conn, exc)
+                ):
+                    _LOG.warning(
+                        "Quarantining corrupt state database %s: %s",
+                        self._path, exc,
+                    )
+                    try:
+                        conn.close()
+                    except sqlite3.Error:
+                        pass
+                    self._conn = None
+                    self._quarantine_file()
+                    # Recovery snapshot restoration happens in AppState only if
+                    # we return a genuinely empty (not merely unreadable) DB.
+                    fresh = self._connect()
+                    self._create_schema(fresh)
+                    self._conn = fresh
+                    self.last_load_error = None
+                    return default_payload()
+                self._invalidate()
+                return default_payload()
             except Exception as exc:  # never break app startup over stored state
                 _LOG.warning("Could not load state from %s: %s", self._path, exc)
                 self.last_load_error = exc
@@ -253,16 +289,12 @@ class StateStorage:
             conn = self._open()
             if not isinstance(payload, dict):
                 payload = {}
-            try:
-                stored_version = self._version(conn)
-            except sqlite3.Error:
-                stored_version = CURRENT_SCHEMA_VERSION
-            if stored_version > CURRENT_SCHEMA_VERSION:
+            payload_version = _version(payload.get("schema_version", CURRENT_SCHEMA_VERSION))
+            if payload_version > CURRENT_SCHEMA_VERSION:
                 raise StateSchemaTooNew(
-                    f"state schema {stored_version} is newer than supported "
+                    f"state schema {payload_version} is newer than supported "
                     f"version {CURRENT_SCHEMA_VERSION}; refusing to write"
                 )
-            version = max(_version(payload.get("schema_version")), stored_version)
 
             settings_value = payload.get("settings")
             settings_value = settings_value if isinstance(settings_value, dict) else {}
@@ -316,19 +348,37 @@ class StateStorage:
             }
             setting_rows = list(setting_by_key.items())
 
-            if (
-                not allow_empty
-                and not (account_rows or setting_rows or stat_rows or session_rows)
-                and self._has_rows(conn)
-            ):
-                raise StateStorageError(
-                    "refusing to overwrite a non-empty state database with an "
-                    "empty payload"
-                )
-
             for attempt in range(_BUSY_RETRIES):
                 try:
                     conn.execute("BEGIN IMMEDIATE")
+                    # Re-check safety *inside* BEGIN IMMEDIATE. Another process
+                    # or instance may have committed data/version changes since
+                    # payload construction; check-then-act outside this write
+                    # transaction is not sufficient.
+                    try:
+                        stored_version = self._version(conn)
+                    except sqlite3.Error:
+                        stored_version = CURRENT_SCHEMA_VERSION
+                    if stored_version > CURRENT_SCHEMA_VERSION:
+                        raise StateSchemaTooNew(
+                            f"state schema {stored_version} is newer than supported "
+                            f"version {CURRENT_SCHEMA_VERSION}; refusing to write"
+                        )
+                    if payload_version > CURRENT_SCHEMA_VERSION:
+                        raise StateSchemaTooNew(
+                            f"state schema {payload_version} is newer than supported "
+                            f"version {CURRENT_SCHEMA_VERSION}; refusing to write"
+                        )
+                    version = max(payload_version, stored_version)
+                    if (
+                        not allow_empty
+                        and not (account_rows or setting_rows or stat_rows or session_rows)
+                        and self._has_rows(conn)
+                    ):
+                        raise StateStorageError(
+                            "refusing to overwrite a non-empty state database with an "
+                            "empty payload"
+                        )
                     conn.execute("DELETE FROM settings")
                     conn.executemany(
                         "INSERT INTO settings(key, value) VALUES (?, ?)", setting_rows
@@ -568,7 +618,11 @@ class StateStorage:
         conn.execute(f'ALTER TABLE "{table}" RENAME TO "{backup}"')
         conn.execute(ddl)
         common = [name for name in _EXPECTED_COLUMNS[table] if name in info]
-        if len(common) == len(_EXPECTED_COLUMNS[table]):
+        # Copy every column that exists in both shapes. Missing optional columns
+        # receive schema defaults instead of making us drop intact columns and
+        # rows. Required columns gate copying because they have no usable
+        # default in SQLite.
+        if all(name in info for name in _REQUIRED_COLUMNS[table]):
             columns = ", ".join(f'"{name}"' for name in common)
             conn.execute(
                 f'INSERT INTO "{table}"({columns}) SELECT {columns} FROM "{backup}"'

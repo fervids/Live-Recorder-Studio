@@ -31,21 +31,21 @@ def _renamed(path: str | Path, extension: str) -> str:
 
 class VideoManagement:
     @staticmethod
-    def _discard_partial(output_file: str, source: str) -> None:
-        """Remove ffmpeg's partial output after a failed conversion."""
+    def _discard_partial(
+        output_file: str, source: str, *, output_preexisting: bool = False
+    ) -> None:
+        """Remove only this run's partial output after a failed conversion."""
+        if output_preexisting:
+            return
         out = Path(output_file)
-        candidates = [out]
         try:
-            candidates.extend(out.parent.glob(out.stem + ".tmp*.mp4"))
+            if os.path.abspath(os.fspath(out)) == os.path.abspath(os.fspath(source)):
+                return
+            out.unlink(missing_ok=True)
         except OSError:
             pass
-        for candidate in candidates:
-            if str(candidate) == source:
-                continue
-            try:
-                candidate.unlink(missing_ok=True)
-            except OSError:
-                pass
+        # Do not recursively glob `<stem>.tmp*.mp4`: matching files can
+        # predate this run. No temporary outputs are created by this helper.
 
     @staticmethod
     def wait_for_file_release(file: str | Path, timeout: int = 10) -> bool:
@@ -62,7 +62,7 @@ class VideoManagement:
         start_time = time.time()
         while time.time() - start_time < timeout:
             try:
-                with open(path, "ab"):
+                with open(path, "rb"):
                     return True
             except PermissionError:
                 time.sleep(0.5)
@@ -84,7 +84,15 @@ class VideoManagement:
         """
         file = str(file)
         output_file = _renamed(file, ".mp4")
+        output_preexisting = os.path.lexists(output_file)
         logger.info("Converting {} to MP4 format...".format(file))
+
+        if output_preexisting:
+            logger.error(
+                f"Refusing to overwrite existing MP4 output at {output_file}; "
+                "source recording was kept."
+            )
+            return
 
         if not VideoManagement.wait_for_file_release(file):
             logger.error(
@@ -124,13 +132,17 @@ class VideoManagement:
             )
 
         except subprocess.TimeoutExpired:
-            VideoManagement._discard_partial(output_file, file)
+            VideoManagement._discard_partial(
+                output_file, file, output_preexisting=output_preexisting
+            )
             logger.error(
                 f"ffmpeg conversion timed out after {_FFMPEG_TIMEOUT_S}s: {file}"
             )
             return
         except subprocess.CalledProcessError as e:
-            VideoManagement._discard_partial(output_file, file)
+            VideoManagement._discard_partial(
+                output_file, file, output_preexisting=output_preexisting
+            )
             stderr = (
                 e.stderr.decode(errors="replace")
                 if isinstance(e.stderr, bytes)
@@ -139,19 +151,40 @@ class VideoManagement:
             logger.error(f"ffmpeg conversion failed: {stderr}")
             return
         except Exception as e:
-            VideoManagement._discard_partial(output_file, file)
+            VideoManagement._discard_partial(
+                output_file, file, output_preexisting=output_preexisting
+            )
             logger.error(f"ffmpeg conversion failed: {e}")
             return
 
         # Never delete the source unless ffmpeg produced a non-empty output.
         output_path = Path(output_file)
         if not output_path.is_file() or output_path.stat().st_size == 0:
-            VideoManagement._discard_partial(output_file, file)
+            VideoManagement._discard_partial(
+                output_file, file, output_preexisting=output_preexisting
+            )
             logger.error(
                 f"ffmpeg produced no usable MP4 at {output_file}; "
                 f"keeping the source recording {file}."
             )
             return
 
-        os.remove(file)
+        try:
+            os.remove(file)
+        except OSError as unlink_error:
+            # Conversion itself succeeded. Preserve source honestly without
+            # leaving raw FLV bytes in a `_flv.mp4` recordings-list name.
+            raw_flv = _renamed(file, ".flv")
+            try:
+                os.rename(file, raw_flv)
+                logger.info(f"Raw source renamed to {raw_flv}; removal failed: {unlink_error}")
+            except OSError as rename_error:
+                try:
+                    os.rename(file, os.fspath(file) + ".partial")
+                    logger.info(f"Raw source moved out of *.mp4; removal failed: {unlink_error}")
+                except OSError as partial_error:
+                    logger.error(
+                        f"Converted MP4 exists but raw source could not be removed/renamed: "
+                        f"{file}; removal={unlink_error}; rename={rename_error}; partial={partial_error}"
+                    )
         logger.info(f"Finished converting {output_path.resolve()}\n")

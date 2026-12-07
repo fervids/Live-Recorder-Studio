@@ -58,10 +58,7 @@ class MultiviewPaneTests(unittest.TestCase):
         self.assertIn("state.gridPaused.delete(userKey(acc.username));  // an explicit pause is over", self.js)
         self.assertIn("function isGridPaused(", self.js)
         membership = [
-            m for m in re.finditer(
-                r"isGridPlaying\(a\.username\) \|\| \(i < gridPlayerLimit\(\) && !isGridPaused\(a\.username\)\)",
-                self.js,
-            )
+            m for m in re.finditer(r"autoBudget > 0 && !state\.gridPaused\.has\(key\)", self.js)
         ]
         self.assertEqual(len(membership), 1)
         # an evicted tile lands in the same explicitly-paused state

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import http.client
 import ipaddress
 import io
 import json
@@ -131,6 +132,11 @@ _SSE_CONNECTIONS = 0
 _COOKIE_IMPORT = CookieImport()
 _COOKIE_IMPORT_LOCK = threading.Lock()
 
+# Per-request cancellation for synchronous quick-add resolution. Events are
+# created before insertion so cancellation cannot race server registration.
+_QUICK_ADD_LOCK = threading.Lock()
+_QUICK_ADD_CANCELS: dict[str, threading.Event] = {}
+
 # The UI page heartbeats here. Edge often hands a --app= launch off to an
 # already-running browser and the spawned process exits immediately, so the
 # launcher cannot use process lifetime to decide when to stop the server.
@@ -206,17 +212,36 @@ def _normalize_username(value) -> str:
 
 
 def _active_recording_paths() -> set[Path]:
+    """Resolved output paths of active recordings; fail closed when unknown.
+
+    One malformed path reported by the recorder must not hide every other
+    active recording. Failure to obtain the authoritative list at all is a
+    service error, never an empty (fail-open) result.
+    """
     fn = getattr(STATE, "active_recording_paths", None)
     if not callable(fn):
-        return set()
+        raise _RequestError("Could not verify active recordings", 503)
     try:
-        return {Path(str(p)).expanduser().resolve() for p in fn()}
-    except Exception:
-        return set()
+        raw_paths = list(fn())
+    except Exception as exc:
+        raise _RequestError("Could not verify active recordings", 503) from exc
+    active: set[Path] = set()
+    for raw_path in raw_paths:
+        try:
+            active.add(Path(str(raw_path)).expanduser().resolve())
+        except Exception:
+            # Keep every other active path usable; only this malformed entry
+            # cannot be matched against a recording name.
+            continue
+    return active
 
 
 def _is_active(path: Path) -> bool:
-    return path.resolve() in _active_recording_paths()
+    try:
+        resolved = Path(path).expanduser().resolve()
+    except Exception as exc:
+        raise _RequestError("Could not verify active recordings", 503) from exc
+    return resolved in _active_recording_paths()
 
 
 def _valid_ffmpeg_path(value) -> bool:
@@ -345,7 +370,12 @@ def _heavy_submit(key: str, work):
             with _HEAVY_LOCK:
                 state = _HEAVY_STATUS.get(token)
                 if state is not None:
-                    state.update(status="error", error=" ".join(str(exc).split())[:200])
+                    state.update(
+                        status="error",
+                        error=" ".join(
+                            _scrub_log_text(str(exc)).split()
+                        )[:200],
+                    )
         finally:
             with _HEAVY_LOCK:
                 state = _HEAVY_STATUS.get(token)
@@ -364,6 +394,28 @@ def _heavy_snapshot(token: str) -> dict:
         return copy.deepcopy(_HEAVY_STATUS.get(token, {}))
 
 
+_INTEGER_STRING_RE = re.compile(r"[+-]?[0-9]+")
+
+
+def _strict_integer(value, *, message="must be an integer", code=400):
+    """Return an exact integer or raise ``_RequestError``; never truncate."""
+    if isinstance(value, bool):
+        raise _RequestError(message, code)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str) and _INTEGER_STRING_RE.fullmatch(value):
+        try:
+            # Strip redundant leading zeroes before conversion: Python's
+            # integer-string digit safety limit does not change the value.
+            sign = value[:1] if value[:1] in ("+", "-") else ""
+            digits = value[1:] if sign else value
+            normalized = sign + ((digits.lstrip("0") or "0"))
+            return int(normalized, 10)
+        except (ValueError, OverflowError) as exc:
+            raise _RequestError(message, code) from exc
+    raise _RequestError(message, code)
+
+
 def _coerce_setting_number(data: dict, current: dict, key: str, default,
                            minimum: float, maximum: float | None = None,
                            integer: bool = True):
@@ -372,25 +424,118 @@ def _coerce_setting_number(data: dict, current: dict, key: str, default,
     Raises ``_RequestError`` for non-numeric input so callers can reject the
     whole settings payload before touching STATE.settings.
     """
-    raw = data[key] if key in data else current.get(key, default)
-    if raw is None or raw == "":
-        raw = default
+    message = f"{key} must be a number"
+    if key in data:
+        raw = data[key]
+    else:
+        raw = current.get(key, default)
+        if raw is None or raw == "":
+            raw = default
     if isinstance(raw, bool):
-        raise _RequestError(f"{key} must be a number")
+        raise _RequestError(message)
+
     try:
-        value = int(raw) if integer else float(raw)
-    except (TypeError, ValueError, OverflowError):
-        raise _RequestError(f"{key} must be a number")
-    if isinstance(value, float) and not math.isfinite(value):
-        raise _RequestError(f"{key} must be a number")
-    value = max(minimum, value)
-    if maximum is not None:
-        value = min(maximum, value)
+        if integer:
+            value = _strict_integer(raw, message=message)
+        else:
+            if not isinstance(raw, (int, float, str)):
+                raise _RequestError(message)
+            if isinstance(raw, str) and "_" in raw:
+                raise _RequestError(message)
+            # ``float`` can overflow a huge integer or numeric string. Both
+            # OverflowError and ValueError are invalid input, not a traceback.
+            value = float(raw)
+            if not math.isfinite(value):
+                raise _RequestError(message)
+    except _RequestError:
+        raise
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _RequestError(message) from exc
+
+    try:
+        value = max(minimum, value)
+        if maximum is not None:
+            value = min(maximum, value)
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise _RequestError(message) from exc
     return value
 
 
 def _json_bytes(obj) -> bytes:
     return json.dumps(obj, default=str).encode("utf-8")
+
+
+_SCRUB_URL_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9+.-]*://[^\s<>\"']+")
+_SCRUB_REDACTED = "<redacted>"
+_SCRUB_URL = "<url>"
+
+
+def _cookie_import_public(
+    info, *, active: bool = True, include_start: bool = False
+) -> dict:
+    """Safe API projection for cookie-import; raw cookie values stay private."""
+    source = info if isinstance(info, dict) else {}
+    try:
+        count = int(source.get("count") or 0)
+    except (TypeError, ValueError, OverflowError):
+        count = 0
+    result = {
+        "active": bool(active),
+        "logged_in": bool(source.get("logged_in", False)),
+        "count": max(0, count),
+    }
+    error = source.get("error")
+    if error:
+        result["error"] = _scrub_log_text(str(error))
+    # The helper's guided URL contains no session material; expose it only when
+    # ``start`` explicitly returned it. ``port`` is likewise local metadata.
+    if include_start:
+        for key in ("port", "url"):
+            if key in source and source[key] is not None:
+                result[key] = source[key]
+    return result
+
+
+def _scrub_log_text(value) -> str:
+    """Remove credentials, tokens and known secrets from log output."""
+    if value is None:
+        text = ""
+    else:
+        try:
+            text = str(value)
+        except Exception:
+            text = type(value).__name__
+    secrets: list[str] = []
+
+    settings = getattr(STATE, "settings", None) or {}
+    if isinstance(settings, dict):
+        for key in ("proxy", "webhook_url"):
+            secret = settings.get(key)
+            if secret:
+                secrets.append(str(secret))
+
+    # Cookie/device secrets are readily available in the shared cookie store.
+    # Never let a failure to inspect one source suppress ordinary URL scrubbing.
+    try:
+        profiles = read_cookie_profiles()
+    except Exception:
+        profiles = []
+    for profile in profiles or []:
+        if not isinstance(profile, dict):
+            continue
+        device_id = profile.get("device_id")
+        if device_id:
+            secrets.append(str(device_id))
+        cookies = profile.get("cookies") or {}
+        if isinstance(cookies, dict):
+            for secret in cookies.values():
+                if secret:
+                    secrets.append(str(secret))
+
+    for secret in sorted(set(secrets), key=len, reverse=True):
+        if secret:
+            text = text.replace(secret, _SCRUB_REDACTED)
+    return _SCRUB_URL_RE.sub(_SCRUB_URL, text)
 
 
 # ---- Human-like request settings -------------------------------------------
@@ -439,12 +584,32 @@ def _validate_human_settings(data: dict, settings: dict) -> str | None:
                 return "locale must be in xx-YY format (e.g. en-US)"
         elif key in _HUMAN_NUMBERS:
             low, high, integer = _HUMAN_NUMBERS[key]
-            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-                return f"{key} must be a number"
+            number_message = f"{key} must be a number"
+            if isinstance(value, bool):
+                return number_message
             try:
-                number = int(value) if integer else float(value)
-            except (TypeError, ValueError):
-                return f"{key} must be a number"
+                if integer:
+                    # Only real ints and exact base-10 integer strings are
+                    # valid. In particular, int(1.9) truncation and int("1_0")
+                    # spelling are never accepted for an integer field.
+                    if isinstance(value, int):
+                        number = value
+                    elif isinstance(value, str) and _INTEGER_STRING_RE.fullmatch(value):
+                        number = _strict_integer(value, message=number_message)
+                    else:
+                        return number_message
+                else:
+                    if not isinstance(value, (int, float, str)):
+                        return number_message
+                    if isinstance(value, str) and "_" in value:
+                        return number_message
+                    number = float(value)
+                    if not math.isfinite(number):
+                        return number_message
+            except _RequestError:
+                return number_message
+            except (TypeError, ValueError, OverflowError):
+                return number_message
             if not (low <= number <= high):
                 return f"{key} must be between {low} and {high}"
             data[key] = number
@@ -452,9 +617,18 @@ def _validate_human_settings(data: dict, settings: dict) -> str | None:
             if not isinstance(value, bool):
                 return f"{key} must be a boolean"
     if "jitter_max_s" in data or "jitter_min_s" in data:
-        max_s = data.get("jitter_max_s", settings.get("jitter_max_s", 25))
-        min_s = data.get("jitter_min_s", settings.get("jitter_min_s", 3))
-        if max_s < min_s:
+        try:
+            max_s = data.get("jitter_max_s", settings.get("jitter_max_s", 25))
+            min_s = data.get("jitter_min_s", settings.get("jitter_min_s", 3))
+            # Both sides are validated/normalised above when supplied; stored
+            # values are checked defensively when called directly.
+            if isinstance(max_s, bool) or isinstance(min_s, bool):
+                return "jitter_max_s must be greater than or equal to jitter_min_s"
+            if not math.isfinite(float(max_s)) or not math.isfinite(float(min_s)):
+                return "jitter_max_s must be greater than or equal to jitter_min_s"
+            if max_s < min_s:
+                return "jitter_max_s must be greater than or equal to jitter_min_s"
+        except (TypeError, ValueError, OverflowError):
             return "jitter_max_s must be greater than or equal to jitter_min_s"
     return None
 
@@ -524,13 +698,114 @@ def _video_output_name(raw, source: Path) -> str:
     return name
 
 
+def _reject_json_constant(value: str):
+    """``json.loads(parse_constant=...)`` rejects NaN/Infinity spellings."""
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
+def _reject_non_finite_json(value) -> None:
+    """Recursively reject non-finite numbers produced by valid JSON syntax."""
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("Non-finite JSON number")
+    elif isinstance(value, list):
+        for item in value:
+            _reject_non_finite_json(item)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _reject_non_finite_json(item)
+
+
+def _read_json_dict(path: Path) -> dict | None:
+    """Read one JSON object safely; invalid/missing/unsafe sidecars are absent."""
+    try:
+        if path.is_symlink():
+            return None
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _digit_string_compare(digits: str, number: int) -> int:
+    """Compare a non-negative decimal digit string to int without int(digits)."""
+    if number < 0:
+        raise ValueError("number must be non-negative")
+    stripped = digits.lstrip("0") or "0"
+    target = str(int(number))
+    if len(stripped) < len(target):
+        return -1
+    if len(stripped) > len(target):
+        return 1
+    if stripped < target:
+        return -1
+    if stripped > target:
+        return 1
+    return 0
+
+
 def _video_output_path(folder: Path, name: str) -> tuple[Path, str]:
+    """Pick a collision-free, non-symlink output name inside ``folder``."""
+    folder = Path(folder)
+    if (
+        not isinstance(name, str)
+        or not name
+        or name in (".", "..")
+        or "/" in name
+        or "\\" in name
+        or Path(name).name != name
+    ):
+        raise _RequestError("Output name must not contain path separators")
+    if not name.lower().endswith(".mp4"):
+        raise _RequestError("Output name must end in .mp4")
     stem = name[:-4]
+
+    try:
+        folder_resolved = folder.resolve(strict=False)
+    except (OSError, ValueError, RuntimeError, OverflowError) as exc:
+        raise _RequestError("Output folder is not safe") from exc
+
+    def _check_contained(path: Path) -> None:
+        try:
+            resolved_path = path.resolve(strict=False)
+            parent_resolved = path.parent.resolve(strict=False)
+            inside = resolved_path.is_relative_to(folder_resolved)
+            parent_inside = parent_resolved.is_relative_to(folder_resolved)
+        except (OSError, ValueError, RuntimeError, OverflowError) as exc:
+            raise _RequestError("Output path is not safe") from exc
+        if not inside or not parent_inside:
+            raise _RequestError("Output path escapes the output folder")
+
+    def _is_symlink(path: Path) -> bool:
+        try:
+            return path.is_symlink()
+        except (OSError, ValueError, RuntimeError):
+            # If link status cannot be established, do not risk following it.
+            raise _RequestError("Output path symlink check failed")
+
+    def _lexists(path: Path) -> bool:
+        try:
+            return os.path.lexists(path)
+        except (OSError, ValueError, RuntimeError, OverflowError) as exc:
+            raise _RequestError("Output path existence check failed") from exc
+
     for index in range(1, _VIDEO_MAX_COLLISIONS + 1):
         candidate = f"{stem}.mp4" if index == 1 else f"{stem}-{index}.mp4"
         path = folder / candidate
-        if not path.exists():
-            return path, candidate
+        _check_contained(path)
+
+        # Check every name ffmpeg/recording sidecar writing might touch. A
+        # symlink collision is a hard error, never silently followed or skipped.
+        siblings = (path, path.with_suffix(".json"), path.with_suffix(".jpg"))
+        for sibling in siblings:
+            if _lexists(sibling) and _is_symlink(sibling):
+                raise _RequestError("Output name conflicts with a symlink")
+
+        if _lexists(path):
+            # Ordinary existing recordings retain the established -2, -3, ...
+            # collision numbering. Only non-symlink collisions advance.
+            continue
+        return path, candidate
     raise _RequestError("Could not find a free output name")
 
 
@@ -543,18 +818,33 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):  # silence noisy request logs
         return
 
+    def handle_one_request(self):
+        """Reset per-request body cache before dispatching each request."""
+        self._cached_body = None
+        super().handle_one_request()
+
     def _check_host(self):
         """Every method must target the exact loopback origin (DNS rebinding)."""
-        if getattr(self, "request_version", "HTTP/1.1") == "HTTP/1.0":
-            return  # HTTP/1.0 clients cannot send a Host header
-        host = self.headers.get("Host")
-        if not host or "@" in host:
+        version = getattr(self, "request_version", "HTTP/1.1") or "HTTP/1.1"
+        headers = getattr(self, "headers", None)
+        raw_host = headers.get("Host") if headers is not None else None
+        if raw_host is None:
+            # Host is mandatory in HTTP/1.1; only HTTP/1.0 permits omission.
+            if version == "HTTP/1.0":
+                return
+            raise _RequestError("Missing or invalid Host", 400)
+        if not isinstance(raw_host, str) or not raw_host.strip():
+            raise _RequestError("Missing or invalid Host", 400)
+        host = raw_host.strip()
+        if "@" in host:
             raise _RequestError("Missing or invalid Host", 400)
         try:
-            parsed = urlparse("//" + host.strip())
+            parsed = urlparse("//" + host)
             hostname = (parsed.hostname or "").lower()
             port = parsed.port
         except (TypeError, ValueError):
+            raise _RequestError("Invalid Host", 400)
+        if parsed.path or parsed.query or parsed.fragment:
             raise _RequestError("Invalid Host", 400)
         server_port = self.server.server_address[1]
         if hostname not in ("127.0.0.1", "localhost", "::1") or port != server_port:
@@ -617,22 +907,77 @@ class Handler(BaseHTTPRequestHandler):
         cached = getattr(self, "_cached_body", None)
         if cached is not None:
             return cached
-        transfer = (self.headers.get("Transfer-Encoding") or "").lower()
+
+        headers = getattr(self, "headers", None)
+        transfer = (headers.get("Transfer-Encoding") or "").lower() if headers else ""
         if "chunked" in transfer:
             raise _RequestError("Length Required", 411)
-        raw_length = self.headers.get("Content-Length")
-        if raw_length is None:
+
+        if headers is not None and hasattr(headers, "get_all"):
+            raw_values = headers.get_all("Content-Length", [])
+            raw_values = [] if raw_values is None else list(raw_values)
+        elif headers is not None:
+            raw_length = headers.get("Content-Length")
+            raw_values = [] if raw_length is None else [raw_length]
+        else:
+            raw_values = []
+
+        if not raw_values:
             self._cached_body = b""
             return b""
+        if len(raw_values) != 1:
+            # Duplicate Content-Length headers are a classic request-smuggling
+            # ambiguity; reject even when both values agree.
+            raise _RequestError("Invalid Content-Length")
+
+        raw_length = raw_values[0]
+        if not isinstance(raw_length, str):
+            raise _RequestError("Invalid Content-Length")
+        raw_length = raw_length.strip(" \t")
+        if not raw_length or re.fullmatch(r"[0-9]+", raw_length) is None:
+            raise _RequestError("Invalid Content-Length")
+
+        # Compare the non-negative decimal value before int(): an arbitrarily
+        # long digit string must not hit Python's integer digit safety limit.
+        significant_digits = raw_length.lstrip("0") or "0"
+        max_digits = len(str(MAX_BODY_BYTES))
+        max_text = str(MAX_BODY_BYTES)
+        too_large = (
+            len(significant_digits) > max_digits
+            or (
+                len(significant_digits) == max_digits
+                and significant_digits > max_text
+            )
+        )
+        if too_large:
+            raise _RequestError("Payload Too Large", 413)
         try:
-            length = int(raw_length.strip())
-        except (AttributeError, TypeError, ValueError):
-            raise _RequestError("Invalid Content-Length")
-        if length < 0:
-            raise _RequestError("Invalid Content-Length")
+            length = int(significant_digits, 10)
+        except (ValueError, OverflowError) as exc:
+            raise _RequestError("Invalid Content-Length") from exc
         if length > MAX_BODY_BYTES:
             raise _RequestError("Payload Too Large", 413)
-        self._cached_body = self.rfile.read(length)
+
+        if length == 0:
+            self._cached_body = b""
+            return b""
+
+        try:
+            received = self.rfile.read(length)
+        except TimeoutError as exc:
+            self.close_connection = True
+            raise _RequestError("Request body read timed out", 408) from exc
+        except http.client.IncompleteRead as exc:
+            self.close_connection = True
+            raise _RequestError("Incomplete request body", 400) from exc
+        except (OSError, ValueError) as exc:
+            self.close_connection = True
+            raise _RequestError("Incomplete request body", 400) from exc
+
+        if received is None or len(received) != length:
+            self.close_connection = True
+            raise _RequestError("Incomplete request body", 400)
+        self._cached_body = received
         return self._cached_body
 
     def _guard(self):
@@ -653,9 +998,14 @@ class Handler(BaseHTTPRequestHandler):
         if not raw:
             return {}
         try:
-            data = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            raise _RequestError("Malformed JSON body")
+            text = raw.decode("utf-8")
+            data = json.loads(
+                text,
+                parse_constant=_reject_json_constant,
+            )
+            _reject_non_finite_json(data)
+        except (UnicodeDecodeError, ValueError, json.JSONDecodeError, OverflowError, RecursionError):
+            raise _RequestError("Malformed JSON body", 400)
         if not isinstance(data, dict):
             raise _RequestError("JSON body must be an object")
         return data
@@ -722,20 +1072,28 @@ class Handler(BaseHTTPRequestHandler):
     def _serve_file_range(self, path: Path, size: int, ctype: str):
         """Serve a recording with real Range support, without loading it into RAM."""
         header = (self.headers.get("Range") or "").strip()
-        # Unknown units and multi-range requests are ignored (RFC 9110 allows
-        # a server to disregard a Range it does not implement) rather than
-        # forcing a 416 on otherwise valid clients.
-        if header:
-            if not header.lower().startswith("bytes=") or "," in header:
-                header = ""
         headers = {
             "Content-Type": ctype,
             "Accept-Ranges": "bytes",
             "Cache-Control": "no-store",
         }
         headers.update(self._origin_headers())
+
+        # Unknown units, malformed ranges and RFC multi-range requests are
+        # ignored (RFC 9110 permits serving a full representation). Syntax is
+        # checked before the empty-file shortcut; only syntactically valid but
+        # unsatisfiable ranges receive 416. A comma means multi-range, which is
+        # intentionally not implemented. Matching the unit itself is insensitive
+        # to case, as required by HTTP.
+        match = re.fullmatch(r"bytes=([0-9]*)-([0-9]*)", header, flags=re.IGNORECASE) if header else None
+        if match is not None and "," in header:
+            match = None
+        # ``re.fullmatch`` on a huge \d* string never converts it to int. A
+        # non-match (including unknown units) simply leaves the full response.
+        syntactically_valid_range = bool(match and (match.group(1) or match.group(2)))
+
         if size == 0:
-            if header:
+            if syntactically_valid_range:
                 return self._send_range_error(size)
             headers["Content-Length"] = "0"
             self.send_response(200)
@@ -743,24 +1101,52 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header(key, value)
             self.end_headers()
             return
+
         start, end = 0, max(0, size - 1)
         partial = False
-        if header:
-            match = re.fullmatch(r"bytes=(\d*)-(\d*)", header)
-            if match and (match.group(1) or match.group(2)):
-                first, last = match.group(1), match.group(2)
+        if syntactically_valid_range:
+            assert match is not None
+            first, last = match.group(1), match.group(2)
+            try:
                 if first:
-                    start = int(first)
-                    end = int(last) if last else size - 1
-                else:
-                    count = int(last)
-                    if count <= 0:
+                    # A numeric value outside this bound returns 416 before
+                    # int(); leading zeroes are safe after being discarded.
+                    if _digit_string_compare(first, size) >= 0:
                         return self._send_range_error(size)
-                    start = max(0, size - count)
+                    start = int((first.lstrip("0") or "0"), 10)
+
+                    if last:
+                        if _digit_string_compare(last, start) < 0:
+                            return self._send_range_error(size)
+                        if _digit_string_compare(last, size - 1) >= 0:
+                            end = size - 1  # huge and ordinary large ends clamp
+                        else:
+                            end = int((last.lstrip("0") or "0"), 10)
+                    else:
+                        end = size - 1
+                else:
+                    # Suffix range. A syntactically valid zero suffix is
+                    # unsatisfiable; an arbitrarily large positive suffix
+                    # clamps to the beginning without calling int(last).
+                    if _digit_string_compare(last, 0) == 0:
+                        return self._send_range_error(size)
+                    if _digit_string_compare(last, size) >= 0:
+                        start = 0
+                    else:
+                        count = int((last.lstrip("0") or "0"), 10)
+                        start = max(0, size - count)
+                    end = size - 1
+
                 if start >= size or start > end:
                     return self._send_range_error(size)
-                end = min(end, size - 1)
+                if last and first and _digit_string_compare(last, start) < 0:
+                    return self._send_range_error(size)
                 partial = True
+            except (ValueError, OverflowError):
+                # Keep malformed or unrepresentable ranges harmless. Numeric
+                # syntactic ranges that are merely huge are handled above.
+                partial = False
+                start, end = 0, size - 1
         length = end - start + 1
         headers["Content-Length"] = str(length)
         if partial:
@@ -816,7 +1202,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             return
         except Exception as e:
-            STATE.log("error", f"HEAD failed: {e}")
+            STATE.log("error", _scrub_log_text(f"HEAD failed: {e}"))
             try:
                 return self._error("Internal server error", 500)
             except Exception:
@@ -1011,15 +1397,23 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/cookie-import/status":
                 with _COOKIE_IMPORT_LOCK:
                     if not _COOKIE_IMPORT.active:
-                        return self._json({"active": False, "logged_in": False, "count": 0})
+                        return self._json(
+                            _cookie_import_public({}, active=False)
+                        )
                     try:
                         status = _COOKIE_IMPORT.read()
                     except Exception as exc:
-                        return self._json({
-                            "active": True, "logged_in": False, "count": 0,
-                            "error": str(exc),
-                        })
-                return self._json({"active": True, **status})
+                        return self._json(
+                            _cookie_import_public(
+                                {
+                                    "logged_in": False,
+                                    "count": 0,
+                                    "error": _scrub_log_text(str(exc)),
+                                },
+                                active=True,
+                            )
+                        )
+                return self._json(_cookie_import_public(status, active=True))
             if path.startswith("/api/cookie-profiles/"):
                 try:
                     index = int(path.rsplit("/", 1)[-1])
@@ -1065,7 +1459,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             return
         except Exception as e:
-            STATE.log("error", f"Request failed: {e}")
+            STATE.log("error", _scrub_log_text(f"Request failed: {e}"))
             try:
                 return self._error("Internal server error", 500)
             except Exception:
@@ -1094,7 +1488,22 @@ class Handler(BaseHTTPRequestHandler):
                 username = data.get("username")
                 if not isinstance(username, str) or not username.strip():
                     return self._error("Username is required")
-                account, added, error = STATE.quick_add_and_resolve(username)
+                raw_cancel_token = data.get("cancel_token") or data.get("cancelToken")
+                cancel_token = str(raw_cancel_token or "").strip()[:120]
+                cancel_event = None
+                if cancel_token:
+                    with _QUICK_ADD_LOCK:
+                        cancel_event = _QUICK_ADD_CANCELS.setdefault(
+                            cancel_token, threading.Event()
+                        )
+                try:
+                    account, added, error = STATE.quick_add_and_resolve(
+                        username, cancel_event=cancel_event
+                    )
+                finally:
+                    if cancel_token:
+                        with _QUICK_ADD_LOCK:
+                            _QUICK_ADD_CANCELS.pop(cancel_token, None)
                 if not account:
                     return self._error("Invalid username")
                 return self._json(
@@ -1105,6 +1514,17 @@ class Handler(BaseHTTPRequestHandler):
                         "error": error,
                     }
                 )
+            if path == "/api/accounts/quick-add-cancel":
+                data = self._body()
+                raw_cancel_token = data.get("cancel_token") or data.get("cancelToken")
+                cancel_token = str(raw_cancel_token or "").strip()[:120]
+                if cancel_token:
+                    with _QUICK_ADD_LOCK:
+                        event = _QUICK_ADD_CANCELS.setdefault(
+                            cancel_token, threading.Event()
+                        )
+                        event.set()
+                return self._json({"ok": True})
             if path == "/api/accounts/reorder":
                 data = self._body()
                 order = data.get("order")
@@ -1144,8 +1564,20 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error("File not found", 404)
                 if _is_active(p):
                     return self._error("Recording is currently in progress", 409)
-                p.unlink()
-                unlink_recording_sidecars(p)
+
+                sidecar = _read_json_dict(p.with_suffix(".json")) or {}
+
+                # Recheck immediately before removing the recording: a job may
+                # have started while sidecar metadata was being inspected.
+                if _is_active(p):
+                    return self._error("Recording is currently in progress", 409)
+                try:
+                    p.unlink()
+                except OSError as exc:
+                    raise _RequestError("Could not delete recording", 503) from exc
+                # Remove same-stem metadata/thumbnail only when a valid sidecar
+                # proves they belong to this video; unrelated files are kept.
+                unlink_recording_sidecars(p, sidecar)
                 STATE.log("info", f"Deleted {p.name}")
                 return self._json({"ok": True})
             if path == "/api/recordings/reveal":
@@ -1193,6 +1625,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error("Recording is currently in progress", 409)
 
                 def _work():
+                    if _is_active(p):
+                        return {
+                            "ok": False,
+                            "status": "error",
+                            "error": "Recording is currently in progress",
+                        }
                     return {"ok": bool(STATE.optimize_recording(str(p))), "status": "done"}
 
                 status, token, created = _heavy_submit(f"optimize:{p}", _work)
@@ -1201,7 +1639,73 @@ class Handler(BaseHTTPRequestHandler):
                 )
             if path == "/api/recordings/optimize-all":
                 def _work_all():
-                    fixed = STATE.optimize_all_recordings()
+                    fixed = 0
+                    skipped_active: list[str] = []
+                    failed: list[str] = []
+                    try:
+                        recordings = STATE.recordings()
+                    except Exception as exc:
+                        return {
+                            "ok": False,
+                            "status": "error",
+                            "error": _scrub_log_text(str(exc)),
+                        }
+
+                    for rec in recordings:
+                        raw_path = None
+                        try:
+                            raw_path = rec.get("path") if isinstance(rec, dict) else None
+                            if not isinstance(raw_path, str):
+                                continue
+                            if rec.get("faststart"):
+                                continue
+                            p = STATE.safe_recording_path(raw_path, must_exist=True)
+                            if not p or p.suffix.lower() != ".mp4":
+                                continue
+                        except Exception:
+                            # A single unreadable/unresolvable recording must
+                            # not prevent independent recordings being scanned.
+                            failed.append(str(raw_path or "<unknown>"))
+                            continue
+
+                        # Re-check immediately before dispatching work. Active
+                        # verification failures are authoritative and fail closed.
+                        if _is_active(p):
+                            skipped_active.append(str(p))
+                            continue
+                        try:
+                            if STATE.optimize_recording(str(p)):
+                                fixed += 1
+                        except _RequestError:
+                            raise
+                        except Exception as exc:
+                            failed.append(str(p))
+                            STATE.log(
+                                "error",
+                                _scrub_log_text(
+                                    f"Could not optimize {p.name}: {exc}"
+                                ),
+                            )
+
+                    if skipped_active or failed:
+                        return {
+                            "ok": False,
+                            "deleted": 0,
+                            "fixed": fixed,
+                            "status": "error",
+                            "error": (
+                                "One or more recordings are currently in progress"
+                                if skipped_active and not failed
+                                else "One or more recordings could not be optimized"
+                            ),
+                            "skipped_active": skipped_active,
+                            "failed": failed,
+                        }
+                    if fixed:
+                        try:
+                            STATE.broadcast("recordings", {})
+                        except Exception:
+                            pass
                     return {"ok": True, "deleted": 0, "fixed": fixed, "status": "done"}
 
                 status, token, created = _heavy_submit("optimize-all", _work_all)
@@ -1217,6 +1721,12 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error("Recording is currently in progress", 409)
 
                 def _work_repair():
+                    if _is_active(p):
+                        return {
+                            "ok": False,
+                            "status": "error",
+                            "error": "Recording is currently in progress",
+                        }
                     return {
                         "ok": bool(STATE.repair_timestamps(str(p))), "status": "done"
                     }
@@ -1274,6 +1784,12 @@ class Handler(BaseHTTPRequestHandler):
                 # The worker stays occupied until the editor calls back, which
                 # keeps the number of concurrent ffmpeg processes capped.
                 def _run_trim():
+                    if _is_active(source):
+                        return {
+                            "status": "error",
+                            "error": "Recording is currently in progress",
+                        }
+
                     done_event = threading.Event()
 
                     def _complete(job):
@@ -1283,11 +1799,14 @@ class Handler(BaseHTTPRequestHandler):
                             message = getattr(job, "message", None) or ""
                             STATE.log(
                                 "success" if finished else "error",
-                                f"Trim {label}: {message}",
+                                _scrub_log_text(f"Trim {label}: {message}"),
                             )
                             STATE.broadcast("recordings", {})
                         except Exception as exc:
-                            STATE.log("error", f"Trim completion callback failed: {exc}")
+                            STATE.log(
+                                "error",
+                                _scrub_log_text(f"Trim completion callback failed: {exc}"),
+                            )
                         finally:
                             done_event.set()
 
@@ -1368,12 +1887,31 @@ class Handler(BaseHTTPRequestHandler):
                 self._body()
                 with _COOKIE_IMPORT_LOCK:
                     if _COOKIE_IMPORT.active:
-                        return self._json({"active": True, **_COOKIE_IMPORT.read()})
+                        try:
+                            info = _COOKIE_IMPORT.read()
+                        except Exception as exc:
+                            return self._json(
+                                _cookie_import_public(
+                                    {
+                                        "logged_in": False,
+                                        "count": 0,
+                                        "error": _scrub_log_text(str(exc)),
+                                    },
+                                    active=True,
+                                )
+                            )
+                        return self._json(
+                            _cookie_import_public(
+                                info, active=True, include_start=True
+                            )
+                        )
                     try:
                         info = _COOKIE_IMPORT.start()
                     except Exception as exc:
-                        return self._error(str(exc), 500)
-                return self._json({"active": True, **info})
+                        return self._error(_scrub_log_text(str(exc)), 500)
+                return self._json(
+                    _cookie_import_public(info, active=True, include_start=True)
+                )
             if path == "/api/cookie-import/finish":
                 data = self._body()
                 name = str(data.get("name") or "TikTok login").strip()[:60]
@@ -1383,7 +1921,7 @@ class Handler(BaseHTTPRequestHandler):
                     try:
                         result = _COOKIE_IMPORT.read()
                     except Exception as exc:
-                        return self._error(str(exc), 500)
+                        return self._error(_scrub_log_text(str(exc)), 500)
                     if not result.get("logged_in"):
                         return self._error("Log in to TikTok in the helper window first")
                     profiles = add_cookie_profile(name, result["cookies"])
@@ -1392,7 +1930,12 @@ class Handler(BaseHTTPRequestHandler):
                     index = len(profiles) - 1  # 0-based, like every other profile route
                     assigned = _state_api("assign_cookie_profile_to_all", index)
                     _COOKIE_IMPORT.stop()
-                STATE.log("success", f"Imported TikTok cookies as '{name}' for {assigned} accounts.")
+                STATE.log(
+                    "success",
+                    _scrub_log_text(
+                        f"Imported TikTok cookies as '{name}' for {assigned} accounts."
+                    ),
+                )
                 return self._json({"profiles": profiles, "assigned": assigned, "index": index})
             if path == "/api/cookie-import/cancel":
                 self._body()
@@ -1416,7 +1959,7 @@ class Handler(BaseHTTPRequestHandler):
                 except _RequestError as e:
                     return self._error(e.message, e.code)
                 except Exception as e:
-                    STATE.log("error", f"Backup failed: {e}")
+                    STATE.log("error", _scrub_log_text(f"Backup failed: {e}"))
                     return self._error("Backup failed", 500)
                 result = {"path": str(backup)}
                 if isinstance(metadata, dict):
@@ -1445,7 +1988,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             return
         except Exception as e:
-            STATE.log("error", f"Request failed: {e}")
+            STATE.log("error", _scrub_log_text(f"Request failed: {e}"))
             try:
                 return self._error("Internal server error", 500)
             except Exception:
@@ -1475,10 +2018,9 @@ class Handler(BaseHTTPRequestHandler):
                 name = _normalize_username(unquote(path[len("/api/accounts/"):]))
                 data = dict(self._body())
                 if "priority" in data:
-                    try:
-                        data["priority"] = int(data["priority"])
-                    except (TypeError, ValueError):
-                        raise _RequestError("priority must be an integer")
+                    data["priority"] = _strict_integer(
+                        data["priority"], message="priority must be an integer"
+                    )
                 if "auto_record" in data:
                     raw = data["auto_record"]
                     if not isinstance(raw, bool):
@@ -1496,7 +2038,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             return
         except Exception as e:
-            STATE.log("error", f"PATCH {path} failed: {e}")
+            STATE.log("error", _scrub_log_text(f"PATCH {path} failed: {e}"))
             try:
                 return self._error("Internal server error", 500)
             except Exception:
@@ -1530,7 +2072,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             return
         except Exception as e:
-            STATE.log("error", f"DELETE {path} failed: {e}")
+            STATE.log("error", _scrub_log_text(f"DELETE {path} failed: {e}"))
             try:
                 return self._error("Internal server error", 500)
             except Exception:
@@ -1617,7 +2159,7 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
             return
         except Exception as e:
-            STATE.log("error", f"Request failed: {e}")
+            STATE.log("error", _scrub_log_text(f"Request failed: {e}"))
             try:
                 return self._error("Internal server error", 500)
             except Exception:
@@ -1659,9 +2201,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._error("Too many event subscribers", 429)
             _SSE_CONNECTIONS += 1
         q = None
+        response_started = False
         try:
             q = STATE.subscribe()
             self._chunk_start("text/event-stream", {"Connection": "keep-alive"})
+            response_started = True
             self._chunk(b"retry: 2000\n\n")
             self._chunk(
                 b"event: hello\ndata: "
@@ -1679,15 +2223,43 @@ class Handler(BaseHTTPRequestHandler):
                     self._chunk(b"data: " + _json_bytes(msg) + b"\n\n")
                 except queue.Empty:
                     self._chunk(b": ping\n\n")
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
-            pass
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
+        except Exception as exc:
+            self.close_connection = True
+            # Before _chunk_start() succeeds no response is committed, so the
+            # caller may still send an error. Once streaming starts, contain
+            # failures here instead of appending a second HTTP response.
+            if not response_started:
+                raise
+            try:
+                STATE.log(
+                    "error",
+                    _scrub_log_text(f"Event stream failed: {exc}"),
+                )
+            except Exception:
+                pass
+            return
         finally:
             with _SSE_LOCK:
                 _SSE_CONNECTIONS = max(0, _SSE_CONNECTIONS - 1)
             if q is not None:
-                STATE.unsubscribe(q)
+                try:
+                    STATE.unsubscribe(q)
+                except Exception as exc:
+                    try:
+                        STATE.log(
+                            "error",
+                            _scrub_log_text(f"Event unsubscribe failed: {exc}"),
+                        )
+                    except Exception:
+                        pass
             self.close_connection = True
-            self._chunk_end()
+            if response_started:
+                try:
+                    self._chunk_end()
+                except Exception:
+                    self.close_connection = True
 
     def _preview(self, name: str, qs: dict):
         key = name.lower()
@@ -1725,93 +2297,26 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def _stream(self, name: str, qs: dict):
-        key = name.lower()
-        acc = STATE.accounts.get(key)
-        if not acc:
-            return self._error("Unknown account", 404)
-        streams = acc.get("streams") or []
-        if not streams:
-            return self._error("No stream", 409)
+        response_started = False
         try:
-            idx = int((qs.get("q") or ["0"])[0])
-        except Exception:
-            idx = 0
-        idx = max(0, min(idx, len(streams) - 1))
-        url = streams[idx].get("url")
-        if not url:
-            return self._error("No stream", 409)
-
-        self._chunk_start("video/x-flv")
-        profile = _cookie_profile(acc.get("cookie_profile"))
-        gone = threading.Event()
-
-        def write_chunk(data: bytes):
-            try:
-                self._chunk(data)
-            except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-                gone.set()
-                raise
-
-        try:
-            stream_mod.pipe_flv(
-                url,
-                write=write_chunk,
-                cookies=profile["cookies"],
-                device_id=profile["device_id"],
-                should_stop=gone.is_set,
-                proxy=STATE.settings.get("proxy") or None,
-                on_splice=lambda n: STATE.log(
-                    "info",
-                    f"Preview: repaired {n} timestamp jump(s) — live picture stays continuous.",
-                ),
-                reconnect=True,
-            )
-        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-            pass
-        finally:
-            self._chunk_end()
-            self.close_connection = True
-
-    def _hls(self, path: str, qs: dict):
-        parts = [p for p in path.split("/") if p]
-        if len(parts) < 3:
-            return self._error("Bad HLS path", 400)
-        name = unquote(parts[1])
-        kind = parts[2]
-        acc = STATE.accounts.get(name.lower())
-        if not acc:
-            return self._error("Unknown account", 404)
-        try:
-            idx = int((qs.get("q") or ["0"])[0])
-        except Exception:
-            idx = 0
-        streams = acc.get("streams") or []
-        idx = max(0, min(idx, len(streams) - 1)) if streams else 0
-
-        if kind == "playlist.m3u8":
+            key = name.lower()
+            acc = STATE.accounts.get(key)
+            if not acc:
+                return self._error("Unknown account", 404)
+            streams = acc.get("streams") or []
             if not streams:
                 return self._error("No stream", 409)
-            url = streams[idx].get("url")
             try:
-                profile = _cookie_profile(acc.get("cookie_profile"))
-                text = stream_mod.fetch_playlist(
-                    url,
-                    acc["username"],
-                    idx,
-                    profile["cookies"],
-                    profile["device_id"],
-                    proxy=STATE.settings.get("proxy") or None,
-                )
-            except Exception as e:
-                STATE.log("error", f"Playlist fetch failed for {name}: {e}")
-                return self._error("Playlist unavailable", 502)
-            return self._send(200, text.encode("utf-8"), "application/vnd.apple.mpegurl")
+                idx = int((qs.get("q") or ["0"])[0])
+            except Exception:
+                idx = 0
+            idx = max(0, min(idx, len(streams) - 1))
+            url = streams[idx].get("url")
+            if not url:
+                return self._error("No stream", 409)
 
-        if kind == "asset":
-            target = (qs.get("u") or [""])[0]
-            if not target:
-                return self._error("Missing url", 400)
-            self._chunk_start("video/mp2t")
+            self._chunk_start("video/x-flv")
+            response_started = True
             profile = _cookie_profile(acc.get("cookie_profile"))
             gone = threading.Event()
 
@@ -1823,21 +2328,159 @@ class Handler(BaseHTTPRequestHandler):
                     raise
 
             try:
-                stream_mod.pipe_asset(
-                    target,
+                stream_mod.pipe_flv(
+                    url,
                     write=write_chunk,
                     cookies=profile["cookies"],
                     device_id=profile["device_id"],
-                    proxy=STATE.settings.get("proxy") or None,
                     should_stop=gone.is_set,
+                    proxy=STATE.settings.get("proxy") or None,
+                    on_splice=lambda n: STATE.log(
+                        "info",
+                        f"Preview: repaired {n} timestamp jump(s) — live picture stays continuous.",
+                    ),
+                    reconnect=True,
                 )
             except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
-                pass
-            finally:
-                self._chunk_end()
                 self.close_connection = True
+            except Exception as exc:
+                self.close_connection = True
+                try:
+                    STATE.log(
+                        "error",
+                        _scrub_log_text(f"Live preview stream failed: {exc}"),
+                    )
+                except Exception:
+                    pass
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
             return
-        return self._error("Not found", 404)
+        except Exception as exc:
+            self.close_connection = True
+            if not response_started:
+                raise
+            try:
+                STATE.log(
+                    "error",
+                    _scrub_log_text(f"Live preview stream failed: {exc}"),
+                )
+            except Exception:
+                pass
+            return
+        finally:
+            self.close_connection = True
+            if response_started:
+                try:
+                    self._chunk_end()
+                except Exception:
+                    self.close_connection = True
+
+    def _hls(self, path: str, qs: dict):
+        response_started = False
+        try:
+            parts = [p for p in path.split("/") if p]
+            if len(parts) < 3:
+                return self._error("Bad HLS path", 400)
+            name = unquote(parts[1])
+            kind = parts[2]
+            acc = STATE.accounts.get(name.lower())
+            if not acc:
+                return self._error("Unknown account", 404)
+            try:
+                idx = int((qs.get("q") or ["0"])[0])
+            except Exception:
+                idx = 0
+            streams = acc.get("streams") or []
+            idx = max(0, min(idx, len(streams) - 1)) if streams else 0
+
+            if kind == "playlist.m3u8":
+                if not streams:
+                    return self._error("No stream", 409)
+                url = streams[idx].get("url")
+                try:
+                    profile = _cookie_profile(acc.get("cookie_profile"))
+                    text = stream_mod.fetch_playlist(
+                        url,
+                        acc["username"],
+                        idx,
+                        profile["cookies"],
+                        profile["device_id"],
+                        proxy=STATE.settings.get("proxy") or None,
+                    )
+                except Exception as e:
+                    try:
+                        STATE.log(
+                            "error",
+                            _scrub_log_text(
+                                f"Playlist fetch failed for {name}: "
+                                f"{type(e).__name__}: {e}"
+                            ),
+                        )
+                    except Exception:
+                        pass
+                    return self._error("Playlist unavailable", 502)
+                return self._send(
+                    200, text.encode("utf-8"), "application/vnd.apple.mpegurl"
+                )
+
+            if kind == "asset":
+                target = (qs.get("u") or [""])[0]
+                if not target:
+                    return self._error("Missing url", 400)
+                self._chunk_start("video/mp2t")
+                response_started = True
+                profile = _cookie_profile(acc.get("cookie_profile"))
+                gone = threading.Event()
+
+                def write_chunk(data: bytes):
+                    try:
+                        self._chunk(data)
+                    except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                        gone.set()
+                        raise
+
+                try:
+                    stream_mod.pipe_asset(
+                        target,
+                        write=write_chunk,
+                        cookies=profile["cookies"],
+                        device_id=profile["device_id"],
+                        proxy=STATE.settings.get("proxy") or None,
+                        should_stop=gone.is_set,
+                    )
+                except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+                    self.close_connection = True
+                except Exception as exc:
+                    self.close_connection = True
+                    try:
+                        STATE.log(
+                            "error",
+                            _scrub_log_text(f"HLS asset stream failed: {exc}"),
+                        )
+                    except Exception:
+                        pass
+                return
+            return self._error("Not found", 404)
+        except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError):
+            self.close_connection = True
+            return
+        except Exception as exc:
+            self.close_connection = True
+            if not response_started:
+                raise
+            try:
+                STATE.log("error", _scrub_log_text(f"HLS stream failed: {exc}"))
+            except Exception:
+                pass
+            return
+        finally:
+            if response_started:
+                try:
+                    self._chunk_end()
+                except Exception:
+                    self.close_connection = True
+            if response_started:
+                self.close_connection = True
 
 
 class _QuietServer(ThreadingHTTPServer):

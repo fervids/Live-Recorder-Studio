@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import queue
 import subprocess
 import threading
@@ -110,8 +111,9 @@ def _validate(
         raise TrimError("Source file does not exist")
     if out.suffix.lower() != ".mp4":
         raise TrimError("Output file must be an .mp4 file")
-    if out.exists():
-        raise TrimError("Output file already exists")
+    for output_file in (out, out.with_suffix(".json"), out.with_suffix(".jpg")):
+        if os.path.lexists(os.fspath(output_file)) or output_file.is_symlink():
+            raise TrimError("Output file or companion already exists")
 
     start_value = _finite_float(start, "start")
     end_value = _finite_float(end, "end")
@@ -127,8 +129,21 @@ def _validate(
 
 
 def _fmt(value: float) -> str:
-    """Format a timestamp as a plain decimal string for ffmpeg arguments."""
-    return str(float(value))
+    """Format a timestamp as a plain fixed-point decimal for ffmpeg."""
+    number = float(value)
+    if not math.isfinite(number):
+        raise TrimError("timestamp must be finite")
+    text = format(number, ".17f").rstrip("0").rstrip(".")
+    if text in ("", "-0"):
+        return "0"
+    if "." not in text:
+        text += ".0"
+    return text
+
+
+def _claim_key(output: Path) -> str:
+    """Filesystem-aware output key (case-insensitive on Windows)."""
+    return os.path.normcase(os.path.realpath(os.fspath(output.resolve())))
 
 
 def _cleanup(output: Path) -> None:
@@ -281,16 +296,20 @@ def probe_video(path: str | Path, ffmpeg_path: str = "ffmpeg") -> dict:
             result["codec"] = str(video.get("codec_name") or "")
             result["width"] = int(video.get("width") or 0)
             result["height"] = int(video.get("height") or 0)
-            rate = str(video.get("avg_frame_rate") or video.get("r_frame_rate") or "")
-            if "/" in rate:
-                numerator, _, denominator = rate.partition("/")
+            for rate_value in (video.get("avg_frame_rate"), video.get("r_frame_rate")):
+                rate = str(rate_value or "")
                 try:
-                    den = float(denominator)
-                    fps = float(numerator) / den if den else 0.0
-                    if math.isfinite(fps) and fps > 0:
-                        result["fps"] = round(fps, 4)
-                except (ValueError, OverflowError):
-                    pass
+                    if "/" in rate:
+                        numerator, _, denominator = rate.partition("/")
+                        den = float(denominator)
+                        fps = float(numerator) / den if den else 0.0
+                    else:
+                        fps = float(rate) if rate else 0.0
+                except (ValueError, OverflowError, TypeError):
+                    continue
+                if math.isfinite(fps) and fps > 0:
+                    result["fps"] = round(fps, 4)
+                    break
             raw_duration = video.get("duration")
         if raw_duration in (None, "", "N/A"):
             raw_duration = (data.get("format") or {}).get("duration")
@@ -382,16 +401,22 @@ def _run_ffmpeg(cmd: list[str], duration: float, progress: _Progress) -> None:
     Raw stderr is logged locally but never included in a raised exception.
     """
     deadline = time.monotonic() + TRIM_TIMEOUT
-    proc = subprocess.Popen(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        **_no_window_kwargs(),
-    )
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            **_no_window_kwargs(),
+        )
+    except (OSError, ValueError) as exc:
+        raise TrimError("Could not launch ffmpeg") from exc
+    assert proc is not None
     lines: queue.Queue[tuple[str, object]] = queue.Queue()
+    stderr_lines: deque[str] = deque(maxlen=500)
 
     def read_progress() -> None:
         """Never let a blocked stdout keep the trim alive past its deadline."""
@@ -404,11 +429,28 @@ def _run_ffmpeg(cmd: list[str], duration: float, progress: _Progress) -> None:
         finally:
             lines.put(("eof", None))
 
+    def read_stderr() -> None:
+        """Concurrently drain stderr; retain only a bounded diagnostic tail."""
+        try:
+            if proc.stderr is not None:
+                for line in proc.stderr:
+                    stderr_lines.append(line)
+        except Exception:
+            pass
+
     reader = threading.Thread(
         target=read_progress, name="trim-progress", daemon=True
     )
-    reader.start()
+    stderr_reader = threading.Thread(
+        target=read_stderr, name="trim-stderr", daemon=True
+    )
+    reader_started = False
+    stderr_started = False
     try:
+        reader.start()
+        reader_started = True
+        stderr_reader.start()
+        stderr_started = True
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
@@ -427,16 +469,16 @@ def _run_ffmpeg(cmd: list[str], duration: float, progress: _Progress) -> None:
                 break
         remaining = max(0.0, deadline - time.monotonic())
         returncode = proc.wait(timeout=remaining)
-        try:
-            stderr = proc.stderr.read() if proc.stderr is not None else ""
-        except Exception:
-            stderr = ""
+        stderr_reader.join(timeout=1.0)
+        stderr = "".join(stderr_lines)
         if stderr:
-            LOG.debug("ffmpeg stderr: %s", str(stderr)[-500:].replace("\n", " "))
+            LOG.debug("ffmpeg stderr: %s", stderr[-500:].replace("\n", " "))
         if returncode != 0:
             raise TrimError(f"ffmpeg failed while trimming (exit code {returncode})")
     except subprocess.TimeoutExpired as exc:
         raise TrimError("Timed out while trimming the clip") from exc
+    except (OSError, ValueError) as exc:
+        raise TrimError("Lost contact with the ffmpeg encoder") from exc
     finally:
         try:
             if proc.poll() is None:
@@ -450,9 +492,11 @@ def _run_ffmpeg(cmd: list[str], duration: float, progress: _Progress) -> None:
                     pipe.close()
             except Exception:
                 pass
-        # The daemon reader unblocks when the process is killed; never wait
-        # indefinitely on it here.
-        reader.join(timeout=1.0)
+        # Daemon readers unblock when killed; never wait indefinitely here.
+        if reader_started:
+            reader.join(timeout=1.0)
+        if stderr_started:
+            stderr_reader.join(timeout=1.0)
 
 
 def trim_clip(
@@ -488,7 +532,10 @@ def trim_clip(
         "-movflags", "+faststart", "-progress", "pipe:1", "-nostats", str(out),
     ]
     if mode == "precise":
-        chosen = resolve_encoder(encoder, ffmpeg)
+        try:
+            chosen = resolve_encoder(encoder, ffmpeg)
+        except Exception as exc:
+            raise TrimError("No working H.264 encoder") from exc
         cmd = [
             *common,
             *encoder_args(chosen, crf=20),
@@ -510,24 +557,32 @@ def trim_clip(
     progress = _Progress(progress_cb)
     try:
         _run_ffmpeg(cmd, duration, progress)
-        if not out.is_file() or out.stat().st_size <= 0:
+        try:
+            output_ready = out.is_file() and out.stat().st_size > 0
+        except OSError as exc:
+            raise TrimError("Could not inspect ffmpeg output") from exc
+        if not output_ready:
             raise TrimError("ffmpeg produced an empty output file")
     except Exception:
         _cleanup(out)
         raise
 
-    try:
-        _finalize(src, out, duration, start_value, end_value, mode, ffmpeg)
-    except Exception:
-        # Metadata is nice to have; the trimmed video itself was successful.
-        LOG.debug("Could not finalize metadata for %s", out.name, exc_info=True)
-
     probe = probe_video(out, ffmpeg)
     actual = float(probe.get("duration") or 0)
     if not math.isfinite(actual) or actual <= 0:
         actual = duration
+    try:
+        _finalize(src, out, actual, start_value, end_value, mode, ffmpeg)
+    except Exception:
+        # Metadata is nice to have; the trimmed video itself was successful.
+        LOG.debug("Could not finalize metadata for %s", out.name, exc_info=True)
+
     progress.update(100.0)
-    return {"path": str(out), "duration": actual, "size": out.stat().st_size}
+    try:
+        output_size = out.stat().st_size
+    except OSError as exc:
+        raise TrimError("Could not inspect output size") from exc
+    return {"path": str(out), "duration": actual, "size": output_size}
 
 
 def _short_message(error: BaseException) -> str:
@@ -592,7 +647,7 @@ class TrimJobManager:
             created_at=time.time(),
             finished_at=None,
         )
-        claim = str(out.resolve())
+        claim = _claim_key(out)
         with self._lock:
             if claim in self._claimed:
                 raise TrimError("That output file is already being trimmed")
@@ -695,7 +750,7 @@ class TrimJobManager:
             )
         finally:
             with self._lock:
-                self._claimed.discard(str(Path(out).resolve()))
+                self._claimed.discard(_claim_key(out))
             self._workers.release()
 
     def _update(self, job: TrimJob, **fields: object) -> None:

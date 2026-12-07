@@ -7,27 +7,31 @@ once and cache the result.
 from __future__ import annotations
 
 import subprocess
-from functools import lru_cache
+import threading
 
 from utils.ffmpeg import resolve_ffmpeg
 from utils.no_window import kwargs as _no_window_kwargs
 
 _CANDIDATES = ("h264_nvenc", "h264_qsv", "h264_amf", "h264_mf", "libx264")
+_DETECT_CACHE: dict[str, str] = {}
+_DETECT_LOCK = threading.Lock()
 
 
-@lru_cache(maxsize=8)
 def detect_encoder(ffmpeg_path: str = "ffmpeg") -> str:
-    """Return the first working encoder; "auto" resolves to GPU when possible."""
+    """Return the first *verified* encoder; cache successes, never failures."""
+    key = str(ffmpeg_path or "ffmpeg")
+    with _DETECT_LOCK:
+        cached = _DETECT_CACHE.get(key)
+    if cached:
+        return cached
     # Probe the binary the caller would actually run: a bare "ffmpeg" may be a
-    # bundled binary discovered outside PATH.  The cache key stays the original
-    # argument so equivalent configurations share one probe result.
+    # bundled binary discovered outside PATH. The cache key stays original.
     binary = resolve_ffmpeg(ffmpeg_path)
     for encoder in _CANDIDATES:
         try:
             proc = subprocess.run(
                 [
                     binary or "ffmpeg", "-hide_banner", "-loglevel", "error",
-                    # NVENC rejects frames below ~128px, so use a realistic size.
                     "-f", "lavfi", "-i", "testsrc=size=320x240:rate=30", "-t", "1",
                     "-c:v", encoder, "-f", "null", "-",
                 ],
@@ -37,10 +41,21 @@ def detect_encoder(ffmpeg_path: str = "ffmpeg") -> str:
                 **_no_window_kwargs(),
             )
             if proc.returncode == 0:
+                with _DETECT_LOCK:
+                    _DETECT_CACHE[key] = encoder
                 return encoder
         except Exception:
             continue
-    return "libx264"
+    raise RuntimeError("no working H.264 encoder")
+
+
+def _cache_clear() -> None:
+    with _DETECT_LOCK:
+        _DETECT_CACHE.clear()
+
+
+# Backwards-compatible test/caller cache invalidation.
+detect_encoder.cache_clear = _cache_clear  # type: ignore[attr-defined]
 
 
 def resolve_encoder(choice: str, ffmpeg_path: str = "ffmpeg") -> str:

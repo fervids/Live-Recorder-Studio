@@ -169,6 +169,7 @@ class FollowerLoopTests(unittest.TestCase):
             use_tikrec=False,
             profile=sentinel.profile,
             pacing=sentinel.pacing,
+            default_timeout=15.0,
         )
 
     def test_manual_mode_keeps_using_shared_api(self):

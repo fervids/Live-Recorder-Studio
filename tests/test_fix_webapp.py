@@ -230,7 +230,9 @@ class SidecarCleanupTests(_ServerTestCase):
         video = self.folder / "TK_creator_delete.mp4"
         video.write_bytes(b"mp4")
         sidecar = video.with_suffix(".json")
-        sidecar.write_text("{}", encoding="utf-8")
+        # Sidecar ownership must name this video; unrelated same-stem files
+        # must not be removed with it.
+        sidecar.write_text(json.dumps({"file": video.name}), encoding="utf-8")
         thumb = video.with_suffix(".jpg")
         thumb.write_bytes(b"jpg")
 

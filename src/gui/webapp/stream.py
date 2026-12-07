@@ -670,11 +670,14 @@ def fetch_playlist(
 
     try:
         text = r.text
+        # Relative references resolve against the final retrieval URI after
+        # redirects, not against the original playlist address.
+        final_url = str(getattr(r, "url", None) or url)
     finally:
         _close_response(r)
 
     def proxied(target: str) -> str:
-        absolute = urljoin(url, target)
+        absolute = urljoin(final_url, target)
         return f"/hls/{quote(name)}/asset?q={q}&u={quote(absolute, safe='')}"
 
     lines = []

@@ -377,7 +377,8 @@ class VideoEditorTests(unittest.TestCase):
                     source_sidecar.write_text(payload, encoding="utf-8")
 
                 factory = _PopenFactory(writer=self._write_output)
-                with patch.object(ve, "subprocess", _namespace(factory)):
+                with patch.object(ve, "probe_video", return_value={"duration": 2.0}), \
+                        patch.object(ve, "subprocess", _namespace(factory)):
                     ve.trim_clip(self.source, output, 1.0, 3.0, mode="fast")
 
                 data = json.loads(output.with_suffix(".json").read_text(encoding="utf-8"))

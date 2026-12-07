@@ -1,3 +1,4 @@
+import os
 import re
 import time
 from http.client import HTTPException
@@ -23,13 +24,69 @@ class UnsafeUsernameError(ValueError, ArgsParseError):
     """A username that cannot safely become part of an output filename."""
 
 
+def _renamed(path: str, extension: str) -> str:
+    """Change only the final `_flv.mp4` suffix, never parent components."""
+    p = Path(path)
+    name = p.name
+    if name.endswith("_flv.mp4"):
+        base = name[: -len("_flv.mp4")]
+    else:
+        base = p.stem
+    return str(p.with_name(base + extension))
+
+
+def _extract_stream_urls(streams, *, flv_only: bool = True) -> list[str]:
+    if not isinstance(streams, list):
+        return []
+    urls = []
+    for stream in streams:
+        if not isinstance(stream, dict) or not stream.get("url"):
+            continue
+        url = stream.get("url")
+        if not isinstance(url, str) or not url:
+            continue
+        if flv_only and (stream.get("format") or "flv") != "flv":
+            continue
+        urls.append(url)
+    return urls
+
+
+def _pick_fresh_url(current: str, fresh: list[str]) -> str:
+    if not fresh:
+        return current
+    for url in fresh:
+        if url != current:
+            return url
+    return fresh[0]
+
+
+def _is_transient_check_error(exc: BaseException) -> bool:
+    return isinstance(
+        exc,
+        (
+            ConnectionError,
+            RequestException,
+            HTTPException,
+            TimeoutError,
+            OSError,
+            TikTokRecorderError,
+        ),
+    )
+
+
 class TikTokRecorder:
     def __init__(self, config: RecorderConfig):
         self.use_tikrec = bool(getattr(config, "use_tikrec", True))
         # Optional browser identity/pacing settings from config are passed on
-        # to the single HttpClient owned by TikTokAPI.
+        # to the single HttpClient owned by TikTokAPI. Build conservative
+        # shared objects from RecorderConfig when callers did not supply any.
         self._profile = getattr(config, "profile", None)
         self._pacing = getattr(config, "pacing", None)
+        self._default_timeout = self._request_timeout(config)
+        if self._profile is None:
+            self._profile = self._build_profile(config)
+        if self._pacing is None:
+            self._pacing = self._build_pacing(config)
 
         self.url = config.url
         self.user = config.user
@@ -49,14 +106,74 @@ class TikTokRecorder:
         self._api_proxy = config.proxy
         self.tiktok = self._new_api()
 
+    @staticmethod
+    def _request_timeout(config) -> float:
+        try:
+            value = float(getattr(config, "request_timeout_s", 15) or 15)
+        except (TypeError, ValueError, OverflowError):
+            value = 15.0
+        return max(1.0, min(120.0, value)) if value == value else 15.0
+
+    @staticmethod
+    def _build_profile(config):
+        try:
+            from http_utils.fingerprint import BrowserProfile
+        except Exception:
+            return None
+        name = str(getattr(config, "fingerprint_profile", "chrome136") or "chrome136")
+        version = name[6:] if name.lower().startswith("chrome") else name
+        version = version or "136"
+        try:
+            return BrowserProfile(
+                version=version,
+                locale=str(getattr(config, "locale", "en-US") or "en-US"),
+                impersonate=f"chrome{version}",
+                http2_enabled=bool(getattr(config, "http2_enabled", True)),
+                tls_version=str(getattr(config, "tls_version", "auto") or "auto"),
+                device_id=None,
+            )
+        except Exception:
+            try:
+                return BrowserProfile()
+            except Exception:
+                return None
+
+    @staticmethod
+    def _build_pacing(config):
+        try:
+            from http_utils.pacing import PacingPolicy, RequestPacer
+        except Exception:
+            return None
+        try:
+            policy = PacingPolicy(
+                enabled=True,
+                min_gap_ms=max(0, int(getattr(config, "min_request_gap_ms", 500) or 0)),
+                gap_jitter_ms=max(0, int(getattr(config, "gap_jitter_ms", 700) or 0)),
+                jitter_profile=str(getattr(config, "jitter_profile", "lognormal") or "lognormal"),
+                jitter_cv=max(0.0, float(getattr(config, "jitter_cv", 0.35) or 0.0)),
+                jitter_min_s=max(0.0, float(getattr(config, "jitter_min_s", 3.0) or 0.0)),
+                jitter_max_s=max(0.0, float(getattr(config, "jitter_max_s", 25.0) or 0.0)),
+                respect_retry_after=bool(getattr(config, "respect_retry_after", True)),
+                adaptive_enabled=bool(getattr(config, "adaptive_enabled", True)),
+                max_detect_delay_s=max(65.0, float(getattr(config, "max_detect_delay_s", 120) or 65)),
+                human_window_enabled=bool(getattr(config, "human_window_enabled", False)),
+            )
+            return RequestPacer(policy)
+        except Exception:
+            try:
+                return RequestPacer()
+            except Exception:
+                return None
+
     def _new_api(self):
         """Build an isolated API with this recorder's browser/proxy settings."""
         return TikTokAPI(
             proxy=getattr(self, "_api_proxy", self._proxy),
             cookies=self._cookies,
             use_tikrec=self.use_tikrec,
-            profile=self._profile,
-            pacing=self._pacing,
+            profile=getattr(self, "_profile", None),
+            pacing=getattr(self, "_pacing", None),
+            default_timeout=getattr(self, "_default_timeout", 15.0),
         )
 
     @staticmethod
@@ -133,13 +250,18 @@ class TikTokRecorder:
         the authenticated user. If any follower is live, it starts recording
         their live stream in a separate process.
         """
+        if self.mode == Mode.AUTOMATIC:
+            self._setup_automatic()
+            self.automatic_mode()
+            return
+
         self._setup()
 
         if self.mode == Mode.MANUAL:
             self.manual_mode()
 
-        elif self.mode == Mode.AUTOMATIC:
-            self.automatic_mode()
+        elif self.mode == Mode.FOLLOWERS:
+            self.followers_mode()
 
         elif self.mode == Mode.FOLLOWERS:
             self.followers_mode()
@@ -150,6 +272,42 @@ class TikTokRecorder:
             raise UserLiveError(f"@{self.user}: {TikTokError.USER_NOT_CURRENTLY_LIVE}")
 
         self.start_recording(self.user, self.room_id, live_urls=streams)
+
+    def _setup_automatic(self):
+        """Resolve prerequisites with the same transient retry policy."""
+        while True:
+            try:
+                self._setup()
+                return
+            except ArgsParseError:
+                raise
+            except (UserLiveError, LiveNotFound):
+                raise
+            except Exception as ex:
+                message = str(ex).lower()
+                permanent_markers = (
+                    "captcha required or country blocked",
+                    "automatic mode is available only",
+                    "followers mode is available only",
+                    "country blocked",
+                    "invalid username",
+                    "invalid redirect",
+                )
+                if any(marker in message for marker in permanent_markers):
+                    raise
+                if not isinstance(
+                    ex,
+                    (
+                        ConnectionError,
+                        RequestException,
+                        HTTPException,
+                        TimeoutError,
+                        TikTokRecorderError,
+                    ),
+                ):
+                    raise
+                logger.error(f"Error while checking liveness: {ex}")
+                time.sleep(self.automatic_interval * TimeOut.ONE_MINUTE)
 
     def automatic_mode(self):
         while True:
@@ -266,15 +424,33 @@ class TikTokRecorder:
 
     def _build_output_path(self, user: str) -> str:
         safe_user = self._safe_user_component(user)
-        filename = (
-            f"TK_{safe_user}_{time.strftime('%Y.%m.%d_%H-%M-%S', time.localtime())}_flv.mp4"
-        )
-        if Path(filename).name != filename:
-            raise UnsafeUsernameError(f"Unsafe output filename: {filename!r}")
-        assert Path(filename).name == filename  # never allow a directory component
+        stamp = time.strftime('%Y.%m.%d_%H-%M-%S', time.localtime())
+        root = Path(self.output) if self.output else Path(".")
         if self.output:
-            return str(Path(self.output) / filename)
-        return filename
+            root.mkdir(parents=True, exist_ok=True)
+        base = f"TK_{safe_user}_{stamp}"
+        suffix = 0
+        while True:
+            extra = "" if suffix == 0 else f"_{suffix}"
+            filename = f"{base}{extra}_flv.mp4"
+            if Path(filename).name != filename:
+                raise UnsafeUsernameError(f"Unsafe output filename: {filename!r}")
+            raw = root / filename
+            final = Path(_renamed(str(raw), ".mp4"))
+            honest = Path(_renamed(str(raw), ".flv"))
+            artifacts = (
+                raw, final, honest, final.with_suffix(".json"), final.with_suffix(".jpg"),
+            )
+            if any(os.path.lexists(os.fspath(p)) or p.is_symlink() for p in artifacts):
+                suffix += 1
+                continue
+            try:
+                fd = os.open(os.fspath(raw), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.close(fd)
+            except FileExistsError:
+                suffix += 1
+                continue
+            return str(raw) if self.output else filename
 
     def start_recording(self, user, room_id, live_urls=None, api=None):
         """
@@ -292,11 +468,7 @@ class TikTokRecorder:
     def _start_recording(self, user, room_id, live_urls, api):
         if live_urls is None:
             _alive, _payload, live_urls = api.resolve_stream(room_id, user=user)
-        urls = [
-            s.get("url")
-            for s in (live_urls or [])
-            if isinstance(s, dict) and s.get("url")
-        ]
+        urls = _extract_stream_urls(live_urls, flv_only=True)
         if not urls:
             raise LiveNotFound(TikTokError.RETRIEVE_LIVE_URL)
         live_urls = urls
@@ -332,21 +504,53 @@ class TikTokRecorder:
             with open(output, "wb") as out_file:
                 stop_recording = False
                 stream_ended = False
+                write_failed = False
                 while not stop_recording:
                     try:
                         # Keep the username: restricted rooms can be confirmed
-                        # live only through the /@user/live fallback.
-                        if not api.resolve_stream(room_id, user=user)[0]:
+                        # live only through the /@user/live fallback. UNKNOWN
+                        # checks retry; only verified offline breaks.
+                        check_unknown = False
+                        try:
+                            check_result = api.resolve_stream(room_id, user=user)
+                        except Exception as check_error:
+                            if not _is_transient_check_error(check_error):
+                                raise
+                            check_unknown = True
+                            check_result = None
+                            logger.warning(f"Live check unknown, retrying: {check_error}")
+                        if check_unknown:
+                            try:
+                                time.sleep(2)
+                            except KeyboardInterrupt:
+                                logger.info("Recording stopped by user.")
+                                stop_recording = True
+                            continue
+                        check_result = check_result or (False, {}, [])
+                        if check_result[0] is None:
+                            continue
+                        if not check_result[0]:
                             logger.info("User is no longer live. Stopping recording.")
                             break
+                        fresh_urls = _extract_stream_urls(check_result[2], flv_only=True)
+                        if fresh_urls:
+                            live_urls = fresh_urls
+                            if live_url not in fresh_urls:
+                                live_url = _pick_fresh_url(live_url, fresh_urls)
 
                         for chunk in api.download_live_stream(live_url):
+                            if not chunk:
+                                continue
                             fixed = normalizer.feed(chunk)
                             buffer.extend(fixed)
                             bytes_written += len(fixed)
                             if len(buffer) >= buffer_size:
-                                out_file.write(buffer)
-                                buffer.clear()
+                                try:
+                                    out_file.write(buffer)
+                                    buffer.clear()
+                                except Exception:
+                                    write_failed = True
+                                    raise
 
                             elapsed_time = time.time() - start_time
                             if self.duration and elapsed_time >= self.duration:
@@ -359,18 +563,43 @@ class TikTokRecorder:
                             break
 
                     except ConnectionError:
-                        # Always back off: without this the retry loop spins as
-                        # fast as the CPU allows and hammers the CDN.
+                        # Always back off; refresh CDN URLs/tokens and prefer a
+                        # replacement over stale `live_url` when available.
+                        try:
+                            fresh_result = api.resolve_stream(room_id, user=user)
+                            fresh_urls = _extract_stream_urls(fresh_result[2], flv_only=True) if fresh_result[0] else []
+                            if fresh_urls:
+                                live_urls = fresh_urls
+                                live_url = _pick_fresh_url(live_url, fresh_urls)
+                        except Exception:
+                            pass
                         if self.mode == Mode.AUTOMATIC:
                             logger.error(Error.CONNECTION_CLOSED_AUTOMATIC)
-                            time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
+                            sleep_for = TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE
                         else:
                             logger.warning("Connection closed — retrying in 2s.")
-                            time.sleep(2)
+                            sleep_for = 2
+                        try:
+                            time.sleep(sleep_for)
+                        except KeyboardInterrupt:
+                            logger.info("Recording stopped by user.")
+                            stop_recording = True
 
                     except (RequestException, HTTPException) as ex:
                         logger.warning(f"Network hiccup, retrying: {ex}")
-                        time.sleep(2)
+                        try:
+                            fresh_result = api.resolve_stream(room_id, user=user)
+                            fresh_urls = _extract_stream_urls(fresh_result[2], flv_only=True) if fresh_result[0] else []
+                            if fresh_urls:
+                                live_urls = fresh_urls
+                                live_url = _pick_fresh_url(live_url, fresh_urls)
+                        except Exception:
+                            pass
+                        try:
+                            time.sleep(2)
+                        except KeyboardInterrupt:
+                            logger.info("Recording stopped by user.")
+                            stop_recording = True
 
                     except KeyboardInterrupt:
                         logger.info("Recording stopped by user.")
@@ -384,21 +613,30 @@ class TikTokRecorder:
                         stop_recording = True
 
                     finally:
-                        tail = normalizer.finish()
-                        if tail:
-                            buffer.extend(tail)
-                        if buffer:
-                            out_file.write(buffer)
-                            buffer.clear()
-                        out_file.flush()
+                        if not write_failed:
+                            try:
+                                tail = normalizer.finish()
+                                if tail:
+                                    buffer.extend(tail)
+                                if buffer:
+                                    out_file.write(buffer)
+                                    buffer.clear()
+                                out_file.flush()
+                            except Exception as flush_error:
+                                write_failed = True
+                                stop_recording = True
+                                logger.error(f"Output write failed: {flush_error}", exc_info=True)
+                        buffer.clear()
+                        if write_failed:
+                            stop_recording = True
 
             # A stop request (Ctrl+C, duration limit, fatal stream error) ends
             # the whole job. Otherwise a short capture would silently move on
             # to the next CDN and keep recording after the user asked it to stop.
+            avc_config_changed = avc_config_changed or normalizer.avc_config_changed
             if stop_recording:
                 break
 
-            avc_config_changed = avc_config_changed or normalizer.avc_config_changed
             if bytes_written >= min_stream_bytes:
                 break
 
@@ -416,7 +654,7 @@ class TikTokRecorder:
             force_reencode=avc_config_changed,
         )
         if self.use_telegram:
-            final = output.replace("_flv.mp4", ".mp4")
+            final = _renamed(output, ".mp4")
             if Path(final).exists():
                 try:
                     from upload.telegram import Telegram

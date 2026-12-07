@@ -6,6 +6,7 @@ import re
 import secrets
 import threading
 import time
+from http.client import HTTPException
 from urllib.parse import quote, urlencode, urljoin, urlparse
 
 from http_utils.http_client import HttpClient, is_transient_transport_error
@@ -102,6 +103,18 @@ class InvalidRedirectError(LiveNotFound, ArgsParseError):
     """A 3xx response whose Location is missing, looped, or unusable."""
 
 
+def _trusted_tiktok_hostname(value: str) -> str | None:
+    """Return a normalized trusted TikTok hostname, or None."""
+    try:
+        parsed = urlparse(value)
+    except (TypeError, ValueError):
+        return None
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if host == "tiktok.com" or host.endswith(".tiktok.com"):
+        return host
+    return None
+
+
 class RateLimitedError(TikTokRecorderError):
     """A request stayed rate-limited after its single bounded retry."""
 
@@ -109,6 +122,26 @@ class RateLimitedError(TikTokRecorderError):
         super().__init__(message)
         self.status = status
         self.retry_after = retry_after
+
+
+def _room_check_is_unknown(exc: BaseException) -> bool:
+    """Whether a failed check means UNKNOWN rather than verified OFFLINE."""
+    if isinstance(exc, RateLimitedError):
+        return True
+    if is_transient_transport_error(exc):
+        return True
+    if isinstance(exc, (ConnectionError, TimeoutError, OSError, ValueError)):
+        return True
+    if _requests is not None and isinstance(exc, _requests.RequestException):
+        return True
+    if isinstance(exc, HTTPException):
+        return True
+    # WAF/challenge and transport failures are not affirmative offline data.
+    text = str(exc).lower()
+    return any(
+        marker in text
+        for marker in ("captcha", "challenge", "rate limit", "rate-limit", "429", "503", "waf")
+    )
 
 
 def _default_profile(device_id=None):
@@ -288,16 +321,20 @@ class TikTokAPI:
         self._http_client_third_party = getattr(
             self._shared_client, "req_third_party", None
         )
+        self._owns_third_party = False
         if self._http_client_third_party is None and _requests is not None:
             try:
                 self._http_client_third_party = _requests.Session()
+                self._owns_third_party = True
                 proxies = getattr(self.http_client, "proxies", None)
                 if proxies:
                     self._http_client_third_party.proxies.update(proxies)
             except Exception:
                 self._http_client_third_party = self.http_client
+                self._owns_third_party = False
         if self._http_client_third_party is None:
             self._http_client_third_party = self.http_client
+            self._owns_third_party = False
 
     # ------------------------------------------------------------------
     # Polite request plumbing (browser/API requests only; media is exempt)
@@ -309,6 +346,13 @@ class TikTokAPI:
     def close(self):
         """Stop pacing waits and release the sessions owned by this API."""
         self.shutdown()
+        if getattr(self, "_owns_third_party", False):
+            close_third_party = getattr(self._http_client_third_party, "close", None)
+            if callable(close_third_party):
+                try:
+                    close_third_party()
+                except Exception as e:
+                    logger.warning(f"Failed to close third-party HTTP client: {e}")
         if not getattr(self, "_owns_client", True):
             return
         client = getattr(self, "_shared_client", None)
@@ -806,19 +850,26 @@ class TikTokAPI:
 
         # Relative Locations resolve against the URL that produced them.
         target = urljoin(url, location.strip())
-        if self._redirect_is_gate(target):
-            return True
         parsed = urlparse(target)
-        host = (parsed.hostname or "").lower()
-        request_host = (urlparse(url).hostname or "").lower()
+        host = (parsed.hostname or "").lower().rstrip(".")
+        request_host = (urlparse(url).hostname or "").lower().rstrip(".")
+        trusted_host = host == "tiktok.com" or host.endswith(".tiktok.com")
         if (
-            depth >= 3
+            parsed.scheme not in ("http", "https")
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or not trusted_host
+            or depth >= 3
             or target == url
-            or "tiktok.com" not in host
-            or host != request_host
         ):
             # Off-site, looping or unknown destinations are not a provable
-            # country gate; never abort the run on them.
+            # country gate; never abort the run on them. Validate destination
+            # BEFORE inspecting path/query gate markers.
+            return False
+        if self._redirect_is_gate(target):
+            return True
+        if host != request_host:
             return False
         # Benign same-host normalisation: judge the destination, not the 3xx.
         return self._is_gated_redirect(target, depth + 1)
@@ -847,51 +898,73 @@ class TikTokAPI:
                 }
             )
 
-        try:
-            room = (data or {}).get("data") or {}
-            stream_url = room.get("stream_url") or {}
-            sdk = (stream_url.get("live_core_sdk_data") or {}).get("pull_data") or {}
-            raw = sdk.get("stream_data")
-            qualities = ((sdk.get("options") or {}).get("qualities")) or []
-            level_map = {q.get("sdk_key"): q for q in qualities if isinstance(q, dict)}
+        room_data = data if isinstance(data, dict) else {}
+        room = room_data.get("data")
+        room = room if isinstance(room, dict) else {}
+        stream_url = room.get("stream_url")
+        stream_url = stream_url if isinstance(stream_url, dict) else {}
 
-            if raw:
-                try:
-                    sd = json.loads(raw).get("data", {})
-                except Exception:
-                    sd = {}
+        live_core = stream_url.get("live_core_sdk_data")
+        live_core = live_core if isinstance(live_core, dict) else {}
+        sdk = live_core.get("pull_data")
+        sdk = sdk if isinstance(sdk, dict) else {}
+        raw = sdk.get("stream_data")
+        options = sdk.get("options")
+        options = options if isinstance(options, dict) else {}
+        qualities = options.get("qualities")
+        qualities = qualities if isinstance(qualities, list) else []
+        level_map = {q.get("sdk_key"): q for q in qualities if isinstance(q, dict)}
+
+        # Malformed SDK data must not discard independently valid legacy URLs.
+        if raw:
+            try:
+                sd_root = json.loads(raw)
+            except (TypeError, ValueError, UnicodeDecodeError):
+                sd_root = {}
+            sd_root = sd_root if isinstance(sd_root, dict) else {}
+            sd = sd_root.get("data", {})
+            sd = sd if isinstance(sd, dict) else {}
+            try:
                 ordered = sorted(
                     sd.keys(),
-                    key=lambda k: _safe_level((level_map.get(k) or {}).get("level", -1)),
+                    key=lambda k: _safe_level(
+                        (level_map.get(k) if isinstance(level_map.get(k), dict) else {}).get("level", -1)
+                    ),
                     reverse=True,
                 )
-                for key in ordered:
-                    meta = level_map.get(key) or {}
-                    entry = sd.get(key) or {}
-                    main = entry.get("main") or {}
+            except Exception:
+                ordered = list(sd.keys())
+            for key in ordered:
+                try:
+                    meta = level_map.get(key)
+                    meta = meta if isinstance(meta, dict) else {}
+                    entry = sd.get(key)
+                    entry = entry if isinstance(entry, dict) else {}
+                    main = entry.get("main")
+                    main = main if isinstance(main, dict) else {}
                     label = meta.get("name") or meta.get("sdk_key") or key
                     lvl = meta.get("level", 0) or 0
                     add(label, main.get("flv"), "flv", lvl)
                     add(label, main.get("hls") or main.get("m3u8"), "hls", lvl)
+                except Exception:
+                    continue
 
-            # Iterate every key: TikTok keeps adding quality labels and the
-            # CDN probe tries all of them, so the parser must agree.
-            flv_pull = stream_url.get("flv_pull_url") or {}
-            if isinstance(flv_pull, dict):
-                for key, url in flv_pull.items():
-                    add(key, url, "flv")
-            elif isinstance(flv_pull, str):
-                add("FLV", flv_pull, "flv")
-            add("HLS", stream_url.get("hls_pull_url"), "hls")
+        # Independent legacy sources are processed even when SDK shape checks
+        # failed. Iterate every key: TikTok keeps adding quality labels.
+        flv_pull = stream_url.get("flv_pull_url") or {}
+        if isinstance(flv_pull, dict):
+            for key, url in flv_pull.items():
+                add(key, url, "flv")
+        elif isinstance(flv_pull, str):
+            add("FLV", flv_pull, "flv")
+        add("HLS", stream_url.get("hls_pull_url"), "hls")
 
-            rtmp_pull = stream_url.get("rtmp_pull_url")
-            if isinstance(rtmp_pull, dict):
-                for key, url in rtmp_pull.items():
-                    add(key, url, "rtmp")
-            elif isinstance(rtmp_pull, str):
-                add("RTMP", rtmp_pull, "rtmp")
-        except Exception:
-            pass
+        rtmp_pull = stream_url.get("rtmp_pull_url")
+        if isinstance(rtmp_pull, dict):
+            for key, url in rtmp_pull.items():
+                add(key, url, "rtmp")
+        elif isinstance(rtmp_pull, str):
+            add("RTMP", rtmp_pull, "rtmp")
 
         out.sort(key=lambda s: (s["format"] != "flv", -_safe_level(s.get("level"))))
         return out
@@ -972,7 +1045,11 @@ class TikTokAPI:
             payload = self._room_info_payload(room_id)
         except RateLimitedError:
             raise
-        except Exception:
+        except Exception as exc:
+            # UNKNOWN is not OFFLINE. Transient transport, timeout, challenge
+            # and malformed-response failures must not end a live recording.
+            if _room_check_is_unknown(exc):
+                raise
             return False, {}, []
         if not isinstance(payload, dict):
             return False, {}, []
@@ -1124,7 +1201,12 @@ class TikTokAPI:
         if "This account is private" in json.dumps(data):
             raise UserLiveError(TikTokError.ACCOUNT_PRIVATE)
 
-        display_id = (data.get("data") or {}).get("owner", {}).get("display_id")
+        data_dict = data if isinstance(data, dict) else {}
+        inner = data_dict.get("data")
+        inner = inner if isinstance(inner, dict) else {}
+        owner = inner.get("owner")
+        owner = owner if isinstance(owner, dict) else {}
+        display_id = owner.get("display_id")
         if display_id is None:
             raise TikTokRecorderError(TikTokError.USERNAME_ERROR)
 
@@ -1132,6 +1214,25 @@ class TikTokAPI:
 
     def get_room_and_user_from_url(self, live_url: str, depth: int = 0):
         """Resolve a creator from any TikTok URL: profile, /live, or short link."""
+        if not isinstance(live_url, str) or not live_url.strip():
+            raise InvalidRedirectError(TikTokError.INVALID_TIKTOK_LIVE_URL)
+        live_url = live_url.strip()
+        try:
+            parsed_input = urlparse(live_url)
+            parsed_port = parsed_input.port
+        except (TypeError, ValueError):
+            raise InvalidRedirectError(TikTokError.INVALID_TIKTOK_LIVE_URL)
+        if (
+            parsed_input.scheme.lower() not in ("http", "https")
+            or not parsed_input.netloc
+            or parsed_input.username
+            or parsed_input.password
+            or parsed_port not in (None, 80, 443)
+            or _trusted_tiktok_hostname(live_url) is None
+        ):
+            raise InvalidRedirectError(TikTokError.INVALID_TIKTOK_LIVE_URL)
+        parsed_input = parsed_input._replace(scheme=parsed_input.scheme.lower())
+
         response = self._get_browser(
             live_url, KIND_NAV, allow_redirects=False
         )
@@ -1153,13 +1254,20 @@ class TikTokAPI:
             # Location may be relative ("/@user/live") — resolve it against the
             # URL that produced the redirect, not against the site root.
             target = urljoin(live_url, location)
-            parsed = urlparse(target)
+            try:
+                parsed = urlparse(target)
+                parsed_port = parsed.port
+            except (TypeError, ValueError):
+                raise InvalidRedirectError(TikTokError.INVALID_TIKTOK_LIVE_URL)
             if (
-                parsed.scheme not in ("http", "https")
+                parsed.scheme.lower() not in ("http", "https")
                 or not parsed.netloc
+                or parsed.username
+                or parsed.password
+                or parsed_port not in (None, 80, 443)
+                or _trusted_tiktok_hostname(target) is None
                 or depth >= 5
                 or target.rstrip("/") == live_url.rstrip("/")
-                or "tiktok.com" not in parsed.netloc.lower()
             ):
                 # Loop, bad scheme or off-site Location: never label this as a
                 # country block (it is a broken/short link, not a region gate).
@@ -1201,7 +1309,12 @@ class TikTokAPI:
         finally:
             _close_response(response)
 
-        room_id = data.get("data", {}).get("room_info", {}).get("id")
+        data_dict = data if isinstance(data, dict) else {}
+        inner = data_dict.get("data")
+        inner = inner if isinstance(inner, dict) else {}
+        room_info = inner.get("room_info")
+        room_info = room_info if isinstance(room_info, dict) else {}
+        room_id = room_info.get("id")
         if not room_id:
             raise UserLiveError(TikTokError.ROOM_ID_ERROR)
 
@@ -1264,14 +1377,18 @@ class TikTokAPI:
             room = data.get("room") or data.get("data") or {}
             if not isinstance(room, dict):
                 continue
+            room_info = room.get("room_info")
+            room_info = room_info if isinstance(room_info, dict) else {}
+            user = room.get("user")
+            user = user if isinstance(user, dict) else {}
 
             room_id = (
                 room.get("room_id")
                 or room.get("roomId")
-                or (room.get("room_info") or {}).get("id")
-                or (room.get("room_info") or {}).get("room_id")
-                or (room.get("user") or {}).get("roomId")
-                or (room.get("user") or {}).get("room_id")
+                or room_info.get("id")
+                or room_info.get("room_id")
+                or user.get("roomId")
+                or user.get("room_id")
             )
             if room_id:
                 return str(room_id)

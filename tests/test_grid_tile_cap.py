@@ -30,9 +30,13 @@ class UiTileCapTests(unittest.TestCase):
 
     def test_grid_membership_honours_the_cap_and_clicked_tiles(self):
         body = function_source("renderGrid")
-        # Autoplay fills only up to the cap, user-started tiles always get a
-        # decoder, and a user-paused tile stays paused inside the cap too.
-        self.assertIn("isGridPlaying(a.username) || (i < gridPlayerLimit() && !isGridPaused(a.username))", body)
+        # Autoplay fills only up to the cap, explicit players are preserved,
+        # paused tiles are not promoted, and active players are trimmed first.
+        self.assertIn("playerCap - state.gridPlaying.size", body)
+        self.assertIn("state.gridPlaying.has(key)", body)
+        self.assertIn("autoBudget", body)
+        self.assertIn("state.gridPaused.has(key)", body)
+        self.assertIn("slice(0, playerCap)", body)
 
     def test_user_paused_tiles_stay_paused_until_clicked(self):
         body = function_source("renderGrid")
@@ -56,8 +60,9 @@ class UiTileCapTests(unittest.TestCase):
 
     def test_clicked_tile_caps_autoplayed_players(self):
         body = function_source("evictPausedPlayer")
-        # Over the cap: drop the weakest *other* player, never the tile clicked.
-        self.assertIn("state.gridPlaying.size <= gridPlayerLimit()", body)
+        # Over the cap: drop weakest *other* player(s), never the tile clicked.
+        self.assertIn("state.gridPlaying.size > gridPlayerLimit()", body)
+        self.assertIn("while", body)
         self.assertIn("!== skip", body)
         # The evicted tile is marked paused so it cannot immediately re-autoplay.
         self.assertIn("state.gridPaused.add(userKey(asc[0].username))", body)

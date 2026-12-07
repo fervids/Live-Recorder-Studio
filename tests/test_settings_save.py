@@ -26,7 +26,9 @@ class SettingsSaveTests(unittest.TestCase):
 
     def test_save_still_sends_the_settings_request(self):
         body = self.save_function()
-        self.assertIn('api("/api/settings", { method: "PUT"', body)
+        self.assertIn('api("/api/settings", {', body)
+        self.assertIn('method: "PUT"', body)
+        self.assertIn("signal:", body)  # stale/concurrent saves abort each other
         self.assertIn("finally", body)
 
 
