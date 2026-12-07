@@ -607,6 +607,37 @@ class HostAndCorsTests(_ServerTestCase):
                 server_mod.create_server(host, 0)
 
 
+class HealthEndpointTests(_ServerTestCase):
+    """SEC-3 / build-gate: the health page must answer on any machine."""
+
+    def test_health_skips_encoder_probe_without_runnable_ffmpeg(self):
+        # No CI runner or fresh install has a runnable ffmpeg: probing with real
+        # subprocess encodes raises RuntimeError ("no working H.264 encoder")
+        # and used to take the whole endpoint down with a 500.
+        with patch.object(
+            state_mod, "is_ffmpeg_available", return_value=False
+        ), patch.object(
+            state_mod, "resolve_encoder",
+            side_effect=AssertionError("must not probe without a runnable ffmpeg"),
+        ) as detect:
+            status, _, body = _request(self.port, "GET", "/api/health")
+        self.assertEqual(status, 200, body)
+        payload = json.loads(body or b"{}")
+        self.assertFalse(payload.get("ffmpeg_available"))
+        self.assertEqual(payload["encoder"], "auto")
+        detect.assert_not_called()
+
+    def test_health_reports_configured_encoder_when_detection_fails(self):
+        with patch.object(state_mod, "is_ffmpeg_available", return_value=True), \
+                patch.object(
+                    state_mod, "resolve_encoder",
+                    side_effect=RuntimeError("no working H.264 encoder"),
+                ):
+            status, _, body = _request(self.port, "GET", "/api/health")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads(body or b"{}")["encoder"], "auto")
+
+
 class CookieSecretExposureTests(_ServerTestCase):
     """SEC-1: detail GET is metadata-only; secrets need the guarded POST."""
 

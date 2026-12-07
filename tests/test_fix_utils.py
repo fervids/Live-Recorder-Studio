@@ -116,6 +116,59 @@ class TelegramUploadTests(unittest.TestCase):
                 for path in paths:
                     Path(path).unlink(missing_ok=True)
 
+    def test_session_copy_retries_past_transient_file_lock(self):
+        """A brief temp-session lock (scanner/CI churn) must not abort upload."""
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "tiktok_live_recorder_session.session"
+            base.write_bytes(b"authorized-session")
+            config = {"api_id": 1, "api_hash": "hash", "chat_id": "me"}
+            attempts = {"calls": 0}
+            real_copy = telegram_mod.shutil.copyfile
+
+            def flaky_copy(src, dst):
+                attempts["calls"] += 1
+                if attempts["calls"] == 1:
+                    raise PermissionError("temporarily locked")
+                return real_copy(src, dst)
+
+            path = None
+            try:
+                with patch.object(telegram_mod, "_SESSION_FILE", str(base)), \
+                     patch.object(telegram_mod, "read_telegram_config", return_value=config), \
+                     patch.object(telegram_mod, "TelegramClient") as client_cls, \
+                     patch.object(telegram_mod.shutil, "copyfile", side_effect=flaky_copy):
+                    telegram_mod.Telegram()
+                    path = client_cls.call_args.args[0]
+
+                self.assertEqual(attempts["calls"], 2)
+                self.assertEqual(Path(path).read_bytes(), b"authorized-session")
+            finally:
+                if path:
+                    Path(path).unlink(missing_ok=True)
+
+    def test_unremovable_partial_session_raises_explicitly(self):
+        """A partial session that cannot be removed is an explicit error."""
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder) / "tiktok_live_recorder_session.session"
+            base.write_bytes(b"authorized-session")
+            config = {"api_id": 1, "api_hash": "hash", "chat_id": "me"}
+
+            def locked(src, dst):
+                Path(dst).write_bytes(b"partial")
+                raise PermissionError("still locked")
+
+            with patch.object(telegram_mod, "_SESSION_FILE", str(base)), \
+                 patch.object(telegram_mod, "read_telegram_config", return_value=config), \
+                 patch.object(telegram_mod, "TelegramClient"), \
+                 patch.object(telegram_mod.shutil, "copyfile", side_effect=locked), \
+                 patch.object(telegram_mod, "_remove_session_artifacts", lambda p: None):
+                with self.assertRaises(RuntimeError) as ctx:
+                    telegram_mod.Telegram()
+
+            self.assertEqual(
+                str(ctx.exception), "Could not remove partial Telegram session"
+            )
+
 
 class VideoManagementTests(unittest.TestCase):
     def _convert(self, folder, name="clip_flv.mp4", make_output=True, size=16, **kwargs):

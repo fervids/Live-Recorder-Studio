@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from telethon import TelegramClient
@@ -18,16 +19,31 @@ _SESSION_NAME = "tiktok_live_recorder_session"
 _SESSION_FILE = f"{_SESSION_NAME}.session"
 
 
+# A freshly created temp session can be briefly locked by a concurrent
+# antivirus scan (common on Windows CI runners), so one attempt may race the
+# scanner. Retry a few times before giving up; the delays stay in the
+# sub-second range and the first attempt normally succeeds outright.
+_COPY_ATTEMPTS = 3
+_COPY_DELAY_S = (0.1, 0.4)
+
+
 def _remove_session_artifacts(path) -> None:
     """Best-effort removal of SQLite session + journal/WAL sidecars."""
     if not path:
         return
     base = os.fspath(path)
-    for suffix in ("", "-journal", "-wal", "-shm"):
-        try:
-            Path(base + suffix).unlink(missing_ok=True)
-        except Exception:
-            pass
+    for attempt in range(_COPY_ATTEMPTS):
+        remaining = []
+        for suffix in ("", "-journal", "-wal", "-shm"):
+            candidate = base + suffix
+            try:
+                Path(candidate).unlink(missing_ok=True)
+            except OSError:
+                remaining.append(candidate)
+        if not remaining:
+            return
+        if attempt + 1 < _COPY_ATTEMPTS:
+            time.sleep(_COPY_DELAY_S[min(attempt, len(_COPY_DELAY_S) - 1)])
 
 
 def _shared_session_path() -> Path:
@@ -90,18 +106,30 @@ def _attempt_session_path() -> str:
         os.unlink(path)  # let SQLite create the database from scratch
     except OSError:
         pass
-    try:
-        source = _shared_session_path()
-        if source.is_file():
-            shutil.copyfile(source, path)
-    except Exception as e:
-        # Never return a known-poisoned/partial SQLite session. A cleanly
-        # removed absent per-attempt session simply takes "not authorized";
-        # a removal failure is an explicit construction error, not corruption.
-        _remove_session_artifacts(path)
-        logger.warning(f"Could not copy Telegram session for upload: {e}")
+    last_error = None
+    for attempt in range(_COPY_ATTEMPTS):
+        try:
+            source = _shared_session_path()
+            if source.is_file():
+                shutil.copyfile(source, path)
+        except Exception as e:
+            # Never return a known-poisoned/partial SQLite session: remove the
+            # partial copy and retry; a brief lock from a scanner clears fast.
+            last_error = e
+            _remove_session_artifacts(path)
+            if attempt + 1 < _COPY_ATTEMPTS:
+                time.sleep(_COPY_DELAY_S[min(attempt, len(_COPY_DELAY_S) - 1)])
+        else:
+            last_error = None  # recovered on a later attempt: the copy is good
+            break
+
+    if last_error is not None:
+        logger.warning(f"Could not copy Telegram session for upload: {last_error}")
         if os.path.lexists(path):
-            raise RuntimeError("Could not remove partial Telegram session") from e
+            # A cleanly removed absent per-attempt session simply takes "not
+            # authorized"; a leftover here is an explicit construction error,
+            # not something to silently upload from.
+            raise RuntimeError("Could not remove partial Telegram session") from last_error
         # With no destination bytes, Telethon creates a clean session which
         # simply takes the existing non-interactive unauthorized path.
     return path

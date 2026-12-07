@@ -2728,12 +2728,25 @@ class AppState:
         except OSError:
             free = total = 0
         ffmpeg = resolve_ffmpeg(str(self.settings.get("ffmpeg_path") or "ffmpeg"))
+        ffmpeg_available = is_ffmpeg_available(ffmpeg)
+        choice = str(self.settings.get("encoder") or "auto")
+        if ffmpeg_available:
+            try:
+                encoder = resolve_encoder(choice, ffmpeg)
+            except Exception:
+                # Probing runs real subprocess encodes and ends in RuntimeError
+                # on machines where the binary exists but cannot run; the health
+                # page reports the configured choice instead of failing with 500.
+                encoder = choice
+        else:
+            # No runnable ffmpeg: skip detection entirely and never probe.
+            encoder = choice
         return {
             "free_bytes": free,
             "total_bytes": total,
             "free_gb": round(free / (1024 ** 3), 2),
-            "ffmpeg_available": is_ffmpeg_available(ffmpeg),
-            "encoder": resolve_encoder(str(self.settings.get("encoder") or "auto"), ffmpeg),
+            "ffmpeg_available": ffmpeg_available,
+            "encoder": encoder,
             "recording_jobs": sum(1 for job in self.jobs.values() if job.is_running()),
             "accounts": len(self.accounts),
             "live_accounts": sum(1 for a in self.accounts.values() if a.get("live")),
