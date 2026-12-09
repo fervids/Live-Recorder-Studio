@@ -307,7 +307,10 @@ Tests (653 tests):
 
 ## Changelog
 
-**7.8.0** (current)
+**7.8.1** (current)
+- **Build reliability.** Explicitly selected encoders no longer make health checks fail on machines without runnable FFmpeg, and Telegram session copying/cleanup handles real on-disk sources and partial artifacts reliably. Read the full [v7.8.1 release notes](docs/releases/v7.8.1.md).
+
+**7.8.0**
 - **The Lockdown.** Massive security + recording-certainty campaign: exclusive output-path reservations (no more same-second overwrites), partial captures can no longer masquerade as finished MP4s, resilient transient-failure handling with live URL refresh, HLS/RTMP rejection in FLV pipelines, a hospital-grade request-body / keep-alive / Host validation suite, RFC-strict range handling, strict numerical validation (no silent truncation), single-source tray integration, OAuth-friendly Telegram session/config management, and multiview preview-cap discipline. Read the full [v7.8.0 release notes](docs/releases/v7.8.0.md). (703 tests passing, up from ~655.)
 
 **7.7.11**

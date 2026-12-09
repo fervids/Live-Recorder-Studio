@@ -2730,7 +2730,7 @@ class AppState:
         ffmpeg = resolve_ffmpeg(str(self.settings.get("ffmpeg_path") or "ffmpeg"))
         ffmpeg_available = is_ffmpeg_available(ffmpeg)
         choice = str(self.settings.get("encoder") or "auto")
-        if ffmpeg_available:
+        if ffmpeg_available or choice != "auto":
             try:
                 encoder = resolve_encoder(choice, ffmpeg)
             except Exception:
@@ -2739,7 +2739,7 @@ class AppState:
                 # page reports the configured choice instead of failing with 500.
                 encoder = choice
         else:
-            # No runnable ffmpeg: skip detection entirely and never probe.
+            # No runnable ffmpeg: skip auto-detection entirely and never probe.
             encoder = choice
         return {
             "free_bytes": free,

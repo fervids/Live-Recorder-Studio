@@ -37,7 +37,9 @@ def _remove_session_artifacts(path) -> None:
         for suffix in ("", "-journal", "-wal", "-shm"):
             candidate = base + suffix
             try:
-                Path(candidate).unlink(missing_ok=True)
+                os.unlink(candidate)
+            except FileNotFoundError:
+                pass
             except OSError:
                 remaining.append(candidate)
         if not remaining:
@@ -110,7 +112,7 @@ def _attempt_session_path() -> str:
     for attempt in range(_COPY_ATTEMPTS):
         try:
             source = _shared_session_path()
-            if source.is_file():
+            if os.path.isfile(source):
                 shutil.copyfile(source, path)
         except Exception as e:
             # Never return a known-poisoned/partial SQLite session: remove the

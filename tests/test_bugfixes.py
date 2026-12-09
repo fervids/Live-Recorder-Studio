@@ -224,6 +224,15 @@ class StateBugTests(unittest.TestCase):
             self.app.health_public()
         resolve.assert_called_once_with("libx264", ANY)
 
+    def test_explicit_encoder_does_not_require_runnable_ffmpeg(self):
+        self.app.settings["encoder"] = "libx264"
+        with patch.object(state_mod, "is_ffmpeg_available", return_value=False), \
+             patch.object(state_mod, "resolve_encoder", return_value="libx264") as resolve:
+            health = self.app.health_public()
+        resolve.assert_called_once_with("libx264", ANY)
+        self.assertEqual(health["encoder"], "libx264")
+        self.assertFalse(health["ffmpeg_available"])
+
     def test_safe_path_rejects_non_video_in_project_root(self):
         secret = state_mod.ROOT / "gui_state.json"
         self.assertIsNone(self.app.safe_recording_path(str(secret)))

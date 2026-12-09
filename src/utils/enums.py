@@ -109,7 +109,7 @@ class Info(Enum):
     def __iter__(self):
         return iter(self.value)
 
-    VERSION = "7.8.0"
+    VERSION = "7.8.1"
     BANNER = rf"""
 
   _____ _ _   _____    _     _    _           ___                   _         
