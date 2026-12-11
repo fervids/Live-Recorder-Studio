@@ -44,6 +44,97 @@ class PlayerUiTests(unittest.TestCase):
             self.assertIn(hook, js)
 
 
+class RecordingPlaybackSmoothnessTests(unittest.TestCase):
+    """The hidden filmstrip decoder must never compete with playback.
+
+    A second <video> preloading the same multi-GB recording and seeking across
+    it while the visible player runs was the main source of playback stutter on
+    medium/large files.  The strip is now built lazily while paused, cached per
+    file version, and its decoder is released afterwards.
+    """
+
+    def setUp(self):
+        self.html = _read("index.html")
+        self.js = _read("app.js")
+
+    def test_filmstrip_video_is_not_preloaded(self):
+        self.assertIn('id="scrubVideo" muted playsinline preload="none"', self.html)
+        open_body = self.js[
+            self.js.index("async function openRecordingPlayer"):
+            self.js.index("function closeRecordingPlayer")
+        ]
+        # Opening the player must not start a second download of the file.
+        self.assertNotIn("scrubVideo.src", open_body)
+
+    def test_filmstrip_build_is_deferred_until_paused(self):
+        self.assertIn("function scheduleFilmstrip()", self.js)
+        self.assertIn("function abortFilmstrip()", self.js)
+        self.assertIn(
+            'if (!$("#recordingPlayer").paused || state.scrubbing) return;',
+            self.js,
+        )
+        play_handler = self.js[self.js.index('$("#recordingPlayer").addEventListener("play"'):]
+        self.assertLess(play_handler.index("abortFilmstrip();"), play_handler.index("updatePlayToggle();"))
+
+    def test_hidden_decoder_is_released_after_the_strip_is_built(self):
+        self.assertIn("function unloadScrubVideo()", self.js)
+        self.assertIn('v.removeAttribute("src");', self.js)
+        self.assertIn("if (epoch === state.filmstripEpoch) unloadScrubVideo();", self.js)
+
+    def test_filmstrip_is_cached_per_file_version(self):
+        self.assertIn("filmstripCache: new Map()", self.js)
+        self.assertIn("function filmstripKey(rec)", self.js)
+        self.assertIn("function rememberFilmstrip(rec, dataUrl)", self.js)
+        self.assertIn("applyCachedFilmstrip(rec);", self.js)
+
+    def test_rapid_seeks_are_coalesced(self):
+        self.assertIn("pendingSeek: null", self.js)
+        self.assertIn("seekInFlight: null", self.js)
+        self.assertIn("function pumpPlayerSeek()", self.js)
+        self.assertIn("function finishPlayerSeek()", self.js)
+        seek_body = self.js[
+            self.js.index("function seekTo(t, precise = false)"):
+            self.js.index("function pumpPlayerSeek()")
+        ]
+        # seekTo only queues a target; one seek may be in flight at a time.
+        self.assertNotIn("currentTime", seek_body)
+        self.assertIn("pumpPlayerSeek();", seek_body)
+
+    def test_held_arrow_keys_accumulate_from_the_pending_frame(self):
+        self.assertIn("function playerStepBase()", self.js)
+        step_body = self.js[
+            self.js.index("function stepFrames(delta)"):
+            self.js.index("function stepSeconds(delta)")
+        ]
+        self.assertIn("playerStepBase()", step_body)
+        self.assertNotIn("v.currentTime", step_body)
+        self.assertIn('addEventListener("seeked", finishPlayerSeek);', self.js)
+
+    def test_filmstrip_waits_for_step_activity_to_settle(self):
+        self.assertIn("function playerSeekIdle()", self.js)
+        self.assertIn("playerSeekIdle()", self.js[self.js.index("function scheduleFilmstrip()"):])
+        self.assertIn("lastSeekAt = performance.now();", self.js)
+
+    def test_stepping_and_dragging_abort_filmstrip_work(self):
+        step_body = self.js[
+            self.js.index("function stepFrames(delta)"):
+            self.js.index("function stepSeconds(delta)")
+        ]
+        self.assertIn("abortFilmstrip();", step_body)
+        self.assertIn("scheduleFilmstrip();", step_body)
+        seconds_body = self.js[
+            self.js.index("function stepSeconds(delta)"):
+            self.js.index("function updatePlayToggle()")
+        ]
+        self.assertIn("abortFilmstrip();", seconds_body)
+        self.assertIn("scheduleFilmstrip();", seconds_body)
+        pointer_body = self.js[
+            self.js.index('scrubTrack.addEventListener("pointerdown"'):
+            self.js.index('scrubTrack.addEventListener("pointermove"')
+        ]
+        self.assertIn("abortFilmstrip();", pointer_body)
+
+
 class MultiviewPaneTests(unittest.TestCase):
     """Multiview pause must stick; the accounts list must not flash on stat ticks."""
 

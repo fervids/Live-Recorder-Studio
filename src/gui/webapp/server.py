@@ -12,6 +12,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -100,6 +101,10 @@ _EXPORT_KINDS = ("summary", "sessions", "samples")
 # Non-streaming requests must not hold a worker forever. Long-lived SSE / FLV
 # / HLS responses opt out in _chunk_start() and enforce their own heartbeat.
 REQUEST_TIMEOUT_S = 12
+# Recording files can be multi-GB and may live on slow external drives. Read
+# them in large blocks so sustained playback is not limited by per-read
+# latency, and keep the response latency low with TCP_NODELAY.
+_FILE_STREAM_CHUNK = 256 * 1024
 SSE_HEARTBEAT_S = 10
 SSE_MAX_CONNECTIONS = 16
 HEAVY_WORKERS = 3
@@ -539,6 +544,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "TikTokRecorderUI"
     timeout = REQUEST_TIMEOUT_S
 
+    def setup(self):
+        super().setup()
+        try:
+            # The whole UI is loopback-only. Disable Nagle so small API replies
+            # and media seek ranges are not delayed by delayed ACKs.
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except (OSError, AttributeError):
+            pass
+
     # ------------------------------------------------------------- utilities
     def log_message(self, fmt, *args):  # silence noisy request logs
         return
@@ -780,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
                 fh.seek(start)
                 remaining = length
                 while remaining > 0:
-                    chunk = fh.read(min(64 * 1024, remaining))
+                    chunk = fh.read(min(_FILE_STREAM_CHUNK, remaining))
                     if not chunk:
                         # The file was truncated while streaming: advertise the
                         # short read by closing instead of holding the socket.

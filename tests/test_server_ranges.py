@@ -139,6 +139,26 @@ class RecordingRangeTests(unittest.TestCase):
         self.assertTrue(handler.close_connection)
         self.assertEqual(out.getvalue(), b"x" * 100)
 
+    def test_file_stream_uses_large_blocks(self):
+        """Slow drives must not throttle playback with 64 KB reads."""
+        path = self.folder / "TK_chunks.mp4"
+        path.write_bytes(b"x" * (700 * 1024))
+
+        class SizeWriter:
+            def __init__(self):
+                self.sizes = []
+
+            def write(self, data):
+                self.sizes.append(len(data))
+
+            def flush(self):
+                return None
+
+        writer = SizeWriter()
+        handler = self._handler(None, writer)
+        handler._serve_file_range(path, path.stat().st_size, "video/mp4")
+        self.assertGreater(max(writer.sizes), 64 * 1024)
+
     def test_write_failure_marks_connection_for_close(self):
         path = self.folder / "TK_writefail.mp4"
         path.write_bytes(b"x" * 100)
