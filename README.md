@@ -283,7 +283,7 @@ python -m venv .venv
 .venv\Scripts\python.exe gui.py
 ```
 
-Tests (653 tests):
+Tests (658 tests):
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -t .
@@ -307,7 +307,15 @@ Tests (653 tests):
 
 ## Changelog
 
-**7.7.11** (current)
+**7.7.12** (current testing build — not a final release)
+- HLS previews now rewrite master and variant playlists through the local proxy, so streams that return a nested `.m3u8` play instead of exposing raw relative URLs.
+- Relative segment URLs resolve against the final redirected playlist URL.
+- Preview media requests retry without the configured proxy when it fails at the transport layer, matching account discovery's fallback.
+- Added `realcrius.com` to the allowed TikTok CDN hosts.
+- The hero player rejects malformed preview responses, handles unsupported modes, cleans up partial players after errors, and filters invalid quality entries.
+- Non-test builds restore the normal window title, and the TEST BUILD badge hides correctly when inactive.
+
+**7.7.11**
 - Cookie import now assigns the profile the importer actually filled, so imports stop "succeeding" while every account keeps its old cookies.
 - Editing accounts parses string booleans properly (`"false"` really turns auto-record off), reorders reject malformed payloads with 400, and patching a nonexistent account 404s instead of returning 200 with a null account.
 - A fresh window no longer inherits the "quitting" flag left by a previous tray Quit, so closing it hides to the tray again instead of quitting the app.

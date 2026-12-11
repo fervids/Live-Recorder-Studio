@@ -354,13 +354,14 @@ async function checkForUpdates() {
 // tag + persistent banner + window title. Nothing here can be dismissed: the
 // point is that nobody mistakes a test build for a release.
 const TEST_BUILD_TITLE = "TEST BUILD — TikTok Live Recorder — Studio";
+const RELEASE_TITLE = "TikTok Live Recorder — Studio";
 
 function applyTestBuild(isTest) {
   const tag = $("#testBuildTag");
   if (tag) tag.hidden = !isTest;
   const banner = $("#testBuildBanner");
   if (banner) banner.hidden = !isTest;
-  if (isTest) document.title = TEST_BUILD_TITLE;
+  document.title = isTest ? TEST_BUILD_TITLE : RELEASE_TITLE;
 }
 
 let audioCtx = null;
@@ -661,19 +662,28 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
       { signal: controller.signal });
     // A newer tile/quality click (or a stop) superseded this request.
     if (gen !== state.heroToken || state.heroController !== controller) return;
-    if (res.error) throw new Error(res.error);
+    if (res?.error) throw new Error(res.error);
+    if (!res || typeof res.mode !== "string" || typeof res.url !== "string" || !res.url) {
+      throw new Error("Invalid preview response");
+    }
     if (res.mode === "flv") startFlv(res.url, retries);
-    else startHls(res.url, retries);
+    else if (res.mode === "hls") startHls(res.url, retries);
+    else throw new Error("Unsupported preview mode");
     $("#heroHint").textContent = `${res.quality || "Auto"} · ${res.mode.toUpperCase()} · ${state.audioEnabled ? "audio on" : "muted"}`;
     if (res.qualities) renderQualities(res.qualities, quality);
   } catch (e) {
     if (e?.name === "AbortError" || gen !== state.heroToken || state.heroController !== controller) return;
+    // A synchronous failure after startFlv/startHls may have created a partial
+    // stream; always tear it down before presenting no playable stream.
+    if (gen === state.heroToken && state.heroController === controller) {
+      destroyPlayer();
+    }
     $("#heroSpinner").classList.remove("on");
     $("#heroStage").classList.remove("connecting");
     state.heroStreamFailed = true;
     $("#heroHint").textContent = "No playable stream — check again";
     renderHero();
-    toast(`Preview: ${e.message}`, "warn");
+    toast(`Preview: ${e?.message || "playback failed"}`, "warn");
   } finally {
     if (state.heroController === controller) state.heroController = null;
   }
@@ -682,14 +692,17 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
 function renderQualities(list, selected = 0) {
   const sel = $("#quality");
   sel.innerHTML = "";
-  (list || []).forEach((q, i) => {
+  const safeList = Array.isArray(list)
+    ? list.filter((q) => q && typeof q === "object")
+    : [];
+  safeList.forEach((q, i) => {
     const opt = document.createElement("option");
     opt.value = String(i);
-    opt.textContent = `${q.label || `Stream ${i + 1}`} · ${(q.format || "").toUpperCase()}`;
+    opt.textContent = `${q.label || `Stream ${i + 1}`} · ${String(q.format || "").toUpperCase()}`;
     if (i === selected) opt.selected = true;
     sel.appendChild(opt);
   });
-  if (!list || !list.length) {
+  if (!safeList.length) {
     sel.innerHTML = '<option value="0">Auto</option>';
   }
   const label = sel.selectedOptions[0]?.textContent?.split(" · ")[0];
@@ -3557,7 +3570,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.7.11";
+    $("#version").textContent = data.version || "7.7.12";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     fillSettings();

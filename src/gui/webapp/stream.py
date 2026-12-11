@@ -89,6 +89,7 @@ _ALLOWED_HOSTS = (
     "tiktok.com",
     "tiktokcdn.com",
     "tiktokcdn-us.com",
+    "realcrius.com",
     "ibytedtos.com",
     "byteoversea.com",
     "byteoversea.cn",
@@ -260,18 +261,50 @@ def _allowed(url: str) -> bool:
         return False
 
 
+def _clear_proxy_for_direct_retry(session) -> bool:
+    """Drop a failed explicitly-configured proxy and retry this URL directly.
+
+    Account discovery already falls back to a direct connection when a proxy
+    cannot reach TikTok. Preview must make the same choice or it can find a
+    live stream and then have no playable URLs. Any proxies on the session are
+    cleared and environment proxies are disabled for its direct retry.
+    """
+    if getattr(session, "_tlr_proxy_disabled", False):
+        return False
+    proxies = getattr(session, "proxies", None)
+    if not proxies:
+        return False
+    try:
+        proxies.clear()
+    except AttributeError:
+        return False
+    session._tlr_proxy_disabled = True
+    try:
+        session.trust_env = False
+    except Exception:
+        pass
+    return True
+
+
 def _safe_get(session, url: str, *, validate: bool = False, **kwargs):
     """GET with redirects disabled and re-validated at every hop.
 
     ``validate=True`` applies :func:`_allowed` to the initial URL and to each
     redirect target.  Callers that only accept server-derived URLs (the FLV
     live URL) can skip host validation but still get bounded, checked hops.
+    A transport failure through a configured proxy is retried directly,
+    matching account discovery's dead-proxy fallback.
     """
     if validate and not _allowed(url):
         raise ValueError("Media URL is not an allowed CDN endpoint")
     kwargs.setdefault("allow_redirects", False)
     for _ in range(_MAX_REDIRECTS + 1):
-        response = session.get(url, **kwargs)
+        try:
+            response = session.get(url, **kwargs)
+        except Exception:
+            if not _clear_proxy_for_direct_retry(session):
+                raise
+            response = session.get(url, **kwargs)
         status = getattr(response, "status_code", None)
         if not isinstance(status, int) or not (300 <= status < 400):
             return response
@@ -670,11 +703,14 @@ def fetch_playlist(
 
     try:
         text = r.text
+        # Relative references resolve against the final retrieval URI after
+        # redirects, not against the original playlist address.
+        final_url = str(getattr(r, "url", None) or url)
     finally:
         _close_response(r)
 
     def proxied(target: str) -> str:
-        absolute = urljoin(url, target)
+        absolute = urljoin(final_url, target)
         return f"/hls/{quote(name)}/asset?q={q}&u={quote(absolute, safe='')}"
 
     lines = []

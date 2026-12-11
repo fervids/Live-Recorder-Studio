@@ -1792,6 +1792,8 @@ class Handler(BaseHTTPRequestHandler):
             if not streams:
                 return self._error("No stream", 409)
             url = streams[idx].get("url")
+            if not url or not stream_mod._allowed(url):
+                return self._error("Playlist unavailable", 502)
             try:
                 profile = _cookie_profile(acc.get("cookie_profile"))
                 text = stream_mod.fetch_playlist(
@@ -1811,8 +1813,36 @@ class Handler(BaseHTTPRequestHandler):
             target = (qs.get("u") or [""])[0]
             if not target:
                 return self._error("Missing url", 400)
-            self._chunk_start("video/mp2t")
             profile = _cookie_profile(acc.get("cookie_profile"))
+            # HLS master playlists point at variant playlists, which in turn
+            # contain the media segments. Recursively rewrite those playlists;
+            # sending a nested .m3u8 through pipe_asset would return its raw
+            # relative URLs to the browser at the wrong origin.
+            if urlparse(target).path.lower().endswith(".m3u8"):
+                # Never let the recursive playlist branch bypass pipe_asset's
+                # CDN allowlist + DNS safety checks.
+                if not stream_mod._allowed(target):
+                    return self._error("Playlist unavailable", 502)
+                try:
+                    text = stream_mod.fetch_playlist(
+                        target,
+                        acc["username"],
+                        idx,
+                        profile["cookies"],
+                        profile["device_id"],
+                        proxy=STATE.settings.get("proxy") or None,
+                    )
+                except Exception as e:
+                    STATE.log(
+                        "error",
+                        f"Variant playlist fetch failed for {name}: "
+                        f"{type(e).__name__}: {e}",
+                    )
+                    return self._error("Playlist unavailable", 502)
+                return self._send(
+                    200, text.encode("utf-8"), "application/vnd.apple.mpegurl"
+                )
+            self._chunk_start("video/mp2t")
             gone = threading.Event()
 
             def write_chunk(data: bytes):

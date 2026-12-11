@@ -79,6 +79,34 @@ class FakeSession:
         pass
 
 
+class DeadProxySession:
+    def __init__(self):
+        self.headers = {}
+        self.proxies = {"http": "http://dead.invalid", "https": "http://dead.invalid"}
+        self.trust_env = True
+        self.attempts = []
+
+    def get(self, *args, **kwargs):
+        self.attempts.append(dict(self.proxies))
+        if len(self.attempts) == 1:
+            raise ConnectionError("proxy unavailable")
+        return FakeResponse([])
+
+    def close(self):
+        pass
+
+
+class ProxyFallbackTests(unittest.TestCase):
+    def test_transport_failure_retries_once_without_proxies(self):
+        session = DeadProxySession()
+        stream_mod._safe_get(session, "https://pull.tiktokcdn.com/live.flv")
+        self.assertEqual(len(session.attempts), 2)
+        self.assertTrue(session.attempts[0])
+        self.assertEqual(session.attempts[1], {})
+        self.assertEqual(session.proxies, {})
+        self.assertFalse(session.trust_env)
+
+
 class SequenceSession:
     """Serve a different chunk list on each upstream connection."""
 
@@ -498,6 +526,18 @@ class PlaylistTlsRetryTests(unittest.TestCase):
             )
         self.assertEqual(session.gets, 2)
         self.assertIn("/hls/creator/asset?", text)
+
+    def test_relative_urls_resolve_against_final_redirected_playlist_url(self):
+        response = self.PlaylistResponse([])
+        response.url = "https://pull.tiktokcdn.com/redirected/index.m3u8"
+        response.text = "#EXTM3U\n#EXTINF:1,\nsegment.ts\n"
+        session = SslSequenceSession([response])
+        with patch.object(stream_mod, "_session", return_value=session):
+            text = stream_mod.fetch_playlist(
+                self.url, "creator", 0, max_failures=1, retry_delay=0.01
+            )
+        self.assertIn("u=https%3A%2F%2Fpull.tiktokcdn.com%2Fredirected%2Fsegment.ts", text)
+        self.assertNotIn("u=https%3A%2F%2Fpull.tiktokcdn.com%2Flive%2Fsegment.ts", text)
 
     def test_repeated_tls_errors_hit_the_cap_without_raw_tls_text(self):
         session = SslSequenceSession([ssl.SSLError("secret TLS details")] * 5)

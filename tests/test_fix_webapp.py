@@ -851,6 +851,31 @@ class MediaGuardTests(_ServerTestCase):
         check.assert_not_called()
         self.assertNotIn(b"secret", body)
 
+    def test_hls_variant_playlist_is_recursively_rewritten(self):
+        variant = "https://pull.tiktokcdn.com/live/variant.m3u8"
+        account = {
+            "username": "creator",
+            "streams": [{"url": "https://pull.tiktokcdn.com/live/index.m3u8", "format": "hls"}],
+        }
+        rewritten = "#EXTM3U\n#EXTINF:1,\n/proxied-segment.ts\n"
+        with patch.object(server_mod.STATE, "accounts", {"creator": account}), \
+                patch.object(server_mod.STATE, "settings", {**server_mod.STATE.settings, "proxy": ""}), \
+                patch.object(server_mod, "_cookie_profile", return_value={
+                    "cookies": {}, "device_id": "d"
+                }), \
+                patch.object(stream_mod, "_allowed", return_value=True), \
+                patch.object(stream_mod, "fetch_playlist", return_value=rewritten) as fetch, \
+                patch.object(stream_mod, "pipe_asset") as pipe:
+            target = quote(variant, safe="")
+            status, headers, body = _request(
+                self.port, "GET", f"/hls/creator/asset?q=0&u={target}"
+            )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body.decode("utf-8"), rewritten)
+        self.assertIn("mpegurl", headers.get("content-type", ""))
+        self.assertEqual(fetch.call_args.args[0], variant)
+        pipe.assert_not_called()
+
     def test_hls_asset_passes_should_stop_callback(self):
         account = {
             "username": "creator",

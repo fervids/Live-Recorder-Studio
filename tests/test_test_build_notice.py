@@ -86,10 +86,12 @@ class TestBuildUiTests(unittest.TestCase):
         self.assertIn("TEST BUILD", html)
         css = (server_mod.WEB_DIR / "styles.css").read_text(encoding="utf-8")
         self.assertIn(".test-tag", css)
+        self.assertIn(".test-tag[hidden] { display: none; }", css)
 
     def test_app_js_applies_bootstrap_flag(self):
         js = (server_mod.WEB_DIR / "app.js").read_text(encoding="utf-8")
         self.assertIn("function applyTestBuild(", js)
+        self.assertIn("document.title = isTest ? TEST_BUILD_TITLE : RELEASE_TITLE;", js)
         # Called from bootstrap() right after the update status is applied.
         self.assertTrue(
             "applyUpdateStatus(data.update);\n    applyTestBuild(data.test_build);"
