@@ -39,8 +39,20 @@ def make_client(tmp, transport=None, **kwargs):
     return TelemetryClient(data_dir=tmp, transport=transport or FakeTransport(), **kwargs)
 
 
+def _clear_suppression_env(case):
+    """These tests construct real clients (fake transport), so undo the
+    test-suite/CI telemetry suppression that tests/_path.py and hosted CI
+    would otherwise apply."""
+    patcher = patch.dict(os.environ)
+    patcher.start()
+    case.addCleanup(patcher.stop)
+    for key in ("TLR_TELEMETRY", "CI", "PYTEST_CURRENT_TEST"):
+        os.environ.pop(key, None)
+
+
 class TelemetryClientTests(unittest.TestCase):
     def setUp(self):
+        _clear_suppression_env(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 
@@ -145,6 +157,24 @@ class TelemetryClientTests(unittest.TestCase):
         self.assertTrue(client.enabled)
         self.assertTrue(client.track("heartbeat"))
 
+    def test_ci_env_disables_telemetry(self):
+        # GitHub Actions (and most CI) set CI=true. Test suites run via
+        # build.bat's preflight must never phone the production collector.
+        with patch.dict(os.environ, {"CI": "true"}):
+            client = make_client(self.tmp.name)
+            self.assertFalse(client.enabled)
+            self.assertFalse(client.track("heartbeat"))
+
+    def test_pytest_env_disables_telemetry(self):
+        with patch.dict(os.environ, {"PYTEST_CURRENT_TEST": "tests/x.py::t (setup)"}):
+            client = make_client(self.tmp.name)
+            self.assertFalse(client.enabled)
+
+    def test_ci_false_does_not_disable_telemetry(self):
+        with patch.dict(os.environ, {"CI": "false"}):
+            client = make_client(self.tmp.name)
+            self.assertTrue(client.enabled)
+
     def test_env_var_disables_regardless_of_setting(self):
         with patch.dict(os.environ, {"TLR_TELEMETRY": "0"}):
             client = TelemetryClient(
@@ -189,6 +219,7 @@ class TelemetryStateIntegrationTests(unittest.TestCase):
     """AppState hooks send events but can never raise into app code."""
 
     def setUp(self):
+        _clear_suppression_env(self)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.db_patcher = patch.object(

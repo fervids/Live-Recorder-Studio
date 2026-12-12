@@ -2,6 +2,11 @@
 import os
 import sys
 
+# The test suite exercises AppState.start()/shutdown(), which would create a
+# real telemetry client and flush events to the production collector. Never
+# let tests phone home (telemetry-specific tests clear this in setUp).
+os.environ.setdefault("TLR_TELEMETRY", "0")
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src")
 # Always give src priority: the project root also contains a gui.py launcher,

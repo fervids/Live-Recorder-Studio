@@ -29,6 +29,10 @@ Safety properties
   and retried with backoff when offline.
 * ``TLR_TELEMETRY=0`` disables telemetry regardless of settings;
   ``TLR_TELEMETRY_ENDPOINT`` overrides the collector URL (self-hosting/tests).
+* Telemetry is also suppressed in CI environments (``CI=true``, set by
+  GitHub Actions & friends) and under pytest (``PYTEST_CURRENT_TEST``):
+  test suites and build machines must never phone the production collector
+  (``scripts/build.bat`` runs the whole test suite as a preflight).
 * Turning telemetry off clears the local queue and best-effort asks the
   server to forget this installation's data.
 """
@@ -127,11 +131,23 @@ _ERROR_KEYWORDS = (
 
 
 def env_disabled() -> bool:
-    """True when TLR_TELEMETRY explicitly disables telemetry."""
+    """True when the environment disables telemetry (opt-out or CI/test).
+
+    ``TLR_TELEMETRY`` is the explicit user switch. ``CI`` (set by GitHub
+    Actions and most other hosted CI) and pytest's ``PYTEST_CURRENT_TEST``
+    suppress telemetry unconditionally: test runs exercise
+    ``AppState.start()/shutdown()`` and would otherwise flush lifecycle and
+    error events to the production collector from build machines.
+    """
     raw = os.environ.get(ENABLED_ENV)
-    if raw is None:
-        return False
-    return raw.strip().lower() in _FALSEY
+    if raw is not None and raw.strip().lower() in _FALSEY:
+        return True
+    ci = (os.environ.get("CI") or "").strip().lower()
+    if ci in {"1", "true", "yes", "on"}:
+        return True
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    return False
 
 
 def default_endpoint() -> str:
