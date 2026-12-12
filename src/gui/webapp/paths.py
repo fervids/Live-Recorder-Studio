@@ -107,9 +107,9 @@ def ensure_app_data_dir() -> Path:
 def avatar_cache_dir() -> Path:
     """Directory holding cached account avatar images (pfps).
 
-    Avatars are stored as small base64 text files keyed by account + source
-    URL, so the accounts panel can render the last known picture without a
-    remote fetch even after a restart.
+    Avatars are stored as small base64 text files keyed by account, so the
+    accounts panel can render the last known picture without a remote fetch
+    even after a restart.
     """
     path = APP_DATA_DIR / "avatar_cache"
     path.mkdir(parents=True, exist_ok=True)

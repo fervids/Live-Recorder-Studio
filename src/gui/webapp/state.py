@@ -18,7 +18,7 @@ import random
 from collections import deque
 from dataclasses import asdict
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from gui.live_info import LiveInfoFetcher
 from utils.no_window import kwargs as _no_window_kwargs
@@ -49,9 +49,13 @@ _STATS_FLUSH_INTERVAL_S = 60.0
 _AUTO_DETECT_INTERVAL_S = 60.0
 _MIGRATION_MARKER = "legacy_json_migrated"
 
-# Cached avatar images refresh at most once a day per account (and whenever
-# the resolved avatar URL changes), so the accounts section can render the
-# last known picture before the first TikTok check of a session finishes.
+# Cached avatar images refresh at most once a day per account, so the
+# accounts section can render the last known picture straight away — after a
+# restart, before the first check, and offline. TikTok re-signs avatar URLs
+# (expiry/signature query params, host aliases) on every response, so neither
+# the download gate nor the disk cache may key on the full URL: checks
+# compare URL paths, and the disk cache is keyed by username. Keying on the
+# raw URL re-downloaded the same picture on every check cycle.
 _AVATAR_CACHE_MAX_AGE_S = 86_400
 # A failed avatar download is retried no more than once an hour per account:
 # the check cadence must not turn into a failing avatar fetch every cycle.
@@ -122,42 +126,83 @@ def _download_avatar_bytes(url: str, *, proxy: str | None) -> str | None:
     return base64.b64encode(data).decode("ascii")
 
 
-def _avatar_cache_key(username: str, url: str) -> str:
-    import hashlib
+def _avatar_identity(url: str) -> str:
+    """Stable identity of an avatar URL, ignoring rotating signature params.
 
+    TikTok signs CDN URLs afresh on every API response (expiry/signature in
+    the query, sometimes a different CDN host alias), so comparing full URLs
+    made every check look like the picture had changed and re-downloaded it.
+    The path carries the image object identity; a genuinely new profile
+    picture gets a new path.
+    """
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        path = urlsplit(text).path
+    except Exception:
+        path = text
+    return path or text
+
+
+def _avatar_cache_key(username: str, url: str | None = None) -> str:
+    # Keyed by username only: the account's picture is adopted from disk at
+    # startup/render time, before any check runs and no fresh URL is known.
+    # ``url`` is accepted for call-site compatibility and ignored.
     return hashlib.sha256(
-        (str(username or "") + "\\x00" + str(url or "")).encode("utf-8")
+        (str(username or "").strip().lower() + "\x00avatar").encode("utf-8")
     ).hexdigest()
 
 
-def _avatar_cache_path(username: str, url: str):
+def _avatar_cache_path(username: str, url: str | None = None):
     return avatar_cache_dir() / (_avatar_cache_key(username, url) + ".b64")
 
 
-def _load_cached_avatar(username: str, url: str) -> str | None:
-    """Return a previously cached avatar (base64) from disk, if fresh."""
-    if not url:
-        return None
-    path = _avatar_cache_path(username, url)
+def _prune_avatar_cache() -> None:
+    """Drop expired cached avatars (best-effort; runs on each store)."""
+    try:
+        cutoff = time.time() - _AVATAR_CACHE_MAX_AGE_S
+        for path in avatar_cache_dir().glob("*.b64"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                continue
+    except Exception:
+        pass
+
+
+def _load_cached_avatar_entry(username: str) -> tuple[str, float] | None:
+    """Return ``(base64, cached_at)`` for an account's disk avatar, if fresh."""
+    path = _avatar_cache_path(username)
     try:
         if not path.is_file():
             return None
-        if time.time() - path.stat().st_mtime > _AVATAR_CACHE_MAX_AGE_S:
+        stat = path.stat()
+        if time.time() - stat.st_mtime > _AVATAR_CACHE_MAX_AGE_S:
             return None
         data = path.read_text(encoding="ascii").strip()
-        return data or None
+        return (data, stat.st_mtime) if data else None
     except Exception:
         return None
 
 
-def _store_cached_avatar(username: str, url: str, blob: str | None) -> None:
+def _load_cached_avatar(username: str, url: str | None = None) -> str | None:
+    """Return a previously cached avatar (base64) from disk, if fresh."""
+    entry = _load_cached_avatar_entry(username)
+    return entry[0] if entry else None
+
+
+def _store_cached_avatar(username: str, url: str | None, blob: str | None) -> None:
     """Persist a downloaded avatar (base64) to the cache folder."""
-    if not url or not blob:
+    if not username or not blob:
         return
     try:
-        _avatar_cache_path(username, url).write_text(blob, encoding="ascii")
+        _avatar_cache_path(username).write_text(blob, encoding="ascii")
     except Exception as exc:
         _LOG.debug("Could not store avatar cache for %s: %s", username, exc)
+        return
+    _prune_avatar_cache()
 
 # Politeness helpers are optional during staged rollout: keep the app working
 # (and old settings files loadable) even if a helper module is not present.
@@ -1165,6 +1210,10 @@ class AppState:
         for index, name in enumerate(self.order):
             if self.accounts[name].get("cookie_profile") is None:
                 self.accounts[name]["cookie_profile"] = index % max(1, profile_count)
+        # Restore cached profile pictures from disk so the panel renders them
+        # before (and without) any TikTok check in this session.
+        for acc in self.accounts.values():
+            self._adopt_cached_avatar(acc)
 
         stats_raw = raw.get("stats")
         self.stats = {
@@ -1325,6 +1374,25 @@ class AppState:
         )
 
     # ----------------------------------------------------------------- accounts
+    def _adopt_cached_avatar(self, acc: dict) -> bool:
+        """Populate an account's in-memory avatar from the disk cache, if any.
+
+        Runs at load and on render (``public_account``), so the panel shows
+        the last known picture even before the first check of a session
+        finishes — with zero network fetches. The disk timestamp is preserved
+        so the daily refresh cadence is measured from when the picture was
+        actually downloaded, not from when it was adopted.
+        """
+        if acc.get("_avatar_cache"):
+            return True
+        entry = _load_cached_avatar_entry(acc.get("username"))
+        if not entry:
+            return False
+        blob, cached_at = entry
+        acc["_avatar_cache"] = blob
+        acc["_avatar_cache_at"] = cached_at
+        return True
+
     def public_account(self, name: str, *, include_streams: bool = True) -> dict | None:
         key = str(name).lower()
         a = self.accounts.get(key)
@@ -1336,6 +1404,9 @@ class AppState:
         if not running and status in ("starting", "recording", "stopping", "converting"):
             # the worker is gone — never keep reporting a live status
             status = "stopped"
+        # Serve the disk-cached picture instantly; the next check only
+        # downloads when it is missing, genuinely changed, or expired.
+        self._adopt_cached_avatar(a)
         return {
             "username": a["username"],
             "auto_record": a["auto_record"],
@@ -1668,32 +1739,30 @@ class AppState:
             # Stream URLs came from the same payload as the live state; no
             # extra room/info request is needed here.
             streams = list(info.streams) if info.is_live else []
-            # Refresh the cached avatar image only when the resolved URL changed
-            # or the cache is stale, so checks stay cheap and the failed path
-            # cools down instead of fetching on every cycle.
+            # Refresh the cached avatar image only when the resolved URL's
+            # path changed or the cache is stale. Full URLs rotate signature
+            # query params on every TikTok response, so comparing them would
+            # re-download the same picture on every check.
             fetch_avatar_blob = None
             avatar_gate_hit = False
             if info.avatar_url and time.time() >= _integer(
                 acc.get("_avatar_cache_retry_at"), 0
             ):
                 # Recover a previously persisted avatar from the cache folder
-                # before deciding whether a download is needed.
-                if not acc.get("_avatar_cache"):
-                    disk_cached = _load_cached_avatar(
-                        acc.get("username"), info.avatar_url
-                    )
-                    if disk_cached:
-                        acc["_avatar_cache"] = disk_cached
-                        acc["_avatar_cache_source"] = info.avatar_url
-                        acc["_avatar_cache_at"] = time.time()
-                blob_missing_or_stale = not acc.get("_avatar_cache")
-                url_changed = acc.get("_avatar_cache_source") != info.avatar_url
+                # before deciding whether a download is needed. Adoption keeps
+                # the file's real timestamp (and an unknown source URL), so a
+                # fresh disk picture is trusted until it actually expires
+                # instead of being re-pulled on the first check.
+                self._adopt_cached_avatar(acc)
+                blob_missing = not acc.get("_avatar_cache")
+                cached_source = acc.get("_avatar_cache_source") or ""
+                url_changed = bool(cached_source) and (
+                    _avatar_identity(cached_source) != _avatar_identity(info.avatar_url)
+                )
                 cache_stale = time.time() - _integer(
                     acc.get("_avatar_cache_at"), 0
                 ) > _AVATAR_CACHE_MAX_AGE_S
-                avatar_gate_hit = (
-                    blob_missing_or_stale or url_changed or cache_stale
-                )
+                avatar_gate_hit = blob_missing or url_changed or cache_stale
                 if avatar_gate_hit:
                     fetch_avatar_blob = _download_avatar_bytes(
                         info.avatar_url,
