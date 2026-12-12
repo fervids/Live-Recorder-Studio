@@ -5,7 +5,7 @@
 <h1 align="center">TikTok Live Recorder Studio</h1>
 
 <p align="center">
-  A Windows desktop app for recording TikTok lives. Runs locally, no account, no cloud.
+  A Windows desktop app for recording TikTok lives. Runs locally, no account needed.
 </p>
 
 <p align="center">
@@ -37,7 +37,8 @@ It's a one-person project, so things get added when I have time and bug reports 
 - Handles reconnects and timestamp jumps while recording, so you don't get a frozen "six hour" video
 - Trim clips without touching the original file
 - Tracks viewers, sessions and recording time
-- Everything stays on your PC. The built-in server only listens on `127.0.0.1`
+- Your recordings, accounts and cookies stay on your PC. The built-in server only listens on `127.0.0.1`
+- Optional anonymous telemetry (on by default, one checkbox to turn off — see [Privacy](#privacy))
 - Shows a small "New update" notice when a newer release exists
 
 It opens in its own window like any other app. No browser tab.
@@ -179,6 +180,7 @@ Also on that page:
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
 | Theme | Dark | Dark or light |
 | Update check on startup | On | |
+| Anonymous telemetry | On | App version, launches/heartbeats, recording counts & durations, coarse error types. Never usernames, URLs, filenames, cookies or content. Turn off in Settings or with `TLR_TELEMETRY=0` |
 
 **Settings → Backup** exports your settings as JSON. Be careful sharing it, it can contain proxy or webhook URLs.
 
@@ -192,13 +194,22 @@ The app checks GitHub Releases once at startup. If there's something newer you'l
 
 ## Privacy
 
-Everything runs on your PC. The local server only binds to `127.0.0.1` and shuts down when you close the window. Nothing gets uploaded unless you set that up yourself (a webhook or Telegram, for example).
+Your recordings, accounts and cookies stay on your PC. The local server only binds to `127.0.0.1` and shuts down when you close the window. Nothing gets uploaded unless you set that up yourself (a webhook or Telegram, for example).
+
+### Anonymous telemetry
+
+The app sends a small amount of anonymous usage telemetry to the maintainer's monitoring service (Cloudflare Worker + D1; the admin dashboard lives in [`admin/`](admin/README.md)) so crashes, broken updates and recording failures are visible without waiting for bug reports. **Settings → Send anonymous telemetry** (on by default) or `TLR_TELEMETRY=0` turns it off at any time; turning it off also deletes the queued events on this PC and asks the server to erase this installation's data.
+
+Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, how many accounts are tracked, and coarse error categories (e.g. "ffmpeg missing during conversion" — never the error text).
+
+**Never sent:** TikTok usernames or display names, stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, IP addresses (the server keeps only a salted hash transiently for rate limiting), or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
 
 | Where | What |
 |---|---|
 | `%LOCALAPPDATA%\TikTokLiveRecorder\gui_state.sqlite3` | Accounts, settings, session history |
 | `%LOCALAPPDATA%\TikTokLiveRecorder\cookies*.json` | Cookie profiles |
 | `%LOCALAPPDATA%\TikTokLiveRecorder\runtime\` | Boot screen and Edge/WebView2 runtime profiles |
+| `%LOCALAPPDATA%\TikTokLiveRecorder\telemetry_state.json` | Random telemetry installation ID + unsent event queue |
 | `Videos\TikTokRecorder\` | Recordings, thumbnails, sidecars |
 
 Cookie profiles contain login secrets, so don't share them. The app never displays them and backups leave them out on purpose.
@@ -297,7 +308,7 @@ Tests (653 tests):
 
 **Code signing (optional):** add the base64 PFX and password as the `SIGNING_CERTIFICATE_BASE64` and `SIGNING_CERT_PASSWORD` repo secrets and CI will Authenticode-sign the exe. `scripts\set-signing-secrets.ps1` can set them from a local PFX if you have the GitHub CLI signed in. Without a cert, builds stay unsigned but still get Sigstore attestations.
 
-**Layout:** `src/gui/webapp/` has the loopback API (`server.py`), state (`state.py`, `storage.py`), paths (`paths.py`), launcher (`launcher.py`), guided cookie helper (`cookie_import.py`), the update checker (`updater.py`) and the web UI (`web/`). Trimming lives in `video_editor.py`.
+**Layout:** `src/gui/webapp/` has the loopback API (`server.py`), state (`state.py`, `storage.py`), paths (`paths.py`), launcher (`launcher.py`), guided cookie helper (`cookie_import.py`), the update checker (`updater.py`), anonymous telemetry (`telemetry.py`) and the web UI (`web/`). Trimming lives in `video_editor.py`. The private monitoring dashboard, telemetry Worker and D1 schema live in `admin/` (see `admin/README.md` for deployment).
 
 **Dependencies:** `curl_cffi` and `requests` for HTTP, `pywebview` for the WebView2 window, `telethon` for optional Telegram upload, `ffmpeg-python` for some legacy conversion helpers.
 

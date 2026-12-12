@@ -3387,6 +3387,7 @@ function fillSettings() {
   $("#setMaxDetectDelay").value = s.max_detect_delay_s ?? 120;
   $("#setHumanWindow").checked = !!s.human_window_enabled;
   $("#setUpdateCheck").checked = s.update_check_enabled !== false;
+  $("#setTelemetry").checked = s.telemetry_enabled !== false;
   $("#setTheme").value = s.theme || "dark";
   document.body.dataset.theme = s.theme || "dark";
 }
@@ -3464,6 +3465,8 @@ async function saveSettings(savedMessage = "Settings saved") {
     max_detect_delay_s: _numValue("#setMaxDetectDelay", 120, 65, 600),
     human_window_enabled: $("#setHumanWindow").checked,
     update_check_enabled: $("#setUpdateCheck").checked,
+    telemetry_enabled: $("#setTelemetry").checked,
+    telemetry_endpoint: ((state.settings && state.settings.telemetry_endpoint) || ""),
     theme: $("#setTheme").value === "light" ? "light" : "dark",
   };
   // Safety net: never leave the button wedged on "Saving…" if a request hangs.
@@ -3669,6 +3672,10 @@ async function bootstrap() {
     $("#version").textContent = data.version || "7.8.1";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
+    if (data.telemetry && data.telemetry.install_id) {
+      const el = $("#telemetryStatus");
+      if (el) el.textContent = `Installation ID ${data.telemetry.install_id.slice(0, 8)}… · ${data.telemetry.queued || 0} queued`;
+    }
     fillSettings();
     renderAll();
     renderLogs();

@@ -1,0 +1,207 @@
+# Live Recorder Studio — Monitoring & Admin Dashboard
+
+A private, Cloudflare-only monitoring platform for Live Recorder Studio:
+
+- **Worker** (`worker/src/`) — telemetry ingestion + authenticated admin API
+- **D1** (`migrations/`) — SQLite database of anonymous events/installations
+- **Dashboard** (`web/`) — React + TypeScript + Tailwind admin UI (Workers Static Assets; the current Wrangler model for what was formerly a Pages site)
+
+Live deployment: dashboard at `https://admin.ianlab.net.eu.org`, telemetry API at `https://telemetry.ianlab.net.eu.org`.
+
+Everything runs on Cloudflare's free tier: Workers (100k requests/day), D1
+(5 GB storage, generous read/write quotas), and Pages (unlimited requests for
+static assets). No VPS, no cron host, no external database.
+
+## What telemetry contains (and never contains)
+
+Desktop installs generate a random persistent installation UUID and send
+events from a strict allowlist (`src/gui/webapp/telemetry.py` on the desktop
+side, re-validated in `worker/src/validate.ts`):
+
+| Sent | Never sent |
+|---|---|
+| random `install_id` / `session_id` UUIDs, event UUID | TikTok usernames, display names |
+| event type (`app_started`, `heartbeat`, `recording_started/completed/failed`, `app_error`, `app_shutdown`) | stream/profile URLs, room IDs |
+| app version, OS, CPU arch | recording filenames or paths |
+| durations: session, recording seconds, file size (MB) | cookie values, credentials, tokens |
+| counts: tracked-account count, concurrent recordings, auto/manual | account notes/tags, messages, video content |
+| coarse error kind + stage (e.g. `ffmpeg_missing` / `recording`) | raw error text, raw IP addresses |
+
+Raw IPs are never stored. For rate limiting the Worker stores
+`sha256(ip + pepper)` with a server-side pepper (`RATE_LIMIT_SALT` or the
+admin token) in short-lived counter rows, pruned after two hours.
+
+Users can opt out in **Settings → Send anonymous telemetry**, with
+`TLR_TELEMETRY=0`, or by pointing `telemetry_endpoint`/`TLR_TELEMETRY_ENDPOINT`
+elsewhere. Opting out clears the local queue and calls
+`POST /api/telemetry/forget`, which erases that installation's rows.
+
+## Architecture
+
+```
+Desktop app ──HTTPS POST /api/telemetry──▶ Worker ──▶ D1 (events, installations)
+ (uuid + offline queue + heartbeat)        │
+                                           ├─ GET /api/admin/* (auth required)
+Dashboard (Pages) ──cookie/Bearer──────────┘
+Daily cron ── prune events >90 days, stale rate-limit windows
+```
+
+Desktop defaults: heartbeat every 15 min, flush every 30 s or at 20 queued
+events, bounded 500-event on-disk queue with exponential backoff, 5 s network
+timeouts, single daemon thread. Telemetry failures are swallowed — they can
+never block or slow a recording.
+
+Server limits (see `worker/src/ratelimit.ts`): 120 events/min per install,
+3000 events/hour per IP hash, 50-event batch max, 64 KB body max, login
+10 attempts / 15 min per IP hash. Adjust only with evidence from
+`/api/admin/health`.
+
+## Deploy (one time)
+
+Prerequisites: a Cloudflare account, Node 18+, Wrangler auth
+(`npx wrangler login`).
+
+```powershell
+cd admin
+npm install   # if your npm blocks install scripts, approve esbuild/workerd
+```
+
+### 1. Create the D1 database
+
+```powershell
+npx wrangler d1 create live-recorder-telemetry
+```
+
+Copy the printed `database_id` into `wrangler.toml` (replacing
+`REPLACE_WITH_D1_DATABASE_ID`), then apply migrations:
+
+```powershell
+npm run db:migrate:remote
+```
+
+### 2. Set the admin secret
+
+Generate a long random token (32+ chars) and store it as a Worker secret —
+never commit it:
+
+```powershell
+npx wrangler secret put ADMIN_TOKEN
+```
+
+Optionally rotate the IP-hash pepper independently:
+
+```powershell
+npx wrangler secret put RATE_LIMIT_SALT
+```
+
+### 3. Deploy the Worker
+
+```powershell
+npm run deploy:worker
+```
+
+With the custom-domain route in `wrangler.toml` the public API URL is
+`https://telemetry.ianlab.net.eu.org`.
+
+### 4. Deploy the dashboard
+
+The dashboard is a Workers Static Assets site (`web/wrangler.toml`, custom
+domain `admin.ianlab.net.eu.org`):
+
+```powershell
+$env:VITE_API_BASE_URL = "https://telemetry.ianlab.net.eu.org"
+npm run deploy:web
+```
+
+`ADMIN_ORIGIN` in `wrangler.toml` is set to the dashboard's custom domain, so
+CORS reflects only that origin. The shipped `SameSite=None; Secure` session
+cookie plus the required `X-TLR-Admin` header on mutations keeps the
+cross-origin `admin.` → `telemetry.` setup safe. Note: Cloudflare's bot check
+(edge error 1010) rejects bare `Python-urllib` user agents — the desktop
+client always sends its own `LiveRecorderStudio-Telemetry/1` UA, which passes.
+
+### 5. Point desktop installs at your Worker
+
+The desktop ships with a placeholder collector URL. For your deployment use
+either:
+
+- release default: set `DEFAULT_ENDPOINT` in
+  `src/gui/webapp/telemetry.py` to your Worker URL before building, or
+- per-machine: `TLR_TELEMETRY_ENDPOINT=https://…workers.dev` environment
+  variable, or the `telemetry_endpoint` setting.
+
+Verify end-to-end (PowerShell):
+
+```powershell
+# 1. health (public, minimal)
+Invoke-RestMethod https://telemetry.ianlab.net.eu.org/api/health
+
+# 2. run the desktop app once with telemetry on; then check the dashboard
+#    (sign in with ADMIN_TOKEN) — your install appears under Installations.
+```
+
+## Local development
+
+```powershell
+cd admin
+npm install
+Copy-Item .dev.vars.example .dev.vars   # set a local ADMIN_TOKEN
+npm run db:migrate:local
+npm run dev:worker                       # http://localhost:8787
+npm run dev:web                          # http://localhost:5173 (/api proxied)
+```
+
+Point a desktop run at the local Worker with
+`TLR_TELEMETRY_ENDPOINT=http://localhost:8787` and watch events land in the
+dashboard. `npm test` runs the Worker suite (validation, auth, handler,
+rate limiting, aggregation). `npm run typecheck` type-checks Worker + web.
+
+## API summary
+
+Public:
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/telemetry` | `{events:[…]}` (single event or bare array also accepted); 200 `{accepted, rejected}`; 429 when rate limited |
+| POST | `/api/telemetry/forget` | `{install_id}` — erases that installation |
+| GET | `/api/health` | `{ok, time}` |
+
+Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
+
+| Method | Path |
+|---|---|
+| POST | `/api/admin/login` `{token}` → signed HttpOnly cookie |
+| POST | `/api/admin/logout` |
+| GET | `/api/admin/me` |
+| GET | `/api/admin/overview` — installs (total/active 1h/24h/7d/30d), events, sessions, recordings, errors |
+| GET | `/api/admin/versions` — version adoption counts + share |
+| GET | `/api/admin/activity?range=24h\|7d\|30d` — zero-filled time series |
+| GET | `/api/admin/recording?range=…` — recording analytics |
+| GET | `/api/admin/errors?range=…` — grouped coarse error kinds |
+| GET | `/api/admin/feed?limit=` — recent events (install shown as 8-char prefix) |
+| GET | `/api/admin/installations?limit=&offset=` — paginated installs |
+| GET | `/api/admin/health` — ingestion + error-rate diagnostics |
+
+## Security notes
+
+- Keep this directory/deploy **private**: the Worker holds the only copy of
+  `ADMIN_TOKEN`; D1 is reachable only through the Worker (never expose D1
+  credentials or a public database URL).
+- Admin endpoints fail closed when `ADMIN_TOKEN` is unset (503).
+- Consider putting the dashboard behind Cloudflare Access in addition to the
+  token login for defence in depth.
+- Free-tier guardrails: D1 queries are aggregate `COUNT/SUM/GROUP BY` over
+  indexed columns; events are pruned at 90 days. If you ever approach D1
+  quotas, first check `/api/admin/health` for abuse patterns, then tighten
+  the rate limits in `worker/src/ratelimit.ts`.
+- Back up relations: D1 exports (`wrangler d1 export`) contain only the
+  anonymous telemetry above — still treat backups as private.
+
+## Tests
+
+```powershell
+cd admin
+npm test            # 31 tests: validate / auth / handler
+npm run typecheck
+npm run build:web
+```

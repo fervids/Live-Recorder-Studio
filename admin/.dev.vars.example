@@ -1,0 +1,5 @@
+# Local development only (cp .dev.vars.example .dev.vars).
+# Never commit a real token. Production: `wrangler secret put ADMIN_TOKEN`.
+ADMIN_TOKEN="local-dev-token-change-me"
+# Optional pepper for IP hashing in rate-limit keys.
+# RATE_LIMIT_SALT="another-random-string"
