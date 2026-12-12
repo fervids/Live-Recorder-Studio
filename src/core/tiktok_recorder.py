@@ -305,10 +305,15 @@ class TikTokRecorder:
 
         # Imported lazily: core must not depend on the GUI at import time, but
         # both capture paths need the same FLV reconnect/splice handling.
-        from gui.recorder_service import FlvTimestampNormalizer
+        from gui.recorder_service import FlvTimestampNormalizer, _reconnect_delay
 
         min_stream_bytes = 4096
         avc_config_changed = False
+        # One normalizer (and one output file) for the whole recording:
+        # rotating CDNs appends the next segment instead of truncating the
+        # frames already captured from the previous one.
+        normalizer = FlvTimestampNormalizer()
+        session_bytes_written = 0
         # The duration covers the whole recording, including CDN rotation:
         # resetting this per CDN would give every replacement URL a fresh
         # window and let a recording run N times the requested length.
@@ -322,14 +327,14 @@ class TikTokRecorder:
             else:
                 logger.info(f"Started recording (stream {index}/{len(live_urls)})...")
 
-            buffer_size = 512 * 1024  # 512 KB buffer
+            buffer_size = 128 * 1024  # flush capture blocks promptly to disk
             buffer = bytearray()
-            normalizer = FlvTimestampNormalizer()
-            bytes_written = 0
+            bytes_before = session_bytes_written
+            network_retries = 0
 
             logger.info("[PRESS CTRL + C ONCE TO STOP]")
             Path(output).parent.mkdir(parents=True, exist_ok=True)
-            with open(output, "wb") as out_file:
+            with open(output, "wb" if index == 1 else "ab") as out_file:
                 stop_recording = False
                 stream_ended = False
                 while not stop_recording:
@@ -343,7 +348,9 @@ class TikTokRecorder:
                         for chunk in api.download_live_stream(live_url):
                             fixed = normalizer.feed(chunk)
                             buffer.extend(fixed)
-                            bytes_written += len(fixed)
+                            session_bytes_written += len(fixed)
+                            if chunk:
+                                network_retries = 0
                             if len(buffer) >= buffer_size:
                                 out_file.write(buffer)
                                 buffer.clear()
@@ -355,22 +362,26 @@ class TikTokRecorder:
                         else:
                             stream_ended = True
 
-                        if stream_ended and bytes_written < min_stream_bytes:
+                        if stream_ended and session_bytes_written - bytes_before < min_stream_bytes:
                             break
 
                     except ConnectionError:
                         # Always back off: without this the retry loop spins as
-                        # fast as the CPU allows and hammers the CDN.
+                        # fast as the CPU allows and hammers the CDN. The first
+                        # retry is almost immediate (the liveness resolve at the
+                        # top of the loop already paces us); failures back off.
+                        network_retries += 1
                         if self.mode == Mode.AUTOMATIC:
                             logger.error(Error.CONNECTION_CLOSED_AUTOMATIC)
                             time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
                         else:
-                            logger.warning("Connection closed — retrying in 2s.")
-                            time.sleep(2)
+                            logger.warning("Connection closed — reconnecting…")
+                            time.sleep(_reconnect_delay(network_retries))
 
                     except (RequestException, HTTPException) as ex:
+                        network_retries += 1
                         logger.warning(f"Network hiccup, retrying: {ex}")
-                        time.sleep(2)
+                        time.sleep(_reconnect_delay(network_retries))
 
                     except KeyboardInterrupt:
                         logger.info("Recording stopped by user.")
@@ -399,16 +410,25 @@ class TikTokRecorder:
                 break
 
             avc_config_changed = avc_config_changed or normalizer.avc_config_changed
-            if bytes_written >= min_stream_bytes:
+            cdn_bytes_written = session_bytes_written - bytes_before
+            if cdn_bytes_written >= min_stream_bytes:
                 break
 
             logger.warning(
-                f"Stream {index}/{len(live_urls)} returned only {bytes_written} bytes. "
+                f"Stream {index}/{len(live_urls)} returned only {cdn_bytes_written} bytes. "
                 "Trying another CDN/quality..."
             )
         else:
-            Path(output).unlink(missing_ok=True)
-            raise LiveNotFound(TikTokError.RETRIEVE_LIVE_URL)
+            # Every CDN came up short individually, but the appended capture
+            # may still hold usable footage; convert what exists instead of
+            # deleting it.
+            try:
+                captured_bytes = Path(output).stat().st_size if Path(output).exists() else 0
+            except OSError:
+                captured_bytes = 0
+            if captured_bytes < min_stream_bytes:
+                Path(output).unlink(missing_ok=True)
+                raise LiveNotFound(TikTokError.RETRIEVE_LIVE_URL)
 
         logger.info(f"Recording finished: {Path(output).resolve()}\n")
         VideoManagement.convert_flv_to_mp4(

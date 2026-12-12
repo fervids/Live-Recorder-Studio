@@ -225,7 +225,11 @@ class RecordingTlsTests(unittest.TestCase):
         self.assertTrue(any("trying next stream" in m for m in messages))
         self._assert_no_tls_details(messages)
         self.assertEqual(job.stats.status, "done")
-        self.assertEqual(tag_timestamps(final_bytes(self.output)), [0, 40, 80])
+        # Earlier CDN segments are appended (not truncated away) and spliced
+        # onto one continuous timeline before the healthy final segment.
+        self.assertEqual(
+            tag_timestamps(final_bytes(self.output)), [40 * i for i in range(13)]
+        )
 
     def test_retry_cap_after_usable_bytes_still_rotates_instead_of_finishing(self):
         """A capped CDN must rotate even when its retries accumulated bytes.

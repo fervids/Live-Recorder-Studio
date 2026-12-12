@@ -347,7 +347,7 @@ class DownloadTlsRecoveryTests(unittest.TestCase):
         self.assertEqual(len(client.calls), 3)
         self.assertEqual(shared.invalidate_calls, 2)
         self.assertEqual(len(sleeps), 2)
-        self.assertTrue(all(0.25 <= delay <= 1.25 for delay in sleeps), sleeps)
+        self.assertTrue(all(0.1 <= delay <= 0.35 for delay in sleeps), sleeps)
         self.assertTrue(stream.closed)
 
     def test_clean_reraise_after_cap_without_extra_requests(self):

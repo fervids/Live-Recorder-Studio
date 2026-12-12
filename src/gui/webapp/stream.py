@@ -101,12 +101,18 @@ _FLV_TIMEOUT = (10, 30)
 _PLAYLIST_TIMEOUT = 15
 _COOKIE_DOMAIN = ".tiktok.com"
 _MAX_REDIRECTS = 3
+# Delivery granularity for proxied bytes. Smaller than a socket buffer so a
+# freshly arrived frame is handed to the browser immediately instead of
+# waiting for a large block to fill, without per-byte overhead.
+_FLV_CHUNK_SIZE = 16 * 1024
+_ASSET_CHUNK_SIZE = 32 * 1024
 # Bounded retry policy for transport-level TLS failures. These are blips, not
 # a dead stream: retry a few times with exponential backoff, then give up so a
-# broken CDN cannot hold a preview handler in a tight loop forever.
+# broken CDN cannot hold a preview handler in a tight loop forever. The first
+# retry is fast (a live edge does not wait); later attempts back off.
 _TLS_MAX_FAILURES = 3
-_TLS_RETRY_DELAY = 0.8
-_TLS_MAX_DELAY = 3.0
+_TLS_RETRY_DELAY = 0.2
+_TLS_MAX_DELAY = 2.0
 _TLS_MARKERS = (
     "ssl:",
     "tls",
@@ -328,29 +334,115 @@ def _safe_get(session, url: str, *, validate: bool = False, **kwargs):
     raise ValueError("Too many media redirects")
 
 
-# A requests.Session is not thread-safe, so each thread gets its own session
-# for a given (proxy, device, cookies) configuration. The cache is a bounded
-# LRU: editing cookies or switching threads must not leak sockets forever.
+# A requests.Session is not thread-safe, so media code checks a session out
+# of a small pool for the duration of one upstream request and returns it
+# afterwards. Keying the pool by configuration (proxy/device/cookies) instead
+# of by handler thread lets short-lived HLS playlist/segment requests reuse
+# pooled keep-alive connections instead of paying a fresh TLS handshake for
+# every segment. At most _MAX_MEDIA_SESSIONS pooled sessions exist; excess
+# concurrent demand uses a temporary session that is closed on release.
 _MAX_MEDIA_SESSIONS = 64
-_MEDIA_SESSIONS: "OrderedDict[tuple, requests.Session]" = OrderedDict()
+_MEDIA_SESSIONS: "OrderedDict[tuple, list]" = OrderedDict()  # key -> all pooled sessions
+_MEDIA_FREE: dict[tuple, list] = {}  # key -> idle pooled sessions
+_MEDIA_INUSE: dict[int, tuple] = {}  # id(session) -> (key, session)
+_MEDIA_TEMP: dict[int, tuple] = {}  # id(session) -> (key, session)
+_MEDIA_COUNT = 0
 _MEDIA_SESSION_LOCK = threading.Lock()
 
 
 def _session_key(cookies=None, device_id=None, proxy=None) -> tuple:
     return (
-        threading.get_ident(),
         proxy or "",
         str(device_id or ""),
         _cookie_items(cookies),
     )
 
 
-def _invalidate_session(cookies=None, device_id=None, proxy=None) -> None:
-    """Drop and close the current thread's cached session after a TLS error."""
-    key = _session_key(cookies, device_id, proxy)
+def _new_media_session(key) -> requests.Session:
+    """Build one media session for a pool key (headers/proxy/scoped cookies)."""
+    session = requests.Session()
+    session.headers.update(_HEADERS)
+    proxy = key[0]
+    if proxy:
+        session.proxies.update({"http": proxy, "https": proxy})
+    # Cookies live in the jar with an explicit TikTok domain. requests
+    # enforces that scope, so CDN assets never receive them.
+    for name, value in key[2]:
+        try:
+            session.cookies.set(name, value, domain=_COOKIE_DOMAIN, path="/")
+        except (AttributeError, TypeError):
+            # A jar that cannot store a domain-scoped cookie would turn
+            # this into a domain-less cookie sent to every CDN/third-party
+            # host. Dropping it is the only safe option.
+            logger.debug(
+                "Skipping cookie %r: media session jar cannot store a "
+                "domain-scoped cookie",
+                name,
+            )
+    return session
+
+
+def _release_session(session, discard: bool = False) -> None:
+    """Return a checked-out session to the pool, or close it when discarded.
+
+    Sessions that did not come from :func:`_session` (test doubles injected by
+    patching it) are left untouched.
+    """
+    global _MEDIA_COUNT
+    if session is None:
+        return
+    close_it = False
     with _MEDIA_SESSION_LOCK:
-        session = _MEDIA_SESSIONS.pop(key, None)
-    if session is not None:
+        entry = _MEDIA_INUSE.pop(id(session), None)
+        if entry is not None:
+            key, pooled = entry
+            if pooled is not session:
+                return
+            if discard:
+                sessions = _MEDIA_SESSIONS.get(key)
+                if sessions:
+                    for index, candidate in enumerate(sessions):
+                        if candidate is session:
+                            del sessions[index]
+                            break
+                    if not sessions:
+                        del _MEDIA_SESSIONS[key]
+                _MEDIA_COUNT = max(0, _MEDIA_COUNT - 1)
+                close_it = True
+            else:
+                _MEDIA_FREE.setdefault(key, []).append(session)
+                if key in _MEDIA_SESSIONS:
+                    _MEDIA_SESSIONS.move_to_end(key)
+        else:
+            temp = _MEDIA_TEMP.pop(id(session), None)
+            if temp is None:
+                return
+            _key, temp_session = temp
+            if temp_session is not session:
+                return
+            close_it = True
+    if close_it:
+        _close_session(session)
+
+
+def _invalidate_session(cookies=None, device_id=None, proxy=None) -> None:
+    """Discard every pooled session for a configuration after a TLS failure."""
+    global _MEDIA_COUNT
+    key = _session_key(cookies, device_id, proxy)
+    doomed = []
+    with _MEDIA_SESSION_LOCK:
+        pooled = _MEDIA_SESSIONS.pop(key, [])
+        _MEDIA_COUNT = max(0, _MEDIA_COUNT - len(pooled))
+        doomed.extend(pooled)
+        for session_id, (entry_key, _session_ref) in list(_MEDIA_INUSE.items()):
+            if entry_key == key:
+                del _MEDIA_INUSE[session_id]
+        _MEDIA_FREE.pop(key, None)
+        for session_id, (temp_key, session) in list(_MEDIA_TEMP.items()):
+            if temp_key == key:
+                doomed.append(session)
+                del _MEDIA_TEMP[session_id]
+    for session in doomed:
         _close_session(session)
 
 
@@ -377,47 +469,50 @@ def _close_session(session: requests.Session):
 
 
 def close_sessions():
-    """Close every cached media session (call on application shutdown)."""
+    """Close every pooled/temporary media session (application shutdown)."""
+    global _MEDIA_COUNT
     with _MEDIA_SESSION_LOCK:
-        sessions = list(_MEDIA_SESSIONS.values())
+        sessions = []
+        for pooled in _MEDIA_SESSIONS.values():
+            sessions.extend(pooled)
+        sessions.extend(session for _key, session in _MEDIA_TEMP.values())
         _MEDIA_SESSIONS.clear()
+        _MEDIA_FREE.clear()
+        _MEDIA_INUSE.clear()
+        _MEDIA_TEMP.clear()
+        _MEDIA_COUNT = 0
     for session in sessions:
         _close_session(session)
 
 
 def _session(cookies: dict | None = None, device_id: str | None = None, proxy: str | None = None) -> requests.Session:
-    # The thread id is part of the key: never hand one Session to two threads.
+    """Check out a media session from the pool.
+
+    Every checkout must be paired with :func:`_release_session` so the
+    session becomes available to the next short-lived request (HLS assets in
+    particular) instead of being held by a dead handler thread.
+    """
+    global _MEDIA_COUNT
     key = _session_key(cookies, device_id, proxy)
     with _MEDIA_SESSION_LOCK:
-        session = _MEDIA_SESSIONS.get(key)
-        if session is None:
-            session = requests.Session()
-            session.headers.update(_HEADERS)
-            if proxy:
-                session.proxies.update({"http": proxy, "https": proxy})
-            _MEDIA_SESSIONS[key] = session
+        free = _MEDIA_FREE.get(key)
+        if free:
+            session = free.pop()
+            if not free:
+                del _MEDIA_FREE[key]
+            _MEDIA_INUSE[id(session)] = (key, session)
+            if key in _MEDIA_SESSIONS:
+                _MEDIA_SESSIONS.move_to_end(key)
+            return session
+        pooled = _MEDIA_COUNT < _MAX_MEDIA_SESSIONS
+        session = _new_media_session(key)
+        if pooled:
+            _MEDIA_COUNT += 1
+            _MEDIA_SESSIONS.setdefault(key, []).append(session)
+            _MEDIA_INUSE[id(session)] = (key, session)
         else:
-            _MEDIA_SESSIONS.move_to_end(key)
-
-        # Cookies live in the jar with an explicit TikTok domain. requests
-        # enforces that scope, so CDN assets never receive them.
-        for name, value in key[3]:
-            try:
-                session.cookies.set(name, value, domain=_COOKIE_DOMAIN, path="/")
-            except (AttributeError, TypeError):
-                # A jar that cannot store a domain-scoped cookie would turn
-                # this into a domain-less cookie sent to every CDN/third-party
-                # host. Dropping it is the only safe option.
-                logger.debug(
-                    "Skipping cookie %r: media session jar cannot store a "
-                    "domain-scoped cookie",
-                    name,
-                )
-
-        while len(_MEDIA_SESSIONS) > _MAX_MEDIA_SESSIONS:
-            _, evicted = _MEDIA_SESSIONS.popitem(last=False)
-            _close_session(evicted)
-    return session
+            _MEDIA_TEMP[id(session)] = (key, session)
+        return session
 
 
 def _request_headers(url: str, device_id: str | None = None) -> dict:
@@ -525,7 +620,7 @@ def pipe_flv(
     on_splice=None,
     reconnect: bool = False,
     max_failures: int = 3,
-    retry_delay: float = 0.8,
+    retry_delay: float = 0.1,
 ) -> None:
     """Stream bytes to `write(bytes)` until stopped.
 
@@ -585,7 +680,7 @@ def pipe_flv(
                 headers=_request_headers(url, device_id),
             )
             response.raise_for_status()
-            chunks = response.iter_content(chunk_size=64 * 1024)
+            chunks = response.iter_content(chunk_size=_FLV_CHUNK_SIZE)
             while True:
                 if _stopped(should_stop):
                     return
@@ -618,12 +713,12 @@ def pipe_flv(
                 tls_error = True
         finally:
             _close_response(response)
+            _release_session(s, discard=tls_error)
 
         # Bytes without a new tag (e.g. an FLV header from a stream that has
         # already ended) are not progress: don't spin forever on them.
         progressed = (normalizer.tag_count > tags_before) if normalizer else got_bytes
         if tls_error:
-            _invalidate_session(cookies, device_id, proxy)
             # Consecutive TLS failures are capped even when a few tags were
             # emitted before the alert. A clean attempt resets this counter.
             tls_failures += 1
@@ -639,7 +734,7 @@ def pipe_flv(
             tls_failures = 0
             if failures >= max(1, max_failures):
                 return
-            delay = min(retry_delay * (2 ** (failures - 1)), 3.0)
+            delay = min(retry_delay * (2 ** (failures - 1)), _TLS_MAX_DELAY)
 
         # TLS blips are retried even when the caller did not request CDN-EOF
         # reconnects; ordinary clean EOFs keep the previous behaviour.
@@ -660,7 +755,7 @@ def fetch_playlist(
     proxy=None,
     should_stop=None,
     max_failures: int = 3,
-    retry_delay: float = 0.8,
+    retry_delay: float = 0.2,
 ) -> str:
     """Fetch and rewrite one HLS playlist.
 
@@ -688,8 +783,9 @@ def fetch_playlist(
             _close_response(r)
             r = None
             if not _is_ssl_error(exc):
+                _release_session(s)
                 raise
-            _invalidate_session(cookies, device_id, proxy)
+            _release_session(s, discard=True)
             failures += 1
             if failures >= max(1, max_failures):
                 raise RuntimeError(
@@ -708,6 +804,7 @@ def fetch_playlist(
         final_url = str(getattr(r, "url", None) or url)
     finally:
         _close_response(r)
+        _release_session(s)
 
     def proxied(target: str) -> str:
         absolute = urljoin(final_url, target)
@@ -740,7 +837,7 @@ def pipe_asset(
     should_stop=None,
     proxy=None,
     max_failures: int = 3,
-    retry_delay: float = 0.8,
+    retry_delay: float = 0.2,
 ) -> None:
     """Proxy one HLS asset (segment/key/init) to ``write(bytes)``.
 
@@ -781,19 +878,21 @@ def pipe_asset(
                 headers=_request_headers(url, device_id),
             )
             response.raise_for_status()
-            chunks = response.iter_content(chunk_size=64 * 1024)
+            chunks = response.iter_content(chunk_size=_ASSET_CHUNK_SIZE)
             break
         except Exception as exc:
             _close_response(response)
             if not _is_ssl_error(exc):
+                _release_session(s)
                 return
-            _invalidate_session(cookies, device_id, proxy)
+            _release_session(s, discard=True)
             failures += 1
             if failures >= max(1, max_failures):
                 return
             if not _wait_for_retry(should_stop, _retry_delay_for(failures)):
                 return
 
+    upstream_dropped = False
     try:
         while True:
             if _stopped(should_stop):
@@ -805,9 +904,11 @@ def pipe_asset(
             except Exception:
                 # Upstream dropped mid-fragment (including TLS alerts): end
                 # this response. Retrying here would duplicate segment bytes.
+                upstream_dropped = True
                 break
             if chunk:
                 # Outside every upstream try block: write failures propagate.
                 write(chunk)
     finally:
         _close_response(response)
+        _release_session(s, discard=upstream_dropped)

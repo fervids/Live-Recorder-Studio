@@ -507,34 +507,42 @@ class MediaSessionTests(unittest.TestCase):
     def tearDown(self):
         stream_mod.close_sessions()
 
-    def test_one_session_per_thread_and_config(self):
-        sessions = {}
+    def test_checked_out_sessions_are_distinct_and_reused_after_release(self):
+        first = stream_mod._session({"sessionid": "abc"}, device_id="device")
+        held = {}
 
         def worker():
-            sessions[threading.get_ident()] = stream_mod._session(
+            held["session"] = stream_mod._session(
                 {"sessionid": "abc"}, device_id="device"
             )
 
-        threads = [threading.Thread(target=worker) for _ in range(3)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(len(sessions), 3)
-        self.assertEqual(len({id(session) for session in sessions.values()}), 3)
-        main = stream_mod._session({"sessionid": "abc"}, device_id="device")
-        self.assertIs(main, stream_mod._session({"sessionid": "abc"}, device_id="device"))
-        self.assertNotIn(id(main), {id(s) for s in sessions.values()})
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+        # A second concurrent checkout must never share the first session.
+        self.assertIsNot(held["session"], first)
+        stream_mod._release_session(first)
+        reused = stream_mod._session({"sessionid": "abc"}, device_id="device")
+        self.assertIs(reused, first)
+        stream_mod._release_session(reused)
+        stream_mod._release_session(held["session"])
 
-    def test_session_cache_is_bounded_and_closes_evicted_sessions(self):
+    def test_session_pool_is_bounded_and_temp_sessions_close_on_release(self):
         with patch.object(stream_mod.requests.Session, "close", autospec=True) as close:
-            stream_mod._session({"sessionid": "base"})
+            held = []
             for index in range(stream_mod._MAX_MEDIA_SESSIONS + 6):
-                stream_mod._session({"sessionid": f"s-{index}"}, device_id=str(index))
-            self.assertLessEqual(
-                len(stream_mod._MEDIA_SESSIONS), stream_mod._MAX_MEDIA_SESSIONS
-            )
-            self.assertGreaterEqual(close.call_count, 1)
+                held.append(
+                    stream_mod._session(
+                        {"sessionid": f"s-{index}"}, device_id=str(index)
+                    )
+                )
+            pooled = sum(len(v) for v in stream_mod._MEDIA_SESSIONS.values())
+            self.assertLessEqual(pooled, stream_mod._MAX_MEDIA_SESSIONS)
+            for session in held:
+                stream_mod._release_session(session)
+            # Demand beyond the pool cap used temporary sessions, which are
+            # closed on release instead of being pooled.
+            self.assertGreaterEqual(close.call_count, 6)
 
     def test_close_sessions_clears_cache(self):
         stream_mod._session({"sessionid": "one"})

@@ -561,15 +561,18 @@ function destroyPlayer() {
 // tile. Keeping latency chasing on the FLV loader and the low-latency HLS
 // tuning in one place avoids drifting behaviour between the two views.
 const PREVIEW_RETRY_MAX = 6;
-const previewRetryDelay = (retries) => Math.min(8000, 1500 * Math.pow(1.5, retries));
+const previewRetryDelay = (retries) => Math.min(8000, 400 * Math.pow(1.6, retries));
 
 function flvPreviewConfig() {
   return {
-    enableStashBuffer: false,
-    stashInitialSize: 128,
+    // Keep a small stash buffer and at least ~1.5s of buffered media in
+    // reserve. The old zero-buffer / 0.4s-reserve tuning turned every
+    // quarter-second upstream hiccup into a visible buffer spinner.
+    enableStashBuffer: true,
+    stashInitialSize: 128 * 1024,
     liveBufferLatencyChasing: true,
-    liveBufferLatencyMaxLatency: 3.0,
-    liveBufferLatencyMinRemain: 0.4,
+    liveBufferLatencyMaxLatency: 5.0,
+    liveBufferLatencyMinRemain: 1.5,
     lazyLoad: false,
     autoCleanupSourceBuffer: true,
   };
@@ -578,11 +581,15 @@ function flvPreviewConfig() {
 function hlsPreviewConfig() {
   return {
     lowLatencyMode: true,
-    backBufferLength: 20,
-    liveBackBufferLength: 10,
-    liveSyncDurationCount: 1,
-    maxLiveSyncPlaybackRate: 2,
-    maxBufferLength: 6,
+    backBufferLength: 30,
+    liveBackBufferLength: 15,
+    liveSyncDurationCount: 2,
+    maxLiveSyncPlaybackRate: 1.5,
+    // Absorb multi-hundred-ms CDN gaps inside the player buffer instead of
+    // surfacing them as stalls; fragment retries stay inside hls.js.
+    maxBufferLength: 12,
+    fragLoadingMaxRetry: 4,
+    manifestLoadingMaxRetry: 3,
   };
 }
 

@@ -67,9 +67,14 @@ _REDIRECT_STATUSES = frozenset({300, 301, 302, 303, 307, 308})
 # Bounded recovery for TLS/transport failures in the streaming download. A
 # retry is only attempted before the first byte is yielded: a live CDN stream
 # restarted mid-file would duplicate bytes already sent to the recorder.
+# Delays stay tiny because a live edge does not wait: backing off for seconds
+# before the first frame only widens the missing gap at recording start.
 _DOWNLOAD_TLS_RETRIES = 2
-_DOWNLOAD_RETRY_BASE_S = 0.25
-_DOWNLOAD_RETRY_MAX_S = 1.0
+_DOWNLOAD_RETRY_BASE_S = 0.1
+_DOWNLOAD_RETRY_MAX_S = 0.5
+# 16 KiB reads keep delivery latency in the low milliseconds at live bitrates
+# while avoiding the per-4-KiB Python overhead of the old chunk size.
+_DOWNLOAD_CHUNK_SIZE = 16 * 1024
 
 # A redirect is only a country/login gate when it actually points at one of
 # these path/host segments. Bare URL normalisation (``/live`` -> ``/live/`` via
@@ -1584,7 +1589,7 @@ class TikTokAPI:
                     timeout=timeout,
                 )
                 stream.raise_for_status()
-                for chunk in stream.iter_content(chunk_size=4096):
+                for chunk in stream.iter_content(chunk_size=_DOWNLOAD_CHUNK_SIZE):
                     if chunk:
                         yielded = True
                         yield chunk
