@@ -22,6 +22,8 @@ from tests._path import *  # noqa: F401,F403  (adds src/ to sys.path)
 
 import core.tiktok_api as api_mod
 import core.tiktok_recorder as cr
+import gui.recorder_service as rs
+from utils.custom_exceptions import UserLiveError
 from gui.recorder_service import RecordingJob, _reconnect_delay
 from gui.webapp import state as state_mod
 from gui.webapp import stream as stream_mod
@@ -192,6 +194,180 @@ class RecordingContinuityTests(unittest.TestCase):
         self.assertGreaterEqual(len(refreshes), 1)
         self.assertEqual(waits[0], 0.1)
         self.assertEqual(job.stats.status, "done")
+
+
+class AutomaticLifecycleTests(unittest.TestCase):
+    """Automatic watching must not resurrect finished sessions as STARTING."""
+
+    def _job(self, snapshots):
+        job = RecordingJob(username="creator", mode="automatic", automatic_interval=1)
+
+        def fake_wait(*_args, **_kwargs):
+            snapshots.append((
+                job.stats.status,
+                job.stats.elapsed,
+                job.stats.bytes_written,
+                job.stats.output_file,
+            ))
+            return True  # stop after the first wait
+
+        patcher = patch.object(job, "_wait_jittered", side_effect=fake_wait)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return job
+
+    def test_offline_recheck_clears_stale_session_stats(self):
+        snapshots = []
+        job = self._job(snapshots)
+        job.stats.status = "done"
+        job.stats.elapsed = 2076.0
+        job.stats.bytes_written = 272 * 1024 * 1024
+        job.stats.output_file = "TK_creator_old_flv.mp4"
+        with patch.object(job, "_run_once", side_effect=UserLiveError("not live")):
+            job._run_automatic()
+        # While watching offline the job is idle with zeroed counters — never
+        # a phantom STARTING session carrying the last recording's numbers.
+        self.assertEqual(snapshots, [("idle", 0, 0, "")])
+        self.assertEqual(job.stats.status, "stopped")
+
+    def test_finished_session_clears_stats_before_wait(self):
+        snapshots = []
+        job = self._job(snapshots)
+
+        def fake_run_once():
+            job.stats.status = "done"
+            job.stats.elapsed = 2076.0
+            job.stats.bytes_written = 272 * 1024 * 1024
+            job.stats.output_file = "TK_creator_saved.mp4"
+
+        with patch.object(job, "_run_once", side_effect=fake_run_once):
+            job._run_automatic()
+        self.assertEqual(snapshots, [("idle", 0, 0, "")])
+
+    def test_run_once_starts_from_clean_counters(self):
+        job = RecordingJob(username="creator", room_id="123", stall_timeout=600)
+        job.stats.status = "done"
+        job.stats.elapsed = 999.0
+        job.stats.bytes_written = 555
+        job.stats.output_file = "stale.mp4"
+        captured = {}
+
+        class Api:
+            def resolve_stream(self, room_id, user=None):
+                return True, {}, [{"url": "https://cdn/a.flv"}]
+
+        def fake_record(api, user, room_id, live_urls, output):
+            captured["stats"] = (
+                job.stats.status, job.stats.elapsed, job.stats.bytes_written,
+            )
+            captured["output"] = job.stats.output_file
+
+        with patch.object(job, "_api", return_value=Api()), \
+             patch.object(job, "_record_stream", side_effect=fake_record):
+            job._run_once()
+        self.assertEqual(captured["stats"], ("starting", 0, 0))
+        self.assertTrue(captured["output"].endswith("_flv.mp4"))
+        self.assertNotIn("stale", captured["output"])
+
+
+class StreamEndTests(unittest.TestCase):
+    """A stall with the room offline ends the session now; a wedged CDN on a
+    still-live room still rotates to the next candidate."""
+
+    def setUp(self):
+        import tempfile
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.output = Path(self.tmp.name) / "TK_creator_x_flv.mp4"
+        self.final = self.output.with_name("TK_creator_x.mp4")
+
+    def _job(self):
+        job = RecordingJob(username="creator", stall_timeout=5)
+        patcher = patch.object(job, "_wait_jittered", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        convert = patch.object(job, "_convert", side_effect=fake_convert)
+        convert.start()
+        self.addCleanup(convert.stop)
+        return job
+
+    def test_stall_with_room_offline_ends_without_rotating(self):
+        clock = [1000.0]
+        attempts, resolves = [], []
+
+        class Api:
+            def resolve_stream(self, room_id, user=None):
+                resolves.append(room_id)
+                return False, {}, []
+
+            def download_live_stream(self, url):
+                attempts.append(url)
+                yield flv_header() + flv_tag(0) + flv_tag(40)
+                clock[0] += 60
+                yield flv_tag(80)
+
+        job = self._job()
+        with patch.object(rs, "time", SimpleNamespace(time=lambda: clock[0])):
+            run_bounded(job, Api(), ["https://cdn/a.flv", "https://cdn/b.flv"], self.output)
+
+        self.assertEqual(attempts, ["https://cdn/a.flv"])
+        self.assertEqual(resolves, ["123"])
+        self.assertEqual(job.stats.status, "done")
+        self.assertEqual(tag_timestamps(self.final.read_bytes()), [0, 40])
+
+    def test_error_after_silence_with_room_offline_ends_without_rotating(self):
+        clock = [1000.0]
+        attempts, resolves = [], []
+
+        class Api:
+            def resolve_stream(self, room_id, user=None):
+                resolves.append(room_id)
+                return False, {}, []
+
+            def download_live_stream(self, url):
+                attempts.append(url)
+                yield flv_header() + flv_tag(0) + flv_tag(40)
+                clock[0] += 60
+                raise ConnectionError("reset by peer")
+
+        job = self._job()
+        with patch.object(rs, "time", SimpleNamespace(time=lambda: clock[0])):
+            run_bounded(job, Api(), ["https://cdn/a.flv", "https://cdn/b.flv"], self.output)
+
+        self.assertEqual(attempts, ["https://cdn/a.flv"])
+        self.assertEqual(resolves, ["123"])
+        self.assertEqual(job.stats.status, "done")
+        self.assertEqual(tag_timestamps(self.final.read_bytes()), [0, 40])
+
+    def test_stall_while_still_live_rotates_to_next_cdn(self):
+        clock = [1000.0]
+        attempts, resolves = [], []
+
+        class Api:
+            def resolve_stream(self, room_id, user=None):
+                resolves.append(room_id)
+                return True, {}, []
+
+            def download_live_stream(self, url):
+                attempts.append(url)
+                if url.endswith("a.flv"):
+                    # Below the usable-capture threshold, so a still-live stall
+                    # must rotate to b.flv rather than finish on a.flv.
+                    yield flv_header() + flv_tag(0, b"x" * 16)
+                    clock[0] += 60
+                    yield flv_tag(40, b"x" * 16)
+                else:
+                    yield flv_header() + flv_tag(100000) + flv_tag(100040)
+
+        job = self._job()
+        with patch.object(rs, "time", SimpleNamespace(time=lambda: clock[0])):
+            run_bounded(job, Api(), ["https://cdn/a.flv", "https://cdn/b.flv"], self.output)
+
+        self.assertEqual(attempts, ["https://cdn/a.flv", "https://cdn/b.flv"])
+        self.assertEqual(resolves, ["123"])
+        self.assertEqual(job.stats.status, "done")
+        self.assertEqual(tag_timestamps(self.final.read_bytes()), [0, 40, 80])
 
 
 class CliRotationTests(unittest.TestCase):
