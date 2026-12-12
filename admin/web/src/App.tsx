@@ -3,9 +3,11 @@ import { ApiError, api } from "./api";
 import { ActivityChart, ShareBar } from "./components/charts";
 import { fmtDateTime, fmtDuration, fmtHours, fmtInt, fmtPct, fmtRelative, fmtSize } from "./format";
 import type {
+  DistributionRow,
   ErrorGroup,
   FeedItem,
   HealthDiag,
+  Insights,
   Installation,
   Overview,
   RangeName,
@@ -113,8 +115,9 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
           {busy ? "Signing in…" : "Sign in"}
         </button>
         <p className="mt-4 text-xs leading-relaxed text-slate-500">
-          Telemetry contains no usernames, URLs, filenames, cookies or recording content — only app version, launch /
-          heartbeat, recording counts and durations, and coarse error types from opted-in installs.
+          Telemetry contains tracked creator usernames and recording counts/durations per creator, plus app version,
+          launch/heartbeat and coarse error types from opted-in installs. No stream URLs, filenames, cookies or
+          recording content.
         </p>
       </form>
     </main>
@@ -133,13 +136,41 @@ interface DashboardData {
   installations: Installation[];
   installsTotal: number;
   health: HealthDiag | null;
+  insights: Insights | null;
+}
+
+function DistributionPanel({ title, rows }: { title: string; rows: DistributionRow[] }) {
+  return (
+    <div>
+      <h3 className="mb-2 text-xs font-semibold tracking-wide text-slate-400 uppercase">{title}</h3>
+      {rows.length ? (
+        <ul className="space-y-2">
+          {rows.map((row) => (
+            <li key={row.value}>
+              <div className="flex items-baseline justify-between gap-2 text-sm">
+                <span className="truncate font-mono text-slate-200">{row.value}</span>
+                <span className="shrink-0 text-xs text-slate-400">
+                  {fmtInt(row.installs)} · {fmtPct(row.share, 0)}
+                </span>
+              </div>
+              <div className="mt-0.5">
+                <ShareBar share={row.share} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-sm text-slate-500">No data</p>
+      )}
+    </div>
+  );
 }
 
 export default function App() {
   const [auth, setAuth] = useState<"unknown" | "in" | "out">("unknown");
   const [data, setData] = useState<DashboardData>({
     overview: null, versions: [], versionsTotal: 0, series: [], bucketSeconds: 86400,
-    recording: null, errors: [], feed: [], installations: [], installsTotal: 0, health: null,
+    recording: null, errors: [], feed: [], installations: [], installsTotal: 0, health: null, insights: null,
   });
   const [range, setRange] = useState<RangeName>("7d");
   const [offset, setOffset] = useState(0);
@@ -156,7 +187,7 @@ export default function App() {
     try {
       const r = rangeRef.current;
       const off = offsetRef.current;
-      const [overview, versions, activity, recording, errors, feed, installs, health] = await Promise.all([
+      const [overview, versions, activity, recording, errors, feed, installs, health, insights] = await Promise.all([
         api.overview(),
         api.versions(),
         api.activity(r),
@@ -165,6 +196,7 @@ export default function App() {
         api.feed(30),
         api.installations(PAGE_SIZE, off),
         api.health(),
+        api.insights(),
       ]);
       setData({
         overview,
@@ -178,6 +210,7 @@ export default function App() {
         installations: installs.installations,
         installsTotal: installs.total,
         health,
+        insights,
       });
       setError("");
       setUpdatedAt(Math.floor(Date.now() / 1000));
@@ -226,6 +259,39 @@ export default function App() {
 
   const o = data.overview;
   const rec = data.recording;
+  const ins = data.insights;
+  const avg = ins?.averages ?? {};
+  const fleetStats: Array<[string, string]> = [
+    ["Auto-record on", fmtPct(avg.auto_record_enabled)],
+    ["FFmpeg detected", fmtPct(avg.ffmpeg_available)],
+    ["Rate-limit saver", fmtPct(avg.rate_saver_enabled)],
+    ["Update checks on", fmtPct(avg.update_check_enabled)],
+    ["Tikrec enabled", fmtPct(avg.use_tikrec_enabled)],
+    ["Poll interval (avg)", avg.poll_interval_sec != null ? `${Math.round(avg.poll_interval_sec)}s` : "—"],
+    ["Accounts tracked (avg)", avg.accounts_tracked != null ? fmtInt(avg.accounts_tracked) : "—"],
+    ["Live now (avg)", avg.accounts_live_now != null ? fmtInt(avg.accounts_live_now) : "—"],
+    ["Cookie profiles (avg)", avg.cookie_profile_count != null ? fmtInt(avg.cookie_profile_count) : "—"],
+    ["With cookie profile", fmtPct(avg.cookie_profiles_present_pct)],
+    ["Recordings on disk (avg)", avg.recordings_local_count != null ? fmtInt(avg.recordings_local_count) : "—"],
+    ["Library size (avg)", avg.recordings_local_size_mb != null ? fmtSize(avg.recordings_local_size_mb) : "—"],
+    ["Disk free (avg)", avg.output_free_gb != null ? `${fmtInt(avg.output_free_gb)} GB` : "—"],
+    ["Recorded all-time (avg)", avg.local_total_recording_seconds != null ? fmtHours(avg.local_total_recording_seconds) : "—"],
+    ["Sessions all-time (avg)", avg.local_total_sessions != null ? fmtInt(avg.local_total_sessions) : "—"],
+    ["Checks this session (avg)", avg.checks_full_total != null ? fmtInt(avg.checks_full_total) : "—"],
+    ["Rate-limit hits (avg)", avg.rate_limit_hits_total != null ? fmtInt(avg.rate_limit_hits_total) : "—"],
+    ["Request p95 (avg)", avg.p95_latency_ms != null ? `${fmtInt(avg.p95_latency_ms)} ms` : "—"],
+    ["CDN failover (7d)", fmtPct(ins?.recordings.failover_pct)],
+    ["Heartbeats", "every 5 min"],
+  ];
+  const distributionPanels: Array<[string, string]> = [
+    ["encoder_setting", "Encoder setting"],
+    ["preview_quality", "Preview quality"],
+    ["theme", "Theme"],
+    ["fingerprint_profile", "Browser profile"],
+    ["python_version", "Python"],
+    ["os_release", "Windows / OS"],
+    ["locale_primary", "Locale"],
+  ];
   const maxErrorCount = Math.max(1, ...data.errors.map((g) => g.count));
   const apiHealthy = data.health ? (data.health.error_rate_last_hour ?? 0) < 0.2 : null;
 
@@ -404,6 +470,52 @@ export default function App() {
             </p>
           </Card>
         </div>
+
+        <Card title="Fleet snapshot — latest heartbeat per install">
+          {ins ? (
+            <>
+              <p className="mb-3 text-xs text-slate-400">
+                {fmtInt(ins.fleet.with_snapshot)} of {fmtInt(ins.fleet.total)} installs reporting a snapshot (
+                {fmtPct(ins.fleet.coverage, 0)} coverage)
+                {ins.fleet.latest_snapshot_at ? ` · newest ${fmtRelative(ins.fleet.latest_snapshot_at)}` : ""}
+              </p>
+              <dl className="mb-4 grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-3 lg:grid-cols-5">
+                {fleetStats.map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-slate-500">{label}</dt>
+                    <dd className="text-base font-semibold tabular-nums">{value}</dd>
+                  </div>
+                ))}
+              </dl>
+              <div className="grid gap-4 border-t border-slate-800 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+                {distributionPanels.map(([key, title]) => (
+                  <DistributionPanel key={key} title={title} rows={ins.distributions[key] ?? []} />
+                ))}
+              </div>
+              {ins.top_creators?.length ? (
+                <div className="mt-4 border-t border-slate-800 pt-4">
+                  <h3 className="mb-2 text-xs font-semibold tracking-wide text-slate-400 uppercase">
+                    Most tracked creators
+                  </h3>
+                  <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
+                    {ins.top_creators.slice(0, 18).map((c) => (
+                      <li key={c.username} className="flex items-baseline justify-between gap-2 text-sm">
+                        <span className="truncate font-mono text-slate-100">@{c.username}</span>
+                        <span className="shrink-0 text-xs whitespace-nowrap text-slate-400">
+                          {fmtInt(c.installs_tracking)} tracking · {fmtInt(c.recordings_completed)} recorded
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          ) : (
+            <p className="text-sm text-slate-500">
+              Loading… (snapshots arrive with the 5-minute heartbeat)
+            </p>
+          )}
+        </Card>
 
         <div className="grid gap-4 lg:grid-cols-5">
           <Card title="Recent activity" className="lg:col-span-2">

@@ -6,7 +6,10 @@ Each event is built field-by-field from an allowlist in this module:
 
     event_id, install_id, session_id, type, ts, app_version, os, arch
     duration_sec, recording_seconds, file_size_mb, automatic (0/1),
-    concurrent_recordings, account_count, error_kind, error_stage
+    concurrent_recordings, account_count, error_kind, error_stage,
+    cdn_index/cdn_count, plus an optional snapshot of aggregate counters
+    and categorical settings (see SNAPSHOT_* allowlists below) on
+    heartbeats — still numbers/enums only, never free text or paths
 
 ``install_id`` is a random UUID generated once and stored in
 ``telemetry_state.json`` next to the other per-user app data. ``session_id``
@@ -14,10 +17,12 @@ is a fresh random UUID per launch. Error events carry only a coarse
 ``error_kind`` category derived from keywords plus an ``error_stage`` — never
 the raw message, because messages can contain usernames, URLs or file paths.
 
-Never collected: TikTok credentials or cookies, usernames, stream or profile
-URLs, room IDs, recording filenames or paths, account notes/tags, IP-based
-identity (the server hashes IPs transiently for rate limiting only), or any
-recording content.
+Collected: TikTok usernames of tracked creators (public handles only, sent
+so the dashboard can show per-creator recording activity) — clear from the
+Settings disclosure. Never collected: TikTok credentials or cookies,
+stream or profile URLs, room IDs, recording filenames or paths, account
+notes/tags, IP-based identity (the server hashes IPs transiently for rate
+limiting only), or any recording content.
 
 Safety properties
 -----------------
@@ -71,7 +76,7 @@ DEFAULT_ENDPOINT = "https://telemetry.ianlab.net.eu.org"
 ENDPOINT_ENV = "TLR_TELEMETRY_ENDPOINT"
 ENABLED_ENV = "TLR_TELEMETRY"
 
-HEARTBEAT_INTERVAL_S = 900.0   # 15 minutes while the app is running
+HEARTBEAT_INTERVAL_S = 300.0   # 5 minutes while the app is running
 FLUSH_INTERVAL_S = 30.0
 MAX_QUEUE_EVENTS = 500
 BATCH_SIZE = 20
@@ -113,7 +118,56 @@ _NUMERIC_FIELDS = {
     "automatic": (0.0, 1.0),
     "concurrent_recordings": (0.0, 64.0),
     "account_count": (0.0, 100000.0),
+    "cdn_index": (0.0, 64.0),
+    "cdn_count": (0.0, 64.0),
 }
+
+# Extended snapshot attached to heartbeats/app_started: aggregate counters
+# and categorical settings only. The same filtering rules as top-level
+# fields apply (unknown keys dropped here, rejected server-side).
+SNAPSHOT_NUMERIC_FIELDS = {
+    "poll_interval_sec": (0.0, 86400.0),
+    "max_concurrent_setting": (0.0, 64.0),
+    "check_concurrency_setting": (0.0, 64.0),
+    "grid_max_tiles_setting": (0.0, 64.0),
+    "retention_days_setting": (0.0, 36500.0),
+    "min_free_gb_setting": (0.0, 100000.0),
+    "auto_record_enabled": (0.0, 1.0),
+    "rate_saver_enabled": (0.0, 1.0),
+    "update_check_enabled": (0.0, 1.0),
+    "use_tikrec_enabled": (0.0, 1.0),
+    "ffmpeg_available": (0.0, 1.0),
+    "accounts_tracked": (0.0, 100000.0),
+    "accounts_live_now": (0.0, 100000.0),
+    "accounts_recording_now": (0.0, 100000.0),
+    "accounts_auto_record": (0.0, 100000.0),
+    "cookie_profile_count": (0.0, 10000.0),
+    "recordings_local_count": (0.0, 1000000.0),
+    "recordings_local_size_mb": (0.0, 104857600.0),
+    "output_free_gb": (0.0, 1048576.0),
+    "local_total_sessions": (0.0, 10000000.0),
+    "local_total_recording_seconds": (0.0, 1000000000.0),
+    "session_recordings_completed": (0.0, 1000000.0),
+    "session_recordings_failed": (0.0, 1000000.0),
+    "session_errors": (0.0, 1000000.0),
+    "checks_full_total": (0.0, 10000000.0),
+    "checks_skipped_total": (0.0, 10000000.0),
+    "rate_limit_hits_total": (0.0, 10000000.0),
+    "p95_latency_ms": (0.0, 3600000.0),
+}
+SNAPSHOT_ENUM_FIELDS = {
+    "encoder_setting",
+    "preview_quality",
+    "theme",
+    "fingerprint_profile",
+    "os_release",
+    "python_version",
+    "locale_primary",
+}
+USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_SNAPSHOT_TOKEN_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_SNAPSHOT_VERSION_RE = re.compile(r"^[0-9][0-9.]{0,15}$")
+_SNAPSHOT_LOCALE_RE = re.compile(r"^[a-z]{2,3}$")
 
 _FALSEY = {"0", "false", "no", "off", ""}
 
@@ -272,6 +326,7 @@ class TelemetryClient:
         # Monotonic-ish dedupe for app_error: {(kind, stage): wall-clock ts}
         self._error_seen: dict[tuple[str, str], float] = {}
         self._backoff_s = 0.0
+        self._snapshot_provider = None
 
     # ------------------------------------------------------------- identity
     @staticmethod
@@ -433,16 +488,72 @@ class TelemetryClient:
         event.update(fields)
         return event
 
+    def set_snapshot_provider(self, provider) -> None:
+        """Register a zero-arg callable returning the heartbeat snapshot dict."""
+        self._snapshot_provider = provider if callable(provider) else None
+
+    def _provider_snapshot(self) -> dict:
+        if self._snapshot_provider is None:
+            return {}
+        try:
+            value = self._snapshot_provider()
+            return value if isinstance(value, dict) else {}
+        except Exception:
+            return {}
+
+    def _clean_snapshot(self, snapshot) -> dict:
+        clean: dict = {}
+        if not isinstance(snapshot, dict):
+            return clean
+        tracked = snapshot.get("tracked_usernames")
+        if isinstance(tracked, (list, tuple)):
+            usernames: list[str] = []
+            for value in tracked:
+                name = str(value or "").strip().lstrip("@").lower()
+                if name and USERNAME_RE.match(name) and name.strip("._-") and name not in usernames:
+                    usernames.append(name)
+                if len(usernames) >= 200:
+                    break
+            if usernames:
+                clean["tracked_usernames"] = usernames
+        for key, (low, high) in SNAPSHOT_NUMERIC_FIELDS.items():
+            if key in snapshot:
+                value = _finite_number(snapshot[key], low, high)
+                if value is not None:
+                    clean[key] = round(value, 3)
+        for key in SNAPSHOT_ENUM_FIELDS:
+            if key not in snapshot:
+                continue
+            value = str(snapshot[key] or "").strip().lower()
+            if key == "python_version":
+                if _VERSION_RE.match(value) or _SNAPSHOT_VERSION_RE.match(value):
+                    clean[key] = value[:16]
+            elif key == "locale_primary":
+                if _SNAPSHOT_LOCALE_RE.match(value):
+                    clean[key] = value
+            elif _SNAPSHOT_TOKEN_RE.match(value):
+                clean[key] = value
+        return clean
+
     def track(self, event_type: str, **fields) -> bool:
         """Enqueue one allowlisted event. Returns False when dropped/disabled."""
         if event_type not in EVENT_TYPES or not self.enabled:
             return False
+        snapshot = fields.pop("snapshot", None)
         clean: dict = {}
+        raw_username = fields.pop("username", None)
+        if isinstance(raw_username, str):
+            username = raw_username.strip().lstrip("@").lower()
+            if username and USERNAME_RE.match(username) and username.strip("._-"):
+                clean["username"] = username
         for key, (low, high) in _NUMERIC_FIELDS.items():
             if key in fields:
                 value = _finite_number(fields[key], low, high)
                 if value is not None:
-                    clean[key] = int(value) if key in ("automatic", "concurrent_recordings", "account_count") else round(value, 3)
+                    clean[key] = int(value) if key in ("automatic", "concurrent_recordings", "account_count", "cdn_index", "cdn_count") else round(value, 3)
+        clean_snapshot = self._clean_snapshot(snapshot)
+        if clean_snapshot:
+            clean["snapshot"] = clean_snapshot
         if fields.get("error_kind") in ERROR_KINDS:
             clean["error_kind"] = fields["error_kind"]
         if fields.get("error_stage") in ERROR_STAGES:
@@ -458,36 +569,44 @@ class TelemetryClient:
                 self._wake.set()
         return True
 
-    def app_started(self) -> bool:
+    def app_started(self, snapshot=None) -> bool:
         self._started_at = float(self._clock())
-        return self.track("app_started")
+        if snapshot is None:
+            snapshot = self._provider_snapshot()
+        return self.track("app_started", snapshot=snapshot)
 
     def app_shutdown(self) -> bool:
         duration = max(0.0, float(self._clock()) - float(self._started_at))
         return self.track("app_shutdown", duration_sec=duration)
 
-    def heartbeat(self) -> bool:
+    def heartbeat(self, snapshot=None) -> bool:
         duration = max(0.0, float(self._clock()) - float(self._started_at))
-        return self.track("heartbeat", duration_sec=duration)
+        if snapshot is None:
+            snapshot = self._provider_snapshot()
+        return self.track("heartbeat", duration_sec=duration, snapshot=snapshot)
 
-    def recording_started(self, *, automatic=False, concurrent_recordings=0, account_count=0) -> bool:
+    def recording_started(self, *, automatic=False, concurrent_recordings=0, account_count=0, username=None) -> bool:
         return self.track(
             "recording_started",
             automatic=1 if automatic else 0,
             concurrent_recordings=concurrent_recordings,
             account_count=account_count,
+            username=username,
         )
 
-    def recording_completed(self, *, duration_sec=0.0, size_bytes=0) -> bool:
+    def recording_completed(self, *, duration_sec=0.0, size_bytes=0, cdn_index=0, cdn_count=0, username=None) -> bool:
         file_size_mb = max(0.0, float(size_bytes or 0)) / (1024 * 1024)
         return self.track(
             "recording_completed",
             duration_sec=duration_sec,
             recording_seconds=duration_sec,
             file_size_mb=file_size_mb,
+            cdn_index=cdn_index,
+            cdn_count=cdn_count,
+            username=username,
         )
 
-    def recording_failed(self, *, duration_sec=0.0, error_kind="other", error_stage="recording") -> bool:
+    def recording_failed(self, *, duration_sec=0.0, error_kind="other", error_stage="recording", cdn_index=0, cdn_count=0, username=None) -> bool:
         if error_kind not in ERROR_KINDS:
             error_kind = "other"
         if error_stage not in ERROR_STAGES:
@@ -498,6 +617,9 @@ class TelemetryClient:
             recording_seconds=duration_sec,
             error_kind=error_kind,
             error_stage=error_stage,
+            cdn_index=cdn_index,
+            cdn_count=cdn_count,
+            username=username,
         )
 
     def app_error(self, *, error_kind="other", error_stage="app") -> bool:

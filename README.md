@@ -180,7 +180,7 @@ Also on that page:
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
 | Theme | Dark | Dark or light |
 | Update check on startup | On | |
-| Anonymous telemetry | On | App version, launches/heartbeats, recording counts & durations, coarse error types. Never usernames, URLs, filenames, cookies or content. Turn off in Settings or with `TLR_TELEMETRY=0` |
+| Anonymous telemetry | On | App version, launches/heartbeats, tracked creator usernames, recording counts & durations, coarse error types. Never stream URLs, filenames, cookies or content. Turn off in Settings or with `TLR_TELEMETRY=0` |
 
 **Settings → Backup** exports your settings as JSON. Be careful sharing it, it can contain proxy or webhook URLs.
 
@@ -200,9 +200,9 @@ Your recordings, accounts and cookies stay on your PC. The local server only bin
 
 The app sends a small amount of anonymous usage telemetry to the maintainer's monitoring service (Cloudflare Worker + D1; the admin dashboard lives in [`admin/`](admin/README.md)) so crashes, broken updates and recording failures are visible without waiting for bug reports. **Settings → Send anonymous telemetry** (on by default) or `TLR_TELEMETRY=0` turns it off at any time; turning it off also deletes the queued events on this PC and asks the server to erase this installation's data.
 
-Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, how many accounts are tracked, and coarse error categories (e.g. "ffmpeg missing during conversion" — never the error text).
+Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, the TikTok usernames (public handles) of tracked creators plus which creator each recording belongs to, aggregate heartbeat snapshots (settings mix, account/library/disk totals, request metrics), and coarse error categories (e.g. "ffmpeg missing during conversion" — never the error text).
 
-**Never sent:** TikTok usernames or display names, stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, IP addresses (the server keeps only a salted hash transiently for rate limiting), or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
+**Never sent:** stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, IP addresses (the server keeps only a salted hash transiently for rate limiting), or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
 
 | Where | What |
 |---|---|

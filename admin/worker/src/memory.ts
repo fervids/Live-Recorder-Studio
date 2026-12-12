@@ -1,11 +1,14 @@
 // In-memory Store implementation: test double with the same semantics as
 // the D1 store, so handler tests exercise real aggregation logic.
 
+import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS } from "./validate";
 import type {
+  DistributionRow,
   ErrorGroupRow,
   FeedRow,
   HealthDiag,
   InstallationRow,
+  Insights,
   Overview,
   SeriesRow,
   Store,
@@ -25,6 +28,8 @@ interface InstallRec {
   os: string | null;
   arch: string | null;
   account_count_last: number | null;
+  snapshot: Record<string, number | string | string[]> | null;
+  snapshot_at: number | null;
 }
 
 function recordings(events: ValidEvent[], since: number): Overview["recordings_7d"] {
@@ -74,6 +79,8 @@ export class MemoryStore implements Store {
         os: null,
         arch: null,
         account_count_last: null,
+        snapshot: null,
+        snapshot_at: null,
       };
       rec.first_seen_at = Math.min(rec.first_seen_at, e.occurred_at);
       if (e.occurred_at >= rec.last_seen_at) {
@@ -86,6 +93,10 @@ export class MemoryStore implements Store {
       }
       if (e.type === "heartbeat") {
         rec.last_heartbeat_at = Math.max(rec.last_heartbeat_at ?? 0, e.occurred_at);
+      }
+      if (e.snapshot && (rec.snapshot_at === null || e.occurred_at >= rec.snapshot_at)) {
+        rec.snapshot = e.snapshot;
+        rec.snapshot_at = e.occurred_at;
       }
       this.installs.set(e.install_id, rec);
       if (!this.eventIds.has(e.event_id)) {
@@ -260,6 +271,86 @@ export class MemoryStore implements Store {
       };
     });
     return { rows, total: sorted.length };
+  }
+
+  async insights(now: number): Promise<Insights> {
+    const installs = [...this.installs.values()];
+    const withSnap = installs.filter((i) => i.snapshot);
+    const distributions: Record<string, DistributionRow[]> = {};
+    for (const key of SNAPSHOT_ENUM_FIELDS) {
+      const counts = new Map<string, number>();
+      for (const inst of withSnap) {
+        const value = inst.snapshot?.[key];
+        if (typeof value !== "string") continue;
+        counts.set(value, (counts.get(value) ?? 0) + 1);
+      }
+      const reporting = [...counts.values()].reduce((a, b) => a + b, 0);
+      distributions[key] = [...counts.entries()]
+        .map(([value, n]) => ({ value, installs: n, share: reporting ? n / reporting : 0 }))
+        .sort((a, b) => b.installs - a.installs)
+        .slice(0, 8);
+    }
+    const averages: Record<string, number | null> = {};
+    for (const key of Object.keys(SNAPSHOT_NUMERIC_BOUNDS)) {
+      const values = withSnap
+        .map((i) => i.snapshot?.[key])
+        .filter((v): v is number => typeof v === "number");
+      averages[key] = values.length ? values.reduce((a, b) => a + b, 0) / values.length : null;
+    }
+    averages.cookie_profiles_present_pct = withSnap.length
+      ? withSnap.filter((i) => Number(i.snapshot?.cookie_profile_count ?? 0) >= 1).length / withSnap.length
+      : null;
+    const weekAgo = now - 7 * DAY_S;
+    const completed = this.events.filter(
+      (e) => e.type === "recording_completed" && e.occurred_at >= weekAgo && e.cdn_index !== null,
+    );
+    return {
+      generated_at: now,
+      fleet: {
+        total: installs.length,
+        with_snapshot: withSnap.length,
+        coverage: installs.length ? withSnap.length / installs.length : 0,
+        latest_snapshot_at: withSnap.length
+          ? Math.max(...withSnap.map((i) => i.snapshot_at ?? 0))
+          : null,
+      },
+      averages,
+      distributions,
+      recordings: {
+        failover_pct: completed.length
+          ? completed.filter((e) => (e.cdn_index ?? 0) > 0).length / completed.length
+          : null,
+        cdn_index_avg: completed.length
+          ? completed.reduce((sum, e) => sum + (e.cdn_index ?? 0), 0) / completed.length
+          : null,
+      },
+      top_creators: (() => {
+        const byName = new Map<string, { installs: Set<string>; done: number }>();
+        for (const inst of withSnap) {
+          const names = inst.snapshot?.tracked_usernames;
+          if (!Array.isArray(names)) continue;
+          for (const name of names) {
+            const row = byName.get(name) ?? { installs: new Set(), done: 0 };
+            row.installs.add(inst.install_id);
+            byName.set(name, row);
+          }
+        }
+        for (const e of this.events) {
+          if (e.type !== "recording_completed" || !e.username) continue;
+          const row = byName.get(e.username) ?? { installs: new Set(), done: 0 };
+          row.done++;
+          byName.set(e.username, row);
+        }
+        return [...byName.entries()]
+          .map(([username, row]) => ({
+            username,
+            installs_tracking: row.installs.size,
+            recordings_completed: row.done,
+          }))
+          .sort((a, b) => b.installs_tracking - a.installs_tracking || b.recordings_completed - a.recordings_completed)
+          .slice(0, 25);
+      })(),
+    };
   }
 
   async health(now: number): Promise<HealthDiag> {

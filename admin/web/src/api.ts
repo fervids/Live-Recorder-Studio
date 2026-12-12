@@ -6,6 +6,7 @@ import type {
   ErrorGroup,
   FeedItem,
   HealthDiag,
+  Insights,
   Installation,
   Overview,
   RangeName,
@@ -68,4 +69,5 @@ export const api = {
       `/api/admin/installations?limit=${limit}&offset=${offset}`,
     ),
   health: () => request<HealthDiag>("/api/admin/health"),
+  insights: () => request<Insights>("/api/admin/insights"),
 };

@@ -752,6 +752,7 @@ class AppState:
         # Created lazily by start(); importing state must never spawn network
         # work or write a telemetry install id.
         self._telemetry_client = None
+        self._telemetry_session = {"completed": 0, "failed": 0, "errors": 0}
         self._last_persist_error = 0.0
         # Set during _load() when the database fell back to the clean-shutdown
         # snapshot; surfaced in the bootstrap payload and the Activity log.
@@ -1342,10 +1343,114 @@ class AppState:
     def _make_telemetry_client(self):
         from gui.webapp.telemetry import TelemetryClient
 
-        return TelemetryClient(
+        client = TelemetryClient(
             enabled=bool(self.settings.get("telemetry_enabled", True)),
             endpoint=str(self.settings.get("telemetry_endpoint") or ""),
         )
+        try:
+            client.set_snapshot_provider(self._telemetry_snapshot)
+        except Exception:
+            pass
+        return client
+
+    def _telemetry_snapshot(self) -> dict:
+        """Aggregate heartbeat snapshot: counters + categorical settings only.
+
+        Every value is a number or a short enum token; the telemetry client
+        re-filters through its allowlist before anything is sent. Sensitive
+        settings (proxy, webhook, paths) are never included.
+        """
+        snap: dict = {}
+        try:
+            import platform as _platform
+
+            settings = dict(self.settings)
+            with self.lock:
+                accounts = [dict(a) for a in self.accounts.values()]
+                stats = [dict(s) for s in self.stats.values() if isinstance(s, dict)]
+                session_counts = dict(getattr(self, "_telemetry_session", {}) or {})
+            snap.update(
+                {
+                    "poll_interval_sec": _integer(settings.get("poll_interval"), 90),
+                    "max_concurrent_setting": _integer(settings.get("max_concurrent"), 9),
+                    "check_concurrency_setting": _integer(settings.get("check_concurrency"), 3),
+                    "grid_max_tiles_setting": _integer(settings.get("grid_max_tiles"), 4),
+                    "retention_days_setting": _integer(settings.get("retention_days"), 0),
+                    "min_free_gb_setting": _finite_number(settings.get("min_free_gb"), 5),
+                    "auto_record_enabled": 1 if settings.get("auto_record") else 0,
+                    "rate_saver_enabled": 1 if settings.get("rate_saver", True) else 0,
+                    "update_check_enabled": 1 if settings.get("update_check_enabled", True) else 0,
+                    "use_tikrec_enabled": 1 if settings.get("use_tikrec", True) else 0,
+                    "encoder_setting": str(settings.get("encoder") or "auto"),
+                    "preview_quality": str(settings.get("preview_quality") or "best"),
+                    "theme": str(settings.get("theme") or "dark"),
+                    "fingerprint_profile": str(settings.get("fingerprint_profile") or "chrome136"),
+                    "locale_primary": str(settings.get("locale") or "en").replace("_", "-").split("-")[0],
+                    "accounts_tracked": len(accounts),
+                    "tracked_usernames": [str(a.get("username") or "") for a in accounts],
+                    "accounts_live_now": sum(1 for a in accounts if a.get("live")),
+                    "accounts_recording_now": sum(1 for a in accounts if a.get("recording")),
+                    "accounts_auto_record": sum(1 for a in accounts if a.get("auto_record")),
+                    "local_total_sessions": sum(_safe_nonnegative_int(s.get("sessions")) for s in stats),
+                    "local_total_recording_seconds": sum(_safe_nonnegative_float(s.get("seconds")) for s in stats),
+                    "session_recordings_completed": _safe_nonnegative_int(session_counts.get("completed")),
+                    "session_recordings_failed": _safe_nonnegative_int(session_counts.get("failed")),
+                    "session_errors": _safe_nonnegative_int(session_counts.get("errors")),
+                    "python_version": _platform.python_version(),
+                }
+            )
+            system = (_platform.system() or "").lower()
+            if system == "windows":
+                try:
+                    build = int(str(_platform.version()).split(".")[0])
+                except Exception:
+                    build = 0
+                snap["os_release"] = "windows11" if build >= 22000 else "windows10"
+            elif system == "darwin":
+                snap["os_release"] = "macos"
+            elif system == "linux":
+                snap["os_release"] = "linux"
+            elif system:
+                snap["os_release"] = system
+            try:
+                snap["ffmpeg_available"] = 1 if is_ffmpeg_available(settings.get("ffmpeg_path")) else 0
+            except Exception:
+                pass
+            try:
+                snap["cookie_profile_count"] = len(read_cookie_profiles())
+            except Exception:
+                pass
+            try:
+                snap["output_free_gb"] = round(
+                    float(shutil.disk_usage(self.output_folder()).free) / (1024 ** 3), 2
+                )
+            except Exception:
+                pass
+            try:
+                recs = self.recordings()
+                snap["recordings_local_count"] = len(recs)
+                snap["recordings_local_size_mb"] = (
+                    round(sum(int(r.get("size") or 0) for r in recs) / (1024 * 1024), 1) if recs else 0
+                )
+            except Exception:
+                pass
+            try:
+                from utils.request_metrics import snapshot as _req_snapshot
+
+                metrics = _req_snapshot()
+                snap["checks_full_total"] = int(metrics.get("checks_full", 0) or 0)
+                snap["checks_skipped_total"] = int(
+                    (metrics.get("batch_skipped", 0) or 0)
+                    + (metrics.get("batch_skipped_recording", 0) or 0)
+                    + (metrics.get("batch_skipped_scheduled", 0) or 0)
+                )
+                snap["rate_limit_hits_total"] = int(metrics.get("rate_limit_hits", 0) or 0)
+                snap["p95_latency_ms"] = float(metrics.get("p95_latency_ms", 0) or 0)
+            except Exception:
+                pass
+        except Exception:
+            pass
+        return snap
 
     def _telemetry(self):
         """The running telemetry client, or None before start()/after shutdown."""
@@ -1396,6 +1501,12 @@ class AppState:
     def log(self, level: str, message: str):
         text = str(message)
         if level == "error":
+            try:
+                counters = getattr(self, "_telemetry_session", None)
+                if isinstance(counters, dict):
+                    counters["errors"] = counters.get("errors", 0) + 1
+            except Exception:
+                pass
             try:
                 from gui.webapp.telemetry import classify_error
 
@@ -2301,6 +2412,7 @@ class AppState:
             automatic=automatic,
             concurrent_recordings=sum(1 for j in list(self.jobs.values()) if j.is_running()),
             account_count=len(self.accounts),
+            username=acc["username"],
         )
         self.log("info", f"Recording started for @{acc['username']}.")
         self.broadcast("job", {"username": acc["username"], "job": asdict(job.stats)})
@@ -2440,10 +2552,17 @@ class AppState:
                     name="sidecar",
                 ).start()
             if accepts_session and stats and stats.status == "done":
+                try:
+                    self._telemetry_session["completed"] = self._telemetry_session.get("completed", 0) + 1
+                except Exception:
+                    pass
                 self._track_telemetry(
                     "recording_completed",
                     duration_sec=elapsed,
                     size_bytes=getattr(stats, "bytes_written", 0),
+                    cdn_index=getattr(stats, "live_url_index", 0),
+                    cdn_count=getattr(stats, "live_url_total", 0),
+                    username=acc.get("username", key),
                 )
                 self.log("success", f"Saved recording for @{acc.get('username', key)}.")
                 self._notify(
@@ -2460,11 +2579,18 @@ class AppState:
                     _kind, _stage = classify_error(getattr(stats, "message", ""), "recording")
                 except Exception:
                     _kind, _stage = "other", "recording"
+                try:
+                    self._telemetry_session["failed"] = self._telemetry_session.get("failed", 0) + 1
+                except Exception:
+                    pass
                 self._track_telemetry(
                     "recording_failed",
                     duration_sec=elapsed,
                     error_kind=_kind,
                     error_stage=_stage,
+                    cdn_index=getattr(stats, "live_url_index", 0),
+                    cdn_count=getattr(stats, "live_url_total", 0),
+                    username=acc.get("username", key),
                 )
                 self._notify(
                     "Recording failed",

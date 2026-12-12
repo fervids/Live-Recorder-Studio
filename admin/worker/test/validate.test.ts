@@ -35,7 +35,6 @@ describe("validateEvent", () => {
   });
 
   it.each([
-    "username",
     "url",
     "stream_url",
     "filename",
@@ -79,6 +78,53 @@ describe("validateEvent", () => {
       NOW,
     );
     expect(bad.ok).toBe(false);
+  });
+
+  it("accepts and normalises creator usernames", () => {
+    const result = validateEvent(rawEvent({ username: "@Alice_1" }), NOW, NOW);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.event.username).toBe("alice_1");
+    expect(validateEvent(rawEvent({ username: "bad name!" }), NOW, NOW).ok).toBe(false);
+    expect(validateEvent(rawEvent({ username: "https://tiktok.com/@alice" }), NOW, NOW).ok).toBe(false);
+  });
+
+  it("validates heartbeat snapshots including tracked usernames", () => {
+    const good = validateEvent(
+      rawEvent({
+        type: "heartbeat",
+        snapshot: {
+          poll_interval_sec: 90,
+          encoder_setting: "auto",
+          tracked_usernames: ["Alice", "bob_1", "alice"],
+          cookie_profile_count: 1,
+        },
+      }),
+      NOW,
+      NOW,
+    );
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      expect(good.event.snapshot?.tracked_usernames).toEqual(["alice", "bob_1"]);
+      expect(good.event.snapshot?.poll_interval_sec).toBe(90);
+    }
+    const badHandle = validateEvent(
+      rawEvent({ type: "heartbeat", snapshot: { tracked_usernames: ["bad name!"] } }),
+      NOW,
+      NOW,
+    );
+    expect(badHandle.ok).toBe(false);
+    const badKey = validateEvent(
+      rawEvent({ type: "heartbeat", snapshot: { webhook_url: "https://discord.example/x" } }),
+      NOW,
+      NOW,
+    );
+    expect(badKey.ok).toBe(false);
+    const badNumber = validateEvent(
+      rawEvent({ type: "heartbeat", snapshot: { poll_interval_sec: -5 } }),
+      NOW,
+      NOW,
+    );
+    expect(badNumber.ok).toBe(false);
   });
 
   it("normalises boolean automatic to 0/1", () => {

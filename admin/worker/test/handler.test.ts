@@ -92,9 +92,9 @@ describe("telemetry ingestion", () => {
     const body = await res.json() as { accepted: number; rejected_count: number; rejected: { error: string }[] };
     expect(body.accepted).toBe(1);
     expect(body.rejected_count).toBe(1);
-    expect(body.rejected[0]!.error).toContain("username");
+    expect(body.rejected[0]!.error).toContain("url");
     expect(store.events).toHaveLength(1);
-    expect(JSON.stringify(store.events)).not.toContain("alice");
+    expect(JSON.stringify(store.events)).not.toContain("tiktok.com");
   });
 
   it("rejects a single-event payload with a forbidden field", async () => {
@@ -221,6 +221,64 @@ describe("admin auth and endpoints", () => {
       events_total: number;
     };
     expect(health.events_total).toBe(4);
+  });
+
+  it("returns fleet insights with distributions, averages and top creators", async () => {
+    const { env, deps } = setup();
+    const snapA = {
+      poll_interval_sec: 90,
+      encoder_setting: "auto",
+      theme: "dark",
+      cookie_profile_count: 1,
+      ffmpeg_available: 1,
+      tracked_usernames: ["alice", "bob"],
+      accounts_tracked: 2,
+    };
+    const snapB = {
+      poll_interval_sec: 150,
+      encoder_setting: "h264_nvenc",
+      theme: "light",
+      cookie_profile_count: 0,
+      ffmpeg_available: 1,
+      tracked_usernames: ["alice", "carol"],
+      accounts_tracked: 2,
+    };
+    await handleRequest(
+      post("/api/telemetry", {
+        events: [
+          event({ type: "heartbeat", snapshot: snapA, ts: iso(NOW - 60) }),
+          event({ install_id: INSTALL_B, type: "heartbeat", snapshot: snapB, ts: iso(NOW - 50) }),
+          event({ type: "recording_completed", username: "alice", recording_seconds: 300, duration_sec: 300, cdn_index: 1, cdn_count: 2, ts: iso(NOW - 40) }),
+          event({ install_id: INSTALL_B, type: "recording_completed", username: "carol", recording_seconds: 100, duration_sec: 100, cdn_index: 0, cdn_count: 1, ts: iso(NOW - 30) }),
+        ],
+      }),
+      env,
+      deps,
+    );
+
+    const res = await handleRequest(adminGet("/api/admin/insights"), env, deps);
+    expect(res.status).toBe(200);
+    const insights = await res.json() as {
+      fleet: { total: number; with_snapshot: number; coverage: number };
+      averages: Record<string, number | null>;
+      distributions: Record<string, { value: string; installs: number; share: number }[]>;
+      recordings: { failover_pct: number | null };
+      top_creators: { username: string; installs_tracking: number; recordings_completed: number }[];
+    };
+    expect(insights.fleet).toMatchObject({ total: 2, with_snapshot: 2 });
+    expect(insights.fleet.coverage).toBeCloseTo(1);
+    expect(insights.averages.poll_interval_sec).toBeCloseTo(120);
+    expect(insights.averages.cookie_profiles_present_pct).toBeCloseTo(0.5);
+    expect(insights.averages.ffmpeg_available).toBeCloseTo(1);
+    expect(insights.distributions.encoder_setting).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ value: "auto", installs: 1 }),
+        expect.objectContaining({ value: "h264_nvenc", installs: 1 }),
+      ]),
+    );
+    expect(insights.recordings.failover_pct).toBeCloseTo(0.5);
+    expect(insights.top_creators[0]).toMatchObject({ username: "alice", installs_tracking: 2, recordings_completed: 1 });
+    expect(insights.top_creators.map((c) => c.username)).toContain("carol");
   });
 
   it("serves public health without leaking admin data", async () => {

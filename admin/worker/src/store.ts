@@ -1,12 +1,15 @@
 // D1-backed Store. The `events` table is the source of truth for every
 // metric; `installations` holds only last-seen/version roll-up per install.
 
+import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS } from "./validate";
 import type {
   D1Like,
+  DistributionRow,
   ErrorGroupRow,
   FeedRow,
   HealthDiag,
   InstallationRow,
+  Insights,
   Overview,
   SeriesRow,
   Store,
@@ -47,8 +50,9 @@ export class D1Store implements Store {
           .prepare(
             `INSERT INTO installations (
                install_id, first_seen_at, last_seen_at, last_heartbeat_at,
-               last_session_id, app_version, os, arch, account_count_last)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+               last_session_id, app_version, os, arch, account_count_last,
+               snapshot_json, snapshot_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(install_id) DO UPDATE SET
                first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
                last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
@@ -60,7 +64,16 @@ export class D1Store implements Store {
                app_version = COALESCE(excluded.app_version, app_version),
                os = COALESCE(excluded.os, os),
                arch = COALESCE(excluded.arch, arch),
-               account_count_last = COALESCE(excluded.account_count_last, account_count_last)`,
+               account_count_last = COALESCE(excluded.account_count_last, account_count_last),
+               snapshot_json = CASE
+                 WHEN excluded.snapshot_json IS NULL THEN snapshot_json
+                 ELSE excluded.snapshot_json
+               END,
+               snapshot_at = CASE
+                 WHEN excluded.snapshot_at IS NULL THEN snapshot_at
+                 WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_at
+                 ELSE snapshot_at
+               END`,
           )
           .bind(
             e.install_id,
@@ -72,6 +85,8 @@ export class D1Store implements Store {
             e.os,
             e.arch,
             e.account_count,
+            e.snapshot ? JSON.stringify(e.snapshot) : null,
+            e.snapshot ? e.occurred_at : null,
           ),
       );
       statements.push(
@@ -81,14 +96,18 @@ export class D1Store implements Store {
                event_id, install_id, event_type, occurred_at, received_at,
                app_version, os, arch, session_id, duration_sec,
                recording_seconds, file_size_mb, automatic,
-               concurrent_recordings, account_count, error_kind, error_stage)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               concurrent_recordings, account_count, error_kind, error_stage,
+               cdn_index, cdn_count, snapshot_json, username)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             e.event_id, e.install_id, e.type, e.occurred_at, e.received_at,
             e.app_version, e.os, e.arch, e.session_id, e.duration_sec,
             e.recording_seconds, e.file_size_mb, e.automatic,
             e.concurrent_recordings, e.account_count, e.error_kind, e.error_stage,
+            e.cdn_index, e.cdn_count,
+            e.snapshot ? JSON.stringify(e.snapshot) : null,
+            e.username,
           ),
       );
     }
@@ -354,6 +373,115 @@ export class D1Store implements Store {
         account_count_last: asNum(r.account_count_last),
       })),
     };
+  }
+
+  async insights(now: number): Promise<Insights> {
+    const fleetRow = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(snapshot_json IS NOT NULL), 0) AS with_snapshot,
+                MAX(snapshot_at) AS latest
+         FROM installations`,
+      )
+      .first<Record<string, unknown>>();
+    const total = num(fleetRow, "total");
+    const withSnapshot = num(fleetRow, "with_snapshot");
+
+    const distributions: Record<string, DistributionRow[]> = {};
+    for (const key of SNAPSHOT_ENUM_FIELDS) {
+      const { results } = await this.db
+        .prepare(
+          `SELECT COALESCE(json_extract(snapshot_json, '$.${key}'), 'unknown') AS v,
+                  COUNT(*) AS n
+           FROM installations WHERE snapshot_json IS NOT NULL
+           GROUP BY v ORDER BY n DESC LIMIT 8`,
+        )
+        .all<Record<string, unknown>>();
+      const reporting = results.reduce((sum, r) => sum + num(r, "n"), 0);
+      distributions[key] = results.map((r) => {
+        const n = num(r, "n");
+        return { value: String(r.v ?? "unknown"), installs: n, share: reporting ? n / reporting : 0 };
+      });
+    }
+
+    const avgKeys = Object.keys(SNAPSHOT_NUMERIC_BOUNDS);
+    const avgSql = avgKeys
+      .map((k) => `AVG(json_extract(snapshot_json, '$.${k}')) AS "${k}"`)
+      .join(", ");
+    const avgRow = await this.db
+      .prepare(
+        `SELECT ${avgSql},
+                AVG(CASE WHEN json_extract(snapshot_json, '$.cookie_profile_count') >= 1 THEN 1 ELSE 0 END) AS cookie_profiles_present_pct
+         FROM installations WHERE snapshot_json IS NOT NULL`,
+      )
+      .first<Record<string, unknown>>();
+    const averages: Record<string, number | null> = {};
+    for (const key of [...avgKeys, "cookie_profiles_present_pct"]) {
+      const value = avgRow?.[key];
+      averages[key] = typeof value === "number" && Number.isFinite(value) ? value : null;
+    }
+
+    const cdnRow = await this.db
+      .prepare(
+        `SELECT AVG(cdn_index > 0) AS failover_pct, AVG(cdn_index) AS cdn_avg
+         FROM events
+         WHERE event_type = 'recording_completed' AND cdn_index IS NOT NULL AND occurred_at >= ?`,
+      )
+      .bind(now - 7 * DAY_S)
+      .first<Record<string, unknown>>();
+
+    return {
+      generated_at: now,
+      fleet: {
+        total,
+        with_snapshot: withSnapshot,
+        coverage: total ? withSnapshot / total : 0,
+        latest_snapshot_at: typeof fleetRow?.latest === "number" ? fleetRow.latest : null,
+      },
+      averages,
+      distributions,
+      recordings: {
+        failover_pct: typeof cdnRow?.failover_pct === "number" ? cdnRow.failover_pct : null,
+        cdn_index_avg: typeof cdnRow?.cdn_avg === "number" ? cdnRow.cdn_avg : null,
+      },
+      top_creators: await this.topCreators(),
+    };
+  }
+
+  private async topCreators() {
+    const byName = new Map<string, { installs: number; done: number }>();
+    const tracked = await this.db
+      .prepare(
+        `SELECT je.value AS username, COUNT(DISTINCT i.install_id) AS installs
+         FROM installations i, json_each(i.snapshot_json, '$.tracked_usernames') je
+         WHERE i.snapshot_json IS NOT NULL
+         GROUP BY je.value`,
+      )
+      .all<Record<string, unknown>>();
+    for (const r of tracked.results) {
+      byName.set(String(r.username), { installs: num(r, "installs"), done: 0 });
+    }
+    const done = await this.db
+      .prepare(
+        `SELECT username, COUNT(*) AS n FROM events
+         WHERE event_type = 'recording_completed' AND username IS NOT NULL
+         GROUP BY username`,
+      )
+      .all<Record<string, unknown>>();
+    for (const r of done.results) {
+      const name = String(r.username);
+      const row = byName.get(name) ?? { installs: 0, done: 0 };
+      row.done = num(r, "n");
+      byName.set(name, row);
+    }
+    return [...byName.entries()]
+      .map(([username, row]) => ({
+        username,
+        installs_tracking: row.installs,
+        recordings_completed: row.done,
+      }))
+      .sort((a, b) => b.installs_tracking - a.installs_tracking || b.recordings_completed - a.recordings_completed)
+      .slice(0, 25);
   }
 
   async health(now: number): Promise<HealthDiag> {
