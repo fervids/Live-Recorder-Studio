@@ -19,6 +19,10 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      # build.bat runs the full test suite as a preflight; tests must never
+      # send telemetry to the production collector from a CI runner.
+      TLR_TELEMETRY: "0"
     steps:
       - name: Check out source
         uses: actions/checkout@v4

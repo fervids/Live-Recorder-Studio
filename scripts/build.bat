@@ -77,6 +77,10 @@ if errorlevel 1 (
 )
 
 rem --- preflight: run the unit tests unless SKIP_TESTS=1 ---
+rem Tests must never send telemetry: the suite exercises AppState start/
+rem shutdown, which would otherwise flush events to the production
+rem collector from this build machine (setlocal isolates the change).
+set "TLR_TELEMETRY=0"
 if /I "%SKIP_TESTS%"=="1" goto :skip_tests
 echo [1/3] Running unit tests...
 if exist "%BUILD_TEST_LOG%" del /q "%BUILD_TEST_LOG%" >nul 2>nul
