@@ -478,6 +478,19 @@
                 <input type="checkbox" id="setUpdateCheck" />
                 Check for updates on startup
               </label>
+              <label class="check">
+                <input type="checkbox" id="setTelemetry" />
+                Send anonymous telemetry (app health only)
+              </label>
+              <div class="muted" id="telemetryInfo">
+                Sends only: app version, launches, heartbeats, session length,
+                and recording counts/durations/sizes, plus coarse error types.
+                A random installation ID is stored on this PC only.
+                <b>Never</b> sent: TikTok usernames, stream URLs, room IDs,
+                recording filenames, cookies/credentials, or video content.
+                Turning this off stops collection and asks the server to
+                forget this installation. <span id="telemetryStatus"></span>
+              </div>
               <div class="row gap-8">
                 <button class="btn btn-ghost" id="healthBtn">System health</button>
                 <button class="btn btn-ghost" id="backupBtn">Backup state</button>

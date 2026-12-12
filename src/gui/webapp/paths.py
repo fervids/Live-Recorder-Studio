@@ -32,6 +32,7 @@ __all__ = [
     "legacy_state_db_path",
     "legacy_state_path",
     "state_db_path",
+    "telemetry_state_path",
     "telegram_path",
     "user_path",
 ]
@@ -149,6 +150,11 @@ def cookies_path() -> Path:
     except OSError:
         pass
     return installed
+
+
+def telemetry_state_path() -> Path:
+    """Telemetry install id + offline queue (no user content, ever)."""
+    return APP_DATA_DIR / "telemetry_state.json"
 
 
 def telegram_path() -> Path:

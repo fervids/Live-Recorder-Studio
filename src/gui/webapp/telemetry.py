@@ -1,0 +1,575 @@
+"""Anonymous, opt-out-able telemetry for Live Recorder Studio.
+
+What is sent (and nothing else)
+-------------------------------
+Each event is built field-by-field from an allowlist in this module:
+
+    event_id, install_id, session_id, type, ts, app_version, os, arch
+    duration_sec, recording_seconds, file_size_mb, automatic (0/1),
+    concurrent_recordings, account_count, error_kind, error_stage
+
+``install_id`` is a random UUID generated once and stored in
+``telemetry_state.json`` next to the other per-user app data. ``session_id``
+is a fresh random UUID per launch. Error events carry only a coarse
+``error_kind`` category derived from keywords plus an ``error_stage`` — never
+the raw message, because messages can contain usernames, URLs or file paths.
+
+Never collected: TikTok credentials or cookies, usernames, stream or profile
+URLs, room IDs, recording filenames or paths, account notes/tags, IP-based
+identity (the server hashes IPs transiently for rate limiting only), or any
+recording content.
+
+Safety properties
+-----------------
+* stdlib only, one daemon worker thread; recording code only enqueues.
+* Every network call has a short timeout and every failure is swallowed
+  (logged at debug level at most) — telemetry can never break or slow a
+  recording.
+* Events are persisted to a bounded on-disk queue (500 max, oldest dropped)
+  and retried with backoff when offline.
+* ``TLR_TELEMETRY=0`` disables telemetry regardless of settings;
+  ``TLR_TELEMETRY_ENDPOINT`` overrides the collector URL (self-hosting/tests).
+* Turning telemetry off clears the local queue and best-effort asks the
+  server to forget this installation's data.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import platform
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+_LOG = logging.getLogger(__name__)
+
+__all__ = [
+    "DEFAULT_ENDPOINT",
+    "ERROR_KINDS",
+    "ERROR_STAGES",
+    "EVENT_TYPES",
+    "TelemetryClient",
+    "classify_error",
+    "default_endpoint",
+    "env_disabled",
+]
+
+# Production collector (the maintainer's deployment, see admin/README.md).
+# Self-hosters can point installs at their own deployment with
+# TLR_TELEMETRY_ENDPOINT or the telemetry_endpoint setting.
+DEFAULT_ENDPOINT = "https://telemetry.ianlab.net.eu.org"
+ENDPOINT_ENV = "TLR_TELEMETRY_ENDPOINT"
+ENABLED_ENV = "TLR_TELEMETRY"
+
+HEARTBEAT_INTERVAL_S = 900.0   # 15 minutes while the app is running
+FLUSH_INTERVAL_S = 30.0
+MAX_QUEUE_EVENTS = 500
+BATCH_SIZE = 20
+NETWORK_TIMEOUT_S = 5.0
+ERROR_DEDUPE_S = 60.0
+
+EVENT_TYPES = {
+    "app_started",
+    "app_shutdown",
+    "heartbeat",
+    "recording_started",
+    "recording_completed",
+    "recording_failed",
+    "app_error",
+}
+
+# Coarse error categories. Free-text messages are never sent: they can embed
+# usernames, URLs and paths. classify_error() maps keywords to one of these.
+ERROR_KINDS = {
+    "ffmpeg_missing",
+    "network",
+    "timeout",
+    "disk_full",
+    "stream_unavailable",
+    "conversion_failed",
+    "live_detection_failed",
+    "storage_failed",
+    "blocked_or_challenge",
+    "other",
+}
+
+ERROR_STAGES = {"startup", "recording", "conversion", "preview", "storage", "app"}
+
+# Numeric payload fields a caller may attach to an event, with sane bounds.
+_NUMERIC_FIELDS = {
+    "duration_sec": (0.0, 7 * 24 * 3600.0),
+    "recording_seconds": (0.0, 7 * 24 * 3600.0),
+    "file_size_mb": (0.0, 1024 * 1024.0),
+    "automatic": (0.0, 1.0),
+    "concurrent_recordings": (0.0, 64.0),
+    "account_count": (0.0, 100000.0),
+}
+
+_FALSEY = {"0", "false", "no", "off", ""}
+
+_ERROR_KEYWORDS = (
+    ("ffmpeg_missing", ("ffmpeg was not found", "ffmpeg not found", "no such file or directory", "filenotfounderror", "winerror 2")),
+    ("disk_full", ("no space left", "disk full", "not enough free", "only ", " gb free")),
+    ("blocked_or_challenge", ("captcha", "blocked", "challenge", "403", "waf", "country")),
+    ("conversion_failed", ("conversion", "convert", "ffmpeg failed", "returncode", "invalid data found")),
+    ("stream_unavailable", ("stream unavailable", "not live", "offline", "no stream", "live url", "room")),
+    ("live_detection_failed", ("live check", "check failed", "resolve", "could not resolve")),
+    ("storage_failed", ("could not persist", "state load failed", "database", "sqlite", "permission")),
+    ("timeout", ("timed out", "timeout")),
+    ("network", ("connection", "network", "ssl", "tls", "reset by peer", "name or service", "unreachable", "dns")),
+)
+
+
+def env_disabled() -> bool:
+    """True when TLR_TELEMETRY explicitly disables telemetry."""
+    raw = os.environ.get(ENABLED_ENV)
+    if raw is None:
+        return False
+    return raw.strip().lower() in _FALSEY
+
+
+def default_endpoint() -> str:
+    return (os.environ.get(ENDPOINT_ENV) or DEFAULT_ENDPOINT).strip()
+
+
+def classify_error(message, stage: str = "app") -> tuple[str, str]:
+    """Map free text to a coarse (kind, stage) pair; never returns raw text."""
+    if stage not in ERROR_STAGES:
+        stage = "app"
+    text = str(message or "").lower()
+    for kind, needles in _ERROR_KEYWORDS:
+        if any(needle in text for needle in needles):
+            return kind, stage
+    return "other", stage
+
+
+_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
+_OS_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+_ARCH_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+def _normalize_os() -> str:
+    name = (platform.system() or "").strip().lower()
+    return name if _OS_RE.match(name) else "other"
+
+
+def _normalize_arch() -> str:
+    raw = (platform.machine() or "").strip().lower()
+    aliases = {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}
+    arch = aliases.get(raw, raw)
+    return arch if _ARCH_RE.match(arch) else "other"
+
+
+def _finite_number(value, low: float, high: float) -> float | None:
+    try:
+        number = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if number != number or number in (float("inf"), float("-inf")):
+        return None
+    return max(low, min(high, number))
+
+
+def _default_transport(url: str, payload: dict, timeout: float) -> bool:
+    """POST JSON via urllib; True only on a 2xx response. Never raises."""
+    try:
+        body = json.dumps(payload).encode("utf-8")
+        request = urllib.request.Request(
+            url,
+            data=body,
+            method="POST",
+            headers={
+                "Content-Type": "application/json",
+                "User-Agent": "LiveRecorderStudio-Telemetry/1",
+            },
+        )
+        with urllib.request.urlopen(request, timeout=max(0.1, float(timeout))) as response:
+            status = getattr(response, "status", 200)
+            try:
+                response.read(1024)
+            except Exception:
+                pass
+            return 200 <= int(status) < 300
+    except Exception as exc:  # network down, DNS, HTTP error — all the same
+        _LOG.debug("Telemetry send failed: %s", type(exc).__name__)
+        return False
+
+
+def _valid_uuid(value) -> bool:
+    try:
+        uuid.UUID(str(value))
+        return True
+    except Exception:
+        return False
+
+
+class TelemetryClient:
+    """Background telemetry sender with a persistent install id + offline queue."""
+
+    def __init__(
+        self,
+        *,
+        data_dir=None,
+        endpoint: str | None = None,
+        enabled: bool = True,
+        app_version: str | None = None,
+        transport=None,
+        clock=None,
+        session_id: str | None = None,
+    ):
+        self._lock = threading.RLock()
+        self._send_lock = threading.Lock()
+        self._wake = threading.Event()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._transport = transport or _default_transport
+        self._clock = clock or time.time
+        if app_version is None:
+            try:
+                from utils.enums import Info
+
+                app_version = str(Info.VERSION)
+            except Exception:
+                app_version = "0.0.0"
+        self._app_version = app_version if _VERSION_RE.match(str(app_version)) else "0.0.0"
+        self._os = _normalize_os()
+        self._arch = _normalize_arch()
+        self._session_id = session_id if _valid_uuid(session_id) else str(uuid.uuid4())
+        self._started_at = float(self._clock())
+        self._enabled = bool(enabled) and not env_disabled()
+        # An empty endpoint means "use the built-in collector" (the
+        # telemetry_endpoint setting defaults to ""); disabling is done via
+        # telemetry_enabled / TLR_TELEMETRY, never via an empty URL.
+        raw_endpoint = endpoint if endpoint is not None else default_endpoint()
+        self._endpoint = str(raw_endpoint).strip() or default_endpoint()
+        self._state_path = self._resolve_state_path(data_dir)
+        self._install_id, self._queue = self._load_state()
+        # Persist a freshly generated install id immediately, so two clients
+        # created back-to-back can never mint two ids for one installation.
+        self._save_locked()
+        # Monotonic-ish dedupe for app_error: {(kind, stage): wall-clock ts}
+        self._error_seen: dict[tuple[str, str], float] = {}
+        self._backoff_s = 0.0
+
+    # ------------------------------------------------------------- identity
+    @staticmethod
+    def _resolve_state_path(data_dir) -> Path:
+        if data_dir is not None:
+            return Path(data_dir) / "telemetry_state.json"
+        try:
+            from gui.webapp.paths import telemetry_state_path
+
+            return telemetry_state_path()
+        except Exception:
+            return Path.home() / ".local" / "share" / "TikTokLiveRecorder" / "telemetry_state.json"
+
+    @property
+    def install_id(self) -> str:
+        return self._install_id
+
+    @property
+    def session_id(self) -> str:
+        return self._session_id
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._enabled and not env_disabled() and self._endpoint)
+
+    @property
+    def queued(self) -> int:
+        with self._lock:
+            return len(self._queue)
+
+    @property
+    def endpoint(self) -> str:
+        return self._endpoint
+
+    def _load_state(self) -> tuple[str, list[dict]]:
+        install_id = str(uuid.uuid4())
+        queue: list[dict] = []
+        try:
+            raw = json.loads(self._state_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                if _valid_uuid(raw.get("install_id")):
+                    install_id = str(raw["install_id"])
+                saved = raw.get("queue")
+                if isinstance(saved, list):
+                    queue = [
+                        event for event in saved
+                        if isinstance(event, dict) and event.get("type") in EVENT_TYPES
+                    ][-MAX_QUEUE_EVENTS:]
+        except Exception:
+            pass
+        return install_id, queue
+
+    def _save_locked(self) -> None:
+        """Persist install id + queue atomically. Caller holds ``_lock``."""
+        try:
+            self._state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._state_path.with_name(
+                f"{self._state_path.name}.tmp-{uuid.uuid4().hex[:8]}"
+            )
+            tmp.write_text(
+                json.dumps(
+                    {"install_id": self._install_id, "queue": list(self._queue)},
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+            os.replace(tmp, self._state_path)
+        except Exception as exc:
+            _LOG.debug("Could not persist telemetry queue: %s", type(exc).__name__)
+
+    # ------------------------------------------------------------ lifecycle
+    def refresh(self, *, enabled: bool | None = None, endpoint: str | None = None) -> None:
+        """Apply a settings change (enable/disable or new endpoint)."""
+        was_enabled = self.enabled
+        with self._lock:
+            if endpoint is not None:
+                self._endpoint = str(endpoint).strip() or default_endpoint()
+            if enabled is not None:
+                self._enabled = bool(enabled) and not env_disabled()
+            turning_off = was_enabled and not self.enabled
+            if turning_off:
+                self._queue = []
+                self._save_locked()
+        if turning_off:
+            # Best-effort erasure request; never block the settings save.
+            threading.Thread(target=self._forget_best_effort, daemon=True, name="telemetry-forget").start()
+        elif enabled and self.enabled:
+            self.start()
+            self.heartbeat()
+
+    def set_enabled(self, value: bool) -> None:
+        self.refresh(enabled=bool(value))
+
+    def start(self) -> None:
+        """Start the background worker (idempotent)."""
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            if not self.enabled:
+                return
+            self._stop.clear()
+            self._save_locked()  # persist a freshly generated install id now
+            self._thread = threading.Thread(
+                target=self._worker, daemon=True, name="telemetry"
+            )
+            self._thread.start()
+
+    def stop(self, *, flush_timeout_s: float = 2.0) -> None:
+        """Stop the worker after a bounded best-effort flush. Never raises."""
+        try:
+            if self.enabled and self.queued:
+                self.flush_sync(timeout_s=flush_timeout_s)
+        except Exception:
+            pass
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=1.0)
+
+    def _forget_best_effort(self) -> None:
+        self.forget(timeout_s=2.0)
+
+    def forget(self, *, timeout_s: float = NETWORK_TIMEOUT_S) -> bool:
+        """Ask the server to delete this installation's data. Best effort."""
+        if not self._endpoint:
+            return False
+        try:
+            return bool(
+                self._transport(
+                    self._url("/api/telemetry/forget"),
+                    {"install_id": self._install_id},
+                    max(0.1, float(timeout_s)),
+                )
+            )
+        except Exception:
+            return False
+
+    # -------------------------------------------------------------- events
+    def _url(self, suffix: str) -> str:
+        return self._endpoint.rstrip("/") + suffix
+
+    def _event(self, event_type: str, fields: dict) -> dict:
+        try:
+            stamp = datetime.fromtimestamp(float(self._clock()), tz=timezone.utc)
+            ts = stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        event = {
+            "event_id": str(uuid.uuid4()),
+            "install_id": self._install_id,
+            "session_id": self._session_id,
+            "type": event_type,
+            "ts": ts,
+            "app_version": self._app_version,
+            "os": self._os,
+            "arch": self._arch,
+        }
+        event.update(fields)
+        return event
+
+    def track(self, event_type: str, **fields) -> bool:
+        """Enqueue one allowlisted event. Returns False when dropped/disabled."""
+        if event_type not in EVENT_TYPES or not self.enabled:
+            return False
+        clean: dict = {}
+        for key, (low, high) in _NUMERIC_FIELDS.items():
+            if key in fields:
+                value = _finite_number(fields[key], low, high)
+                if value is not None:
+                    clean[key] = int(value) if key in ("automatic", "concurrent_recordings", "account_count") else round(value, 3)
+        if fields.get("error_kind") in ERROR_KINDS:
+            clean["error_kind"] = fields["error_kind"]
+        if fields.get("error_stage") in ERROR_STAGES:
+            clean["error_stage"] = fields["error_stage"]
+        event = self._event(event_type, clean)
+        with self._lock:
+            self._queue.append(event)
+            overflow = len(self._queue) - MAX_QUEUE_EVENTS
+            if overflow > 0:
+                del self._queue[:overflow]
+            self._save_locked()
+            if len(self._queue) >= BATCH_SIZE:
+                self._wake.set()
+        return True
+
+    def app_started(self) -> bool:
+        self._started_at = float(self._clock())
+        return self.track("app_started")
+
+    def app_shutdown(self) -> bool:
+        duration = max(0.0, float(self._clock()) - float(self._started_at))
+        return self.track("app_shutdown", duration_sec=duration)
+
+    def heartbeat(self) -> bool:
+        duration = max(0.0, float(self._clock()) - float(self._started_at))
+        return self.track("heartbeat", duration_sec=duration)
+
+    def recording_started(self, *, automatic=False, concurrent_recordings=0, account_count=0) -> bool:
+        return self.track(
+            "recording_started",
+            automatic=1 if automatic else 0,
+            concurrent_recordings=concurrent_recordings,
+            account_count=account_count,
+        )
+
+    def recording_completed(self, *, duration_sec=0.0, size_bytes=0) -> bool:
+        file_size_mb = max(0.0, float(size_bytes or 0)) / (1024 * 1024)
+        return self.track(
+            "recording_completed",
+            duration_sec=duration_sec,
+            recording_seconds=duration_sec,
+            file_size_mb=file_size_mb,
+        )
+
+    def recording_failed(self, *, duration_sec=0.0, error_kind="other", error_stage="recording") -> bool:
+        if error_kind not in ERROR_KINDS:
+            error_kind = "other"
+        if error_stage not in ERROR_STAGES:
+            error_stage = "recording"
+        return self.track(
+            "recording_failed",
+            duration_sec=duration_sec,
+            recording_seconds=duration_sec,
+            error_kind=error_kind,
+            error_stage=error_stage,
+        )
+
+    def app_error(self, *, error_kind="other", error_stage="app") -> bool:
+        """Track a coarse error, deduped to one per (kind, stage) per minute."""
+        if error_kind not in ERROR_KINDS:
+            error_kind = "other"
+        if error_stage not in ERROR_STAGES:
+            error_stage = "app"
+        now = float(self._clock())
+        key = (error_kind, error_stage)
+        with self._lock:
+            last = self._error_seen.get(key, 0.0)
+            if now - last < ERROR_DEDUPE_S:
+                return False
+            self._error_seen[key] = now
+        return self.track("app_error", error_kind=error_kind, error_stage=error_stage)
+
+    # --------------------------------------------------------------- sending
+    def _take_batch_locked(self, size: int) -> list[dict]:
+        batch = self._queue[:size]
+        del self._queue[:len(batch)]
+        return batch
+
+    def _requeue_front_locked(self, batch: list[dict]) -> None:
+        self._queue = list(batch) + self._queue
+        overflow = len(self._queue) - MAX_QUEUE_EVENTS
+        if overflow > 0:
+            del self._queue[:overflow]
+
+    def flush_sync(self, *, timeout_s: float = NETWORK_TIMEOUT_S, max_batches: int = 10) -> int:
+        """Send queued events now (bounded). Returns number accepted."""
+        if not self.enabled:
+            return 0
+        accepted = 0
+        with self._send_lock:
+            for _ in range(max(1, int(max_batches))):
+                with self._lock:
+                    if not self._queue:
+                        break
+                    batch = self._take_batch_locked(BATCH_SIZE)
+                ok = False
+                try:
+                    ok = bool(
+                        self._transport(
+                            self._url("/api/telemetry"),
+                            {"events": batch},
+                            max(0.1, float(timeout_s)),
+                        )
+                    )
+                except Exception:
+                    ok = False
+                with self._lock:
+                    if ok:
+                        accepted += len(batch)
+                        self._backoff_s = 0.0
+                    else:
+                        self._requeue_front_locked(batch)
+                        self._save_locked()
+                        break
+                    self._save_locked()
+        return accepted
+
+    def _worker(self) -> None:
+        next_heartbeat = time.monotonic() + HEARTBEAT_INTERVAL_S
+        while not self._stop.is_set():
+            timeout = FLUSH_INTERVAL_S
+            remaining = next_heartbeat - time.monotonic()
+            if remaining <= 0:
+                try:
+                    self.heartbeat()
+                except Exception:
+                    pass
+                next_heartbeat = time.monotonic() + HEARTBEAT_INTERVAL_S
+                remaining = HEARTBEAT_INTERVAL_S
+            timeout = min(timeout, max(0.5, remaining))
+            self._wake.wait(timeout=timeout)
+            self._wake.clear()
+            if self._stop.is_set():
+                break
+            if not self.enabled:
+                continue
+            sent = 0
+            try:
+                sent = self.flush_sync()
+            except Exception:
+                sent = 0
+            if sent:
+                self._backoff_s = 0.0
+            elif self.queued:
+                self._backoff_s = min(300.0, max(5.0, self._backoff_s * 2 or 5.0))
+                self._stop.wait(timeout=self._backoff_s)

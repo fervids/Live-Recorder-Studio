@@ -1,0 +1,40 @@
+{
+  "name": "live-recorder-studio-admin",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Private monitoring dashboard + telemetry Worker for Live Recorder Studio",
+  "type": "module",
+  "scripts": {
+    "dev:web": "vite --config web/vite.config.ts",
+    "dev:worker": "wrangler dev",
+    "build:web": "vite build --config web/vite.config.ts",
+    "build": "npm run build:web",
+    "typecheck": "tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "test": "vitest run",
+    "db:migrate:local": "wrangler d1 migrations apply live-recorder-telemetry --local",
+    "db:migrate:remote": "wrangler d1 migrations apply live-recorder-telemetry --remote",
+    "deploy:worker": "wrangler deploy",
+    "deploy:web": "npm run build:web && wrangler deploy --config web/wrangler.toml"
+  },
+  "dependencies": {
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250901.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^6.3.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.30.0"
+  },
+  "allowScripts": {
+    "esbuild@0.25.12": true,
+    "esbuild@0.28.2": true,
+    "workerd@1.20261208.1": true
+  }
+}

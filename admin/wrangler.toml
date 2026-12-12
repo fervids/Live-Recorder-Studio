@@ -1,0 +1,28 @@
+# Telemetry Worker for Live Recorder Studio.
+# Setup: see README.md in this directory.
+name = "live-recorder-studio-telemetry"
+main = "worker/src/index.ts"
+compatibility_date = "2025-09-01"
+
+# Daily prune of events older than 90 days and stale rate-limit windows.
+[triggers]
+crons = ["0 3 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "live-recorder-telemetry"
+database_id = "aeaf899a-1187-4ba3-9b08-9004f413df53"
+migrations_dir = "migrations"
+
+# Custom domain for the public telemetry API (DNS record is created/managed
+# by Cloudflare when this route deploys).
+[[routes]]
+pattern = "telemetry.ianlab.net.eu.org"
+custom_domain = true
+
+[vars]
+# Comma-separated browser origins allowed to call the admin API with cookies.
+ADMIN_ORIGIN = "https://admin.ianlab.net.eu.org"
+
+# Secrets (never commit): set with `wrangler secret put ADMIN_TOKEN`.
+# Optional: RATE_LIMIT_SALT to rotate IP-hash pepper independently.

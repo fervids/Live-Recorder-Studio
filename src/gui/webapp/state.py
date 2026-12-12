@@ -462,6 +462,13 @@ DEFAULT_SETTINGS = {
     # Software updates (check on launch; install only in frozen Windows builds).
     "update_check_enabled": True,
     "update_last_check": "",
+    # Anonymous telemetry (see gui/webapp/telemetry.py for the exact field
+    # allowlist). On by default, clearly disclosed in Settings/README, and
+    # off with one checkbox or TLR_TELEMETRY=0. The endpoint is empty =
+    # use the built-in collector; operators can point it at their /admin
+    # deployment.
+    "telemetry_enabled": True,
+    "telemetry_endpoint": "",
 }
 
 
@@ -944,6 +951,9 @@ class AppState:
         self._cycle_count = 0
         self._watcher: threading.Thread | None = None
         self._stop_watcher = threading.Event()
+        # Created lazily by start(); importing state must never spawn network
+        # work or write a telemetry install id.
+        self._telemetry_client = None
         self._last_persist_error = 0.0
         # Set during _load() when the database fell back to the clean-shutdown
         # snapshot; surfaced in the bootstrap payload and the Activity log.
@@ -1496,8 +1506,71 @@ class AppState:
             except Exception:
                 pass
 
+    # --------------------------------------------------------------- telemetry
+    def _make_telemetry_client(self):
+        from gui.webapp.telemetry import TelemetryClient
+
+        return TelemetryClient(
+            enabled=bool(self.settings.get("telemetry_enabled", True)),
+            endpoint=str(self.settings.get("telemetry_endpoint") or ""),
+        )
+
+    def _telemetry(self):
+        """The running telemetry client, or None before start()/after shutdown."""
+        return getattr(self, "_telemetry_client", None)
+
+    def _track_telemetry(self, method: str, **kwargs) -> None:
+        """Fire-and-forget telemetry hook: any failure is silently ignored."""
+        try:
+            client = self._telemetry()
+            if client is None:
+                return
+            fn = getattr(client, method, None)
+            if callable(fn):
+                fn(**kwargs)
+        except Exception:
+            pass
+
+    def refresh_telemetry(self) -> None:
+        """Re-sync the telemetry client after a settings save."""
+        try:
+            client = self._telemetry()
+            enabled = bool(self.settings.get("telemetry_enabled", True))
+            endpoint = str(self.settings.get("telemetry_endpoint") or "")
+            if client is None:
+                if enabled:
+                    client = self._make_telemetry_client()
+                    self._telemetry_client = client
+                    client.start()
+                    client.app_started()
+                return
+            client.refresh(enabled=enabled, endpoint=endpoint or None)
+        except Exception:
+            pass
+
+    def telemetry_public(self) -> dict:
+        """Local-only status for the Settings page (loopback API)."""
+        client = self._telemetry()
+        return {
+            "enabled_setting": bool(self.settings.get("telemetry_enabled", True)),
+            "install_id": client.install_id if client is not None else "",
+            "queued": client.queued if client is not None else 0,
+            "endpoint": (
+                (client.endpoint if client is not None else "")
+                or str(self.settings.get("telemetry_endpoint") or "")
+            ),
+        }
+
     def log(self, level: str, message: str):
         text = str(message)
+        if level == "error":
+            try:
+                from gui.webapp.telemetry import classify_error
+
+                kind, stage = classify_error(text, "app")
+                self._track_telemetry("app_error", error_kind=kind, error_stage=stage)
+            except Exception:
+                pass
         entry = {
             "ts": time.time(),
             "level": level,
@@ -2370,6 +2443,12 @@ class AppState:
                 job.start()
             finally:
                 self._starting_recordings.discard(key)
+        self._track_telemetry(
+            "recording_started",
+            automatic=automatic,
+            concurrent_recordings=sum(1 for j in list(self.jobs.values()) if j.is_running()),
+            account_count=len(self.accounts),
+        )
         self.log("info", f"Recording started for @{acc['username']}.")
         self.broadcast("job", {"username": acc["username"], "job": asdict(job.stats)})
         self.broadcast("accounts", {"accounts": self.accounts_public(include_streams=False)})
@@ -2498,6 +2577,11 @@ class AppState:
                     name="sidecar",
                 ).start()
             if stats and stats.status == "done":
+                self._track_telemetry(
+                    "recording_completed",
+                    duration_sec=float(getattr(stats, "elapsed", 0) or 0),
+                    size_bytes=getattr(stats, "bytes_written", 0),
+                )
                 self.log("success", f"Saved recording for @{acc.get('username', key)}.")
                 self._notify(
                     "Recording saved",
@@ -2507,6 +2591,18 @@ class AppState:
                     "notify_on_finish",
                 )
             elif stats and stats.status == "error":
+                try:
+                    from gui.webapp.telemetry import classify_error
+
+                    _kind, _stage = classify_error(getattr(stats, "message", ""), "recording")
+                except Exception:
+                    _kind, _stage = "other", "recording"
+                self._track_telemetry(
+                    "recording_failed",
+                    duration_sec=float(getattr(stats, "elapsed", 0) or 0),
+                    error_kind=_kind,
+                    error_stage=_stage,
+                )
                 self._notify(
                     "Recording failed",
                     f"@{acc.get('username', key)}: {getattr(stats, 'message', '')}",
@@ -3110,7 +3206,17 @@ class AppState:
                 return False
             self._stop_watcher.clear()
             self._start_watcher()
-            return True
+        # Telemetry is best-effort only: a failure here must never stop the app.
+        try:
+            if self._telemetry() is None:
+                self._telemetry_client = self._make_telemetry_client()
+            client = self._telemetry()
+            if client is not None:
+                client.start()
+                client.app_started()
+        except Exception:
+            pass
+        return True
 
     def _start_watcher(self):
         def loop():
@@ -3155,6 +3261,20 @@ class AppState:
         self._watcher.start()
 
     def shutdown(self):
+        try:
+            client = self._telemetry()
+            if client is not None:
+                try:
+                    client.app_shutdown()
+                except Exception:
+                    pass
+                try:
+                    client.stop(flush_timeout_s=2.0)
+                except Exception:
+                    pass
+                self._telemetry_client = None
+        except Exception:
+            pass
         self._stop_watcher.set()
         watcher = self._watcher
         if watcher is not None and watcher is not threading.current_thread():

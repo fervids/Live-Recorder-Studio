@@ -1,0 +1,92 @@
+// Response shapes from the telemetry Worker (admin/worker/src/types.ts).
+
+export interface Overview {
+  generated_at: number;
+  installs: { total: number; active_24h: number; active_7d: number; active_30d: number; active_1h: number };
+  events_24h: number;
+  heartbeats_24h: number;
+  sessions_24h: number;
+  recordings_24h: { started: number; completed: number; failed: number; success_rate: number | null };
+  recordings_7d: { started: number; completed: number; failed: number; seconds: number; avg_seconds: number | null; success_rate: number | null; total_mb: number };
+  errors_24h: number;
+  error_rate_24h: number | null;
+  avg_session_seconds_7d: number | null;
+}
+
+export interface VersionRow {
+  app_version: string;
+  installs: number;
+  share: number;
+  last_seen_at: number | null;
+}
+
+export interface SeriesRow {
+  bucket: number;
+  total: number;
+  active_installs: number;
+  recordings_started: number;
+  recordings_completed: number;
+  recordings_failed: number;
+  errors: number;
+  heartbeats: number;
+}
+
+export interface RecordingStats {
+  started: number;
+  completed: number;
+  failed: number;
+  seconds: number;
+  avg_seconds: number | null;
+  success_rate: number | null;
+  total_mb: number;
+}
+
+export interface ErrorGroup {
+  error_kind: string;
+  error_stage: string;
+  count: number;
+  last_seen_at: number | null;
+}
+
+export interface FeedItem {
+  id: number;
+  install_short: string;
+  event_type: string;
+  occurred_at: number;
+  received_at: number;
+  app_version: string | null;
+  os: string | null;
+  error_kind: string | null;
+  recording_seconds: number | null;
+}
+
+export interface Installation {
+  install_id: string;
+  install_short: string;
+  first_seen_at: number;
+  last_seen_at: number;
+  last_heartbeat_at: number | null;
+  app_version: string | null;
+  os: string | null;
+  arch: string | null;
+  events: number;
+  recordings_started: number;
+  recordings_completed: number;
+  recordings_failed: number;
+  recording_seconds_total: number;
+  errors: number;
+  account_count_last: number | null;
+}
+
+export interface HealthDiag {
+  generated_at: number;
+  events_total: number;
+  events_last_hour: number;
+  errors_last_hour: number;
+  error_rate_last_hour: number | null;
+  installs_active_1h: number;
+  oldest_event_at: number | null;
+  newest_event_at: number | null;
+}
+
+export type RangeName = "24h" | "7d" | "30d";

@@ -117,7 +117,7 @@ TRIM_MAX_WAIT_S = 7200
 _STRING_SETTINGS = {
     "output_dir", "bitrate", "ffmpeg_path", "theme", "preview_quality",
     "proxy", "webhook_url", "encoder", "fingerprint_profile", "locale",
-    "tls_version", "jitter_profile",
+    "tls_version", "jitter_profile", "telemetry_endpoint",
 }
 _ENCODER_CHOICES = {
     "auto", "libx264", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf",
@@ -1020,6 +1020,12 @@ class Handler(BaseHTTPRequestHandler):
                         **STATE.health_public(),
                     }
                 )
+            if path == "/api/telemetry/status":
+                return self._json(
+                    STATE.telemetry_public()
+                    if callable(getattr(STATE, "telemetry_public", None))
+                    else {"enabled_setting": STATE.settings.get("telemetry_enabled", True)}
+                )
             if path == "/api/ui/heartbeat":
                 touch_ui()
                 return self._json({"ok": True})
@@ -1643,7 +1649,7 @@ class Handler(BaseHTTPRequestHandler):
                     "auto_record", "notify_all_live", "telegram", "use_tikrec",
                     "notify_on_live", "notify_on_start", "notify_on_finish",
                     "notify_on_error", "notify_sound", "rate_saver",
-                    "update_check_enabled",
+                    "update_check_enabled", "telemetry_enabled",
                 )
                 numeric = {}
                 for key, default, minimum, maximum, integer in (
@@ -1674,6 +1680,11 @@ class Handler(BaseHTTPRequestHandler):
                     STATE.save()
                     settings = dict(STATE.settings)
                 STATE.log("info", "Settings saved.")
+                # Apply a telemetry on/off or endpoint change immediately.
+                try:
+                    STATE.refresh_telemetry()
+                except Exception:
+                    pass
                 return self._json({"settings": settings})
             return self._error("Not found", 404)
         except _RequestError as e:
@@ -1702,6 +1713,9 @@ class Handler(BaseHTTPRequestHandler):
             "storage_bytes": sum(r.get("size") or 0 for r in recordings),
             "logs": list(STATE.logs)[-150:],
             "storage": STATE.storage_status(),
+            "telemetry": STATE.telemetry_public()
+            if callable(getattr(STATE, "telemetry_public", None))
+            else {"enabled_setting": STATE.settings.get("telemetry_enabled", True)},
         }
 
     def _static(self, rel: str):

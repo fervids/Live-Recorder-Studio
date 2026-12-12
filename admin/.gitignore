@@ -1,0 +1,7 @@
+node_modules/
+.wrangler/
+web/dist/
+dist/
+.dev.vars
+.dev.vars.*
+*.local

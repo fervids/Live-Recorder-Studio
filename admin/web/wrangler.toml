@@ -1,0 +1,12 @@
+# Dashboard static site (Workers Static Assets).
+# Deployed separately from the telemetry Worker in ../wrangler.toml:
+#   npx wrangler deploy --config web/wrangler.toml
+name = "live-recorder-admin"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./dist"
+
+[[routes]]
+pattern = "admin.ianlab.net.eu.org"
+custom_domain = true

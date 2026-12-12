@@ -1,0 +1,145 @@
+// Shared types for the telemetry Worker. Epoch seconds everywhere.
+
+export interface Env {
+  DB?: D1Like;
+  ADMIN_TOKEN?: string;
+  ADMIN_ORIGIN?: string;
+  RATE_LIMIT_SALT?: string;
+}
+
+/** Minimal subset of the D1 API we use (keeps tests free of workers-types). */
+export interface D1Like {
+  prepare(sql: string): D1Prepared;
+  batch(statements: D1Prepared[]): Promise<unknown[]>;
+}
+
+export interface D1Prepared {
+  bind(...values: unknown[]): D1Prepared;
+  all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
+  first<T = Record<string, unknown>>(): Promise<T | null>;
+  run(): Promise<unknown>;
+}
+
+export type EventType =
+  | "app_started"
+  | "app_shutdown"
+  | "heartbeat"
+  | "recording_started"
+  | "recording_completed"
+  | "recording_failed"
+  | "app_error";
+
+export interface ValidEvent {
+  event_id: string;
+  install_id: string;
+  session_id: string | null;
+  type: EventType;
+  occurred_at: number;
+  received_at: number;
+  app_version: string | null;
+  os: string | null;
+  arch: string | null;
+  duration_sec: number | null;
+  recording_seconds: number | null;
+  file_size_mb: number | null;
+  automatic: number | null;
+  concurrent_recordings: number | null;
+  account_count: number | null;
+  error_kind: string | null;
+  error_stage: string | null;
+}
+
+export interface Overview {
+  generated_at: number;
+  installs: { total: number; active_24h: number; active_7d: number; active_30d: number; active_1h: number };
+  events_24h: number;
+  heartbeats_24h: number;
+  sessions_24h: number;
+  recordings_24h: { started: number; completed: number; failed: number; success_rate: number | null };
+  recordings_7d: { started: number; completed: number; failed: number; seconds: number; avg_seconds: number | null; success_rate: number | null; total_mb: number };
+  errors_24h: number;
+  error_rate_24h: number | null;
+  avg_session_seconds_7d: number | null;
+}
+
+export interface VersionRow {
+  app_version: string;
+  installs: number;
+  share: number;
+  last_seen_at: number | null;
+}
+
+export interface SeriesRow {
+  bucket: number;
+  total: number;
+  active_installs: number;
+  recordings_started: number;
+  recordings_completed: number;
+  recordings_failed: number;
+  errors: number;
+  heartbeats: number;
+}
+
+export interface ErrorGroupRow {
+  error_kind: string;
+  error_stage: string;
+  count: number;
+  last_seen_at: number | null;
+}
+
+export interface FeedRow {
+  id: number;
+  install_short: string;
+  event_type: string;
+  occurred_at: number;
+  received_at: number;
+  app_version: string | null;
+  os: string | null;
+  error_kind: string | null;
+  recording_seconds: number | null;
+}
+
+export interface InstallationRow {
+  install_id: string;
+  install_short: string;
+  first_seen_at: number;
+  last_seen_at: number;
+  last_heartbeat_at: number | null;
+  app_version: string | null;
+  os: string | null;
+  arch: string | null;
+  events: number;
+  recordings_started: number;
+  recordings_completed: number;
+  recordings_failed: number;
+  recording_seconds_total: number;
+  errors: number;
+  account_count_last: number | null;
+}
+
+export interface HealthDiag {
+  generated_at: number;
+  events_total: number;
+  events_last_hour: number;
+  errors_last_hour: number;
+  error_rate_last_hour: number | null;
+  installs_active_1h: number;
+  oldest_event_at: number | null;
+  newest_event_at: number | null;
+}
+
+export interface Store {
+  ping(): Promise<boolean>;
+  ingest(events: ValidEvent[]): Promise<number>;
+  forgetInstall(installId: string): Promise<boolean>;
+  rateHit(key: string, windowStart: number, amount: number): Promise<number>;
+  overview(now: number): Promise<Overview>;
+  versions(): Promise<VersionRow[]>;
+  series(since: number, bucketSeconds: number): Promise<SeriesRow[]>;
+  recordingStats(since: number): Promise<Overview["recordings_7d"]>;
+  errorsGrouped(since: number, limit?: number): Promise<ErrorGroupRow[]>;
+  feed(limit: number): Promise<FeedRow[]>;
+  installations(limit: number, offset: number): Promise<{ rows: InstallationRow[]; total: number }>;
+  health(now: number): Promise<HealthDiag>;
+  prune(eventOlderThan: number, rateOlderThan: number): Promise<{ eventsDeleted: number; rateDeleted: number }>;
+}
