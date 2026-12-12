@@ -21,16 +21,76 @@ datas = []
 web_dir = os.path.join(src_dir, "gui", "webapp", "web")
 if os.path.isdir(web_dir):
     datas.append((web_dir, os.path.join("gui", "webapp", "web")))
-# The logo is the exe icon, the native window icon and the web favicon; the
-# PNG is shipped so the README renders correctly from the release folder too.
+# Only the .ico belongs in the bundle: the launcher loads it for the native
+# window and tray. The web favicon ships with the web assets, and the SVG/PNG
+# logos are repo/README art, not runtime files.
 assets_dir = os.path.join(spec_dir, "assets")
-for asset in ("app.ico", "live-recorder-studio-logo.svg", "live-recorder-studio-logo.png"):
-    asset_path = os.path.join(assets_dir, asset)
-    if os.path.isfile(asset_path):
-        datas.append((asset_path, "assets"))
+icon_asset = os.path.join(assets_dir, "app.ico")
+if os.path.isfile(icon_asset):
+    datas.append((icon_asset, "assets"))
 
 binaries = []
 hiddenimports = ["upload.telegram", "webview.platforms.winforms"]
+
+# pywebview supports several backends; this app always opens the native
+# Windows/WebView2 window. Dropping the other platforms keeps both the PYZ and
+# _internal free of modules that can never run on a Windows build.
+UNUSED_WEBVIEW_PREFIXES = (
+    "webview.platforms.android",
+    "webview.platforms.cef",
+    "webview.platforms.cocoa",
+    "webview.platforms.gtk",
+    "webview.platforms.qt",
+    "webview.__pyinstaller",
+)
+
+# collect_all() copies package sources, tests and metadata into the bundle even
+# though compiled modules already live in the PYZ. Keep _internal focused on
+# runtime data: no duplicate .py files, tests, type stubs or build hooks, and
+# only the metadata/licenses that importlib and license notices need.
+DROP_DATA_SUFFIXES = (
+    ".py", ".pyc", ".pyo", ".pyi", ".pyx", ".pxd",
+    ".pyd", ".dll", ".exe", ".so", ".dylib", ".typed",
+)
+
+
+def tidy_data_files(entries):
+    kept = []
+    for entry in entries:
+        # PyInstaller 6 uses (dest, source, typecode); older versions use
+        # (source, dest). The destination is always first.
+        dest = entry[0]
+        parts = [part for part in dest.replace("\\", "/").split("/") if part]
+        lower_parts = [part.lower() for part in parts]
+        leaf = lower_parts[-1] if lower_parts else ""
+        if "__pycache__" in lower_parts:
+            continue
+        if leaf.endswith(DROP_DATA_SUFFIXES):
+            continue
+        if "tests" in lower_parts:
+            continue
+        if leaf == "pywebview-android.jar":
+            continue
+        if lower_parts[:3] == ["webview", "platforms", "android"]:
+            continue
+        if any(part.endswith(".dist-info") for part in lower_parts):
+            if leaf != "metadata" and "licenses" not in lower_parts:
+                continue
+        kept.append(entry)
+    return kept
+
+
+def tidy_binaries(entries):
+    kept = []
+    for entry in entries:
+        parts = entry[0].replace("\\", "/").lower().split("/")
+        if "__pycache__" in parts or "tests" in parts:
+            continue
+        if parts[:3] == ["webview", "platforms", "android"]:
+            continue
+        kept.append(entry)
+    return kept
+
 
 # These packages ship native DLLs, lazily imported submodules and (for certifi)
 # the CA bundle. collect_all keeps all of them in the frozen application.
@@ -40,26 +100,50 @@ for package in ("curl_cffi", "telethon", "certifi", "webview"):
     binaries.extend(package_binaries)
     hiddenimports.extend(package_imports)
 
+hiddenimports = [
+    name for name in hiddenimports
+    if not name.startswith(UNUSED_WEBVIEW_PREFIXES)
+    and not any(part in {"test", "tests", "__main__"} for part in name.split("."))
+]
+
 # Bundle ffmpeg/ffprobe when a build machine provides them. Set
 # TIKTOK_BUILD_FFMPEG_DIR to the directory containing the two .exe files.
 # Set SKIP_FFMPEG=1 to build without bundled binaries. If ffmpeg.exe is absent
 # the build still succeeds, but recording conversion requires an external
 # ffmpeg (on PATH or configured in Settings).
+def _winget_ffmpeg_dir() -> str:
+    """Find the newest Gyan.FFmpeg WinGet install without pinning a version."""
+    packages_dir = os.path.join(
+        os.environ.get("LOCALAPPDATA", ""),
+        "Microsoft",
+        "WinGet",
+        "Packages",
+    )
+    try:
+        packages = sorted(os.scandir(packages_dir), key=lambda e: e.name)
+    except OSError:
+        return ""
+    for package in reversed(packages):
+        if not package.is_dir() or not package.name.startswith("Gyan.FFmpeg"):
+            continue
+        try:
+            builds = sorted(os.scandir(package.path), key=lambda e: e.name)
+        except OSError:
+            continue
+        for build in reversed(builds):
+            bin_dir = os.path.join(build.path, "bin")
+            if os.path.isfile(os.path.join(bin_dir, "ffmpeg.exe")):
+                return bin_dir
+    return ""
+
+
 skip_ffmpeg = os.environ.get("SKIP_FFMPEG", "").strip().lower() in {
     "1", "true", "yes", "on",
 }
 if skip_ffmpeg:
     ffmpeg_dir = ""
 else:
-    ffmpeg_dir = os.environ.get("TIKTOK_BUILD_FFMPEG_DIR", "").strip() or os.path.join(
-        os.environ.get("LOCALAPPDATA", ""),
-        "Microsoft",
-        "WinGet",
-        "Packages",
-        "Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe",
-        "ffmpeg-9.1-full_build",
-        "bin",
-    )
+    ffmpeg_dir = os.environ.get("TIKTOK_BUILD_FFMPEG_DIR", "").strip() or _winget_ffmpeg_dir()
 for executable in ("ffmpeg.exe", "ffprobe.exe"):
     executable_path = os.path.join(ffmpeg_dir, executable) if ffmpeg_dir else ""
     if executable_path and os.path.isfile(executable_path):
@@ -119,10 +203,27 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tests", "pytest", "unittest", "tkinter", "matplotlib"],
+    excludes=[
+        "tests", "pytest", "unittest", "tkinter", "matplotlib",
+        # Telethon imports Pillow only for sending photos; this app uploads
+        # videos, and Pillow is a build-time icon dependency, not runtime.
+        "PIL", "Pillow",
+        # Packaging/importlib helpers are build-time only.
+        "setuptools", "pkg_resources",
+        # Never used on a Windows build (see UNUSED_WEBVIEW_PREFIXES).
+        "webview.platforms.android", "webview.platforms.cef",
+        "webview.platforms.cocoa", "webview.platforms.gtk",
+        "webview.platforms.qt",
+    ],
     noarchive=False,
     optimize=0,
 )
+
+# Trim the collected file list before COLLECT turns it into the visible
+# _internal tree.
+a.datas = tidy_data_files(a.datas)
+a.binaries = tidy_binaries(a.binaries)
+
 pyz = PYZ(a.pure)
 
 exe = EXE(

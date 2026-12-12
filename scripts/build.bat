@@ -156,15 +156,18 @@ if exist "%STAGE%" rmdir /s /q "%STAGE%"
 if errorlevel 1 goto :fail
 mkdir "%STAGE%"
 if errorlevel 1 goto :fail
-xcopy /e /i /y /q "dist\TikTokLiveRecorder\*" "%STAGE%\"
+xcopy /e /i /y /q "dist\TikTokLiveRecorder\*" "%STAGE%\" >nul
 if errorlevel 1 goto :fail
-copy /y README.md "%STAGE%\README.md" >nul
+
+rem Visible release layout: the exe, one README, one licenses folder and the
+rem runtime folder. Logos live inside the exe/bundle, not loose at the root.
+mkdir "%STAGE%\licenses"
 if errorlevel 1 goto :fail
-copy /y LICENSE "%STAGE%\LICENSE" >nul
+copy /y "docs\distribution\README.txt" "%STAGE%\README.txt" >nul
 if errorlevel 1 goto :fail
-copy /y "assets\live-recorder-studio-logo.png" "%STAGE%\live-recorder-studio-logo.png" >nul
+copy /y "LICENSE" "%STAGE%\licenses\LICENSE.txt" >nul
 if errorlevel 1 goto :fail
-copy /y "assets\live-recorder-studio-logo.svg" "%STAGE%\live-recorder-studio-logo.svg" >nul
+copy /y "docs\distribution\THIRD-PARTY-NOTICES.txt" "%STAGE%\licenses\THIRD-PARTY-NOTICES.txt" >nul
 if errorlevel 1 goto :fail
 
 rem --- refuse mislabeled output ---------------------------------------------
@@ -186,20 +189,50 @@ if /I "%TLR_TEST_BUILD%"=="1" (
 
 rem FFmpeg is optional in the bundle; copy its license when the binaries and
 rem their license file are available next to the configured bin directory.
-if /I "%SKIP_FFMPEG%"=="1" goto :stage_done
-set "FFMPEG_DIR=C:\Users\sales\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-9.1-full_build\bin"
-if not defined TIKTOK_BUILD_FFMPEG_DIR goto :ffmpeg_dir_ready
-set "FFMPEG_DIR=%TIKTOK_BUILD_FFMPEG_DIR%"
+if /I "%SKIP_FFMPEG%"=="1" goto :ffmpeg_license_done
+if defined TIKTOK_BUILD_FFMPEG_DIR (
+  set "FFMPEG_DIR=%TIKTOK_BUILD_FFMPEG_DIR%"
+  goto :ffmpeg_dir_ready
+)
+rem WinGet keeps Gyan.FFmpeg under a versioned folder. Find it dynamically
+rem instead of pinning one version (and one user's path) in the build script.
+for /d %%P in ("%LOCALAPPDATA%\Microsoft\WinGet\Packages\Gyan.FFmpeg_*") do (
+  for /d %%V in ("%%~fP\ffmpeg-*") do (
+    if exist "%%~fV\bin\ffmpeg.exe" set "FFMPEG_DIR=%%~fV\bin"
+  )
+)
+if not defined FFMPEG_DIR goto :ffmpeg_license_missing
+
 :ffmpeg_dir_ready
 for %%D in ("%FFMPEG_DIR%\..") do set "FFMPEG_PARENT=%%~fD"
-if not defined FFMPEG_PARENT goto :stage_done
-if not exist "%FFMPEG_PARENT%\LICENSE" goto :stage_done
-copy /y "%FFMPEG_PARENT%\LICENSE" "%STAGE%\FFMPEG-LICENSE.txt" >nul
+if not exist "%FFMPEG_PARENT%\LICENSE" goto :ffmpeg_license_missing
+copy /y "%FFMPEG_PARENT%\LICENSE" "%STAGE%\licenses\FFMPEG-LICENSE.txt" >nul
+if errorlevel 1 goto :fail
+goto :ffmpeg_license_done
 
-:stage_done
+:ffmpeg_license_missing
+rem Shipping FFmpeg without its GPL text is not acceptable.
+if exist "%STAGE%\_internal\ffmpeg.exe" (
+  echo [!] FFmpeg was bundled but its license file was not found.
+  echo     Set TIKTOK_BUILD_FFMPEG_DIR to the folder containing ffmpeg.exe
+  echo     and rebuild, or set SKIP_FFMPEG=1 to build without FFmpeg.
+  goto :fail
+)
+
+:ffmpeg_license_done
+rem --- verify the visible package layout -----------------------------------
+for %%F in (TikTokLiveRecorder.exe README.txt licenses\LICENSE.txt licenses\THIRD-PARTY-NOTICES.txt) do (
+  if not exist "%STAGE%\%%F" (
+    echo [!] The staged package is missing %%F.
+    goto :fail
+  )
+)
+
 if exist "%STAGE%.zip" del /q "%STAGE%.zip"
 if errorlevel 1 goto :fail
-powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%STAGE%\*' -DestinationPath '%STAGE%.zip' -Force"
+rem Archive the folder itself: extracting the zip produces one tidy
+rem TikTokLiveRecorder-vX.Y.Z-win64 directory instead of loose files.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path '%STAGE%' -DestinationPath '%STAGE%.zip' -Force"
 if errorlevel 1 (
   echo [!] Failed to create %STAGE%.zip.
   goto :fail
@@ -223,6 +256,7 @@ if exist "%BUILD_PYI_LOG%" del /q "%BUILD_PYI_LOG%" >nul 2>nul
 echo.
 echo [OK] Build complete.
 echo      Folder: %STAGE%\
+echo      Layout: TikTokLiveRecorder.exe + README.txt + licenses\ + _internal\
 echo      Archive: %STAGE%.zip
 echo      Checksum: %STAGE%.zip.sha256
 echo If ffmpeg.exe was not bundled, recording conversion needs an external

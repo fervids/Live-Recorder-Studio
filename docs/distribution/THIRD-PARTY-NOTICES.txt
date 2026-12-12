@@ -1,0 +1,62 @@
+THIRD-PARTY NOTICES
+===================
+
+TikTok Live Recorder Studio includes the following third-party components.
+Full license texts supplied by the packages are kept next to their metadata
+under _internal\*.dist-info\licenses\, and the FFmpeg license is in this
+folder. Project links are provided for the remaining license texts.
+
+Runtime and packaging
+---------------------
+Python (PSF License)
+  https://www.python.org/
+
+PyInstaller bootloader (GPL-2.0-or-later with the PyInstaller bootloader
+exception)
+  https://pyinstaller.org/
+
+Microsoft Edge WebView2 SDK and WebView2Loader.dll (Microsoft software
+license terms)
+  https://learn.microsoft.com/microsoft-edge/webview2/
+
+pywebview (BSD-3-Clause)
+  https://pywebview.flowrl.com/
+
+pythonnet (MIT) and clr-loader (MIT)
+  https://pythonnet.github.io/
+
+Media and networking
+--------------------
+FFmpeg / ffprobe (GNU General Public License v3 or later)
+  https://ffmpeg.org/
+  The bundled license text is licenses\FFMPEG-LICENSE.txt.
+
+Telethon (MIT)
+  https://codeberg.org/Lonami/Telethon
+
+curl_cffi (MIT)
+  https://github.com/lexiforest/curl_cffi
+
+certifi (MPL-2.0)
+  https://github.com/certifi/python-certifi
+
+charset-normalizer (MIT)
+  https://github.com/jawah/charset_normalizer
+
+Requests (Apache-2.0), urllib3 (MIT) and idna (BSD-3-Clause)
+  https://requests.readthedocs.io/  https://urllib3.readthedocs.io/
+  https://github.com/kjd/idna
+
+distro (Apache-2.0)
+  https://github.com/python-distro/distro
+
+ffmpeg-python (Apache-2.0)
+  https://github.com/kkroening/ffmpeg-python
+
+Web player
+----------
+HLS.js (Apache-2.0), including the embedded es6-promise polyfill (MIT)
+  https://github.com/video-dev/hls.js/
+
+mpegts.js (Apache-2.0)
+  https://github.com/xqq/mpegts.js/
