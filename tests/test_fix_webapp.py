@@ -233,10 +233,12 @@ class SidecarCleanupTests(_ServerTestCase):
         sidecar.write_text("{}", encoding="utf-8")
         thumb = video.with_suffix(".jpg")
         thumb.write_bytes(b"jpg")
-        proxy = video.with_name(video.stem + ".scrub.mp4")
+        proxy = state_mod.scrub_proxy_path(video)
         proxy.write_bytes(b"proxy")
         tmp_proxy = video.with_name(video.stem + ".scrub.tmp.mp4")
         tmp_proxy.write_bytes(b"tmp")
+        legacy_proxy = video.with_name(video.stem + ".scrub.mp4")
+        legacy_proxy.write_bytes(b"old-proxy")
 
         status, _, _ = _request(
             self.port, "POST", "/api/recordings/delete",
@@ -248,6 +250,7 @@ class SidecarCleanupTests(_ServerTestCase):
         self.assertFalse(sidecar.exists())
         self.assertFalse(thumb.exists())
         self.assertFalse(proxy.exists())
+        self.assertFalse(legacy_proxy.exists())
         self.assertFalse(tmp_proxy.exists())
 
     def test_retention_removes_metadata_thumbnail_and_scrub_proxy(self):
@@ -263,7 +266,7 @@ class SidecarCleanupTests(_ServerTestCase):
                 )
                 thumb = video.with_suffix(".jpg")
                 thumb.write_bytes(b"jpg")
-                proxy = video.with_name(video.stem + ".scrub.mp4")
+                proxy = state_mod.scrub_proxy_path(video)
                 proxy.write_bytes(b"proxy")
                 old = time.time() - 10 * 86400
                 for item in (video, sidecar, thumb, proxy):
@@ -305,11 +308,12 @@ class SidecarCleanupTests(_ServerTestCase):
         for index in range(3):
             video = self.folder / f"TK_prune_{index}.mp4"
             video.write_bytes(b"mp4")
-            proxy = video.with_name(video.stem + ".scrub.mp4")
+            proxy = state_mod.scrub_proxy_path(video)
             proxy.write_bytes(b"x" * 600)
             # Oldest first; prune must delete in that order.
             os.utime(proxy, (now - 300 + index * 60, now - 300 + index * 60))
             proxies.append(proxy)
+        # A superseded legacy proxy: prune reclaims it along with evictions.
         orphan = self.folder / "TK_gone.scrub.mp4"
         orphan.write_bytes(b"x" * 600)
 

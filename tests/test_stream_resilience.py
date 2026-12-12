@@ -23,7 +23,9 @@ from tests._path import *  # noqa: F401,F403  (adds src/ to sys.path)
 import core.tiktok_api as api_mod
 import core.tiktok_recorder as cr
 from gui.recorder_service import RecordingJob, _reconnect_delay
+from gui.webapp import state as state_mod
 from gui.webapp import stream as stream_mod
+from gui.webapp.state import STATE
 from tests._path import ROOT
 
 
@@ -306,6 +308,62 @@ class PreviewReconnectTests(unittest.TestCase):
         raw = b"".join(written)
         self.assertEqual(raw.count(b"FLV\x01"), 1)
         self.assertEqual(tag_timestamps(raw), [1000, 1040, 1080, 1120])
+
+
+class ScrubProxyQualityTests(unittest.TestCase):
+    """Scrub previews must stay readable when zoomed, without losing the
+    all-intra property that makes per-frame seeking instant."""
+
+    def test_settings_are_near_native_and_versioned(self):
+        self.assertEqual(state_mod.SCRUB_PROXY_SUFFIX, ".scrub-v2.mp4")
+        self.assertEqual(state_mod.LEGACY_SCRUB_PROXY_SUFFIX, ".scrub.mp4")
+        self.assertEqual(state_mod.SCRUB_PROXY_PORTRAIT_WIDTH, 720)
+        self.assertEqual(state_mod.SCRUB_PROXY_LANDSCAPE_WIDTH, 1280)
+        self.assertLessEqual(state_mod.SCRUB_PROXY_CRF, 24)
+        self.assertEqual(state_mod.SCRUB_PROXY_PRESET, "veryfast")
+        video = Path("TK_creator_x.mp4")
+        proxy = state_mod.scrub_proxy_path(video)
+        self.assertEqual(proxy.name, "TK_creator_x.scrub-v2.mp4")
+        self.assertEqual(state_mod.scrub_proxy_source(proxy), video)
+
+    def test_build_uses_all_intra_high_quality_command(self):
+        import tempfile
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        folder = Path(tmp.name)
+        video = folder / "TK_creator_x.mp4"
+        video.write_bytes(b"x" * 8192)
+        legacy = video.with_name(video.stem + ".scrub.mp4")
+        legacy.write_bytes(b"old-blurry-proxy")
+
+        old_output_dir = STATE.settings.get("output_dir", "")
+        STATE.settings["output_dir"] = str(folder)
+        self.addCleanup(STATE.settings.__setitem__, "output_dir", old_output_dir)
+
+        captured = {}
+
+        def fake_run(cmd, *args, **kwargs):
+            captured["cmd"] = list(cmd)
+            Path(cmd[-1]).write_bytes(b"y" * 4096)
+            return SimpleNamespace(returncode=0, stderr=b"")
+
+        with patch.object(state_mod.subprocess, "run", side_effect=fake_run):
+            self.assertTrue(STATE.build_scrub_proxy(str(video)))
+
+        cmd = captured["cmd"]
+        joined = " ".join(cmd)
+        self.assertIn("min(1280,iw)", joined)
+        self.assertIn("min(720,iw)", joined)
+        self.assertIn("flags=lanczos", joined)
+        self.assertEqual(cmd[cmd.index("-preset") + 1], "veryfast")
+        self.assertEqual(cmd[cmd.index("-crf") + 1], "24")
+        # Every frame remains a keyframe: per-frame seeks stay instant.
+        self.assertEqual(cmd[cmd.index("-g") + 1], "1")
+        self.assertTrue(state_mod.scrub_proxy_path(video).exists())
+        self.assertTrue(state_mod.scrub_proxy_ready(video))
+        # The superseded blurry proxy is reclaimed during the build's prune.
+        self.assertFalse(legacy.exists())
 
 
 class MediaSessionPoolTests(unittest.TestCase):

@@ -12,7 +12,7 @@ from urllib.parse import quote
 
 from tests._path import *  # noqa: F401,F403
 from gui.webapp import server as server_mod
-from gui.webapp.state import STATE
+from gui.webapp.state import STATE, scrub_proxy_path
 
 
 class RecordingRangeTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class RecordingRangeTests(unittest.TestCase):
         return res, body
 
     def _write_proxy(self, payload=b"proxy-bytes" * 500):
-        proxy = self.file.with_name(self.file.stem + ".scrub.mp4")
+        proxy = scrub_proxy_path(self.file)
         proxy.write_bytes(payload)
         now = time.time()
         # The recording must not look newer than its cached proxy.
@@ -203,6 +203,8 @@ class RecordingRangeTests(unittest.TestCase):
 
     def test_scrub_proxy_is_hidden_from_the_recordings_list(self):
         self._write_proxy()
+        # Superseded 360p proxies must stay hidden too, not reappear as videos.
+        self.file.with_name(self.file.stem + ".scrub.mp4").write_bytes(b"old-proxy")
         data = self._json("/api/recordings")
         names = [item["name"] for item in data["recordings"]]
         self.assertEqual(names, [self.file.name])
