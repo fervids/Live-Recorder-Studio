@@ -326,6 +326,7 @@ class OutputPathTests(unittest.TestCase):
 
         plain = RecordingJob(username="creator")
         name = plain._build_output_path("bad user!")
+        self.addCleanup(lambda: Path(name).unlink(missing_ok=True))
         self.assertTrue(name.startswith("TK_baduser_"))
         self.assertEqual(Path(name).name, name)
 

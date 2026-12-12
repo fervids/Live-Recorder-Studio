@@ -248,11 +248,13 @@ class RecordingTests(unittest.TestCase):
     def test_output_path_rejects_traversal_and_filters_username(self):
         recorder = bare_recorder()
         name = recorder._build_output_path("the.whimsy_house")
+        self.addCleanup(lambda: Path(name).unlink(missing_ok=True))
         self.assertTrue(name.startswith("TK_the.whimsy_house_"))
         self.assertTrue(name.endswith("_flv.mp4"))
         self.assertEqual(Path(name).name, name)
 
         filtered = recorder._build_output_path("bad user!")
+        self.addCleanup(lambda: Path(filtered).unlink(missing_ok=True))
         self.assertTrue(Path(filtered).name.startswith("TK_baduser_"))
 
         for bad in ("../evil", "a/b", "a\\b", "..", ".", "", "x/../y"):

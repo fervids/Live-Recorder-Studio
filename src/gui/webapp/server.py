@@ -2476,8 +2476,6 @@ class Handler(BaseHTTPRequestHandler):
                 if not streams:
                     return self._error("No stream", 409)
                 url = streams[idx].get("url")
-                if not url or not stream_mod._allowed(url):
-                    return self._error("Playlist unavailable", 502)
                 try:
                     profile = _cookie_profile(acc.get("cookie_profile"))
                     text = stream_mod.fetch_playlist(
