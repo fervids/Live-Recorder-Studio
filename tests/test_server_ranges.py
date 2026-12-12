@@ -209,6 +209,18 @@ class RecordingRangeTests(unittest.TestCase):
         names = [item["name"] for item in data["recordings"]]
         self.assertEqual(names, [self.file.name])
 
+    def test_recordings_include_per_creator_subfolders(self):
+        sub = self.folder / "kaihsgs2"
+        sub.mkdir()
+        nested = sub / "TK_kaihsgs2_2026.12.12_10-48-56.mp4"
+        nested.write_bytes(b"x" * 4096)
+        # Proxies beside nested recordings stay hidden from the list.
+        (sub / "TK_kaihsgs2_2026.12.12_10-48-56.scrub-v2.mp4").write_bytes(b"p" * 4096)
+        data = self._json("/api/recordings")
+        paths = [item["path"] for item in data["recordings"]]
+        self.assertIn(str(nested), paths)
+        self.assertFalse(any("scrub" in p for p in paths))
+
     def _post(self, path, body, headers):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         conn.request("POST", path, body=body, headers=headers)

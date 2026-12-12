@@ -196,6 +196,19 @@ class RecordingContinuityTests(unittest.TestCase):
         self.assertEqual(job.stats.status, "done")
 
 
+class OutputLayoutTests(unittest.TestCase):
+    def test_gui_recording_path_uses_per_creator_folder(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            job = RecordingJob(username="creator", output_dir=folder)
+            path = Path(job._build_output_path("Creator.Jr"))
+            self.assertEqual(path.parent, Path(folder) / "Creator.Jr")
+            self.assertTrue(path.parent.is_dir())
+            self.assertTrue(path.name.startswith("TK_Creator.Jr_"))
+            self.assertTrue(path.name.endswith("_flv.mp4"))
+
+
 class AutomaticLifecycleTests(unittest.TestCase):
     """Automatic watching must not resurrect finished sessions as STARTING."""
 

@@ -690,7 +690,9 @@ class RecordingJob:
         stamp = time.strftime('%Y.%m.%d_%H-%M-%S', time.localtime())
         filename = f"TK_{user}_{stamp}_flv.mp4"
         if self.output_dir:
-            root = Path(self.output_dir)
+            # One folder per creator keeps the output tree browsable instead
+            # of one flat pile of TK_<user>_<date> files from every account.
+            root = Path(self.output_dir) / user
             root.mkdir(parents=True, exist_ok=True)
             path = root / filename
             # Two jobs started in the same second must never share a capture

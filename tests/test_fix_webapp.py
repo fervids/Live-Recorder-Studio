@@ -331,6 +331,21 @@ class SidecarCleanupTests(_ServerTestCase):
                 )
             self.assertTrue(proxies[2].exists())
 
+    def test_prune_reaches_per_creator_subfolders(self):
+        scratch_root = self.folder / "root2"
+        scratch_root.mkdir()
+        sub = self.folder / "nested_creator"
+        sub.mkdir()
+        orphan = sub / "TK_gone.scrub-v2.mp4"
+        orphan.write_bytes(b"x" * 100)
+        legacy = sub / "TK_gone.scrub.mp4"
+        legacy.write_bytes(b"x" * 100)
+        with patch.object(state_mod, "ROOT", scratch_root):
+            removed = server_mod.STATE.prune_scrub_proxies()
+        self.assertGreaterEqual(removed, 2)
+        self.assertFalse(orphan.exists())
+        self.assertFalse(legacy.exists())
+
 
 class ErrorLeakTests(_ServerTestCase):
     def test_patch_failure_is_generic(self):

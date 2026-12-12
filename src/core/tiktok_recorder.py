@@ -273,7 +273,8 @@ class TikTokRecorder:
             raise UnsafeUsernameError(f"Unsafe output filename: {filename!r}")
         assert Path(filename).name == filename  # never allow a directory component
         if self.output:
-            return str(Path(self.output) / filename)
+            # Same per-creator layout as the GUI recorder.
+            return str(Path(self.output) / safe_user / filename)
         return filename
 
     def start_recording(self, user, room_id, live_urls=None, api=None):

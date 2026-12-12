@@ -2591,14 +2591,25 @@ class AppState:
         removed = 0
         total = 0
         for base in bases:
+            # Proxies sit beside their recordings: per-creator subfolders in
+            # the output tree, flat next to legacy app-root recordings.
+            recursive = base == self.output_folder() and base != ROOT
             try:
-                proxies = list(base.glob(f"*{SCRUB_PROXY_SUFFIX}"))
+                proxies = list(
+                    base.rglob(f"*{SCRUB_PROXY_SUFFIX}")
+                    if recursive
+                    else base.glob(f"*{SCRUB_PROXY_SUFFIX}")
+                )
             except OSError:
                 continue
             # Superseded 360p proxies are never served again; reclaim their
             # space instead of leaving indefinite stale cache files behind.
             try:
-                legacy_proxies = list(base.glob(f"*{LEGACY_SCRUB_PROXY_SUFFIX}"))
+                legacy_proxies = list(
+                    base.rglob(f"*{LEGACY_SCRUB_PROXY_SUFFIX}")
+                    if recursive
+                    else base.glob(f"*{LEGACY_SCRUB_PROXY_SUFFIX}")
+                )
             except OSError:
                 legacy_proxies = []
             for legacy in legacy_proxies:
@@ -2758,13 +2769,20 @@ class AppState:
     def recordings(self) -> list[dict]:
         # Match output_folder()/safe_recording_path() so a "~" path resolves the
         # same way everywhere and recordings don't vanish from the UI.
+        # Recordings live in per-creator subfolders of the output folder, so
+        # discovery recurses there; the app-root legacy location stays flat.
         folder = self.output_folder()
         files: dict[str, dict] = {}
         for base in {folder, ROOT}:
             try:
                 if not base.exists():
                     continue
-                for p in base.glob("*.mp4"):
+                candidates = (
+                    base.rglob("*.mp4")
+                    if base == folder and base != ROOT
+                    else base.glob("*.mp4")
+                )
+                for p in candidates:
                     # Intermediates created by optimize/repair and the cached
                     # scrub proxy are not user recordings and must never be
                     # listed or deleted as such.
