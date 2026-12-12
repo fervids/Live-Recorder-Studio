@@ -901,12 +901,18 @@ class TikTokAPI:
         out.sort(key=lambda s: (s["format"] != "flv", -_safe_level(s.get("level"))))
         return out
 
-    def _room_info_payload(self, room_id: str) -> dict:
-        """Fetch the room/info payload once (the single source of live state)."""
+    def _room_info_payload(self, room_id: str, referer: str | None = None) -> dict:
+        """Fetch the room/info payload once (the single source of live state).
+
+        ``referer`` is the page a browser would be on when firing this XHR
+        (the creator's live page when known), so the fetch metadata matches
+        the navigation that precedes it instead of always claiming the root.
+        """
         bump("room_info")
         response = self._get_browser(
             f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}",
             KIND_XHR,
+            referer=referer,
         )
         try:
             return response.json()
@@ -974,7 +980,10 @@ class TikTokAPI:
         # A persistent WAF/rate-limit refusal is *not* a "not live" answer and
         # must not be reported as one.
         try:
-            payload = self._room_info_payload(room_id)
+            payload = self._room_info_payload(
+                room_id,
+                referer=f"{self.BASE_URL}/@{user}/live" if user else None,
+            )
         except RateLimitedError:
             raise
         except Exception:
@@ -1253,7 +1262,10 @@ class TikTokAPI:
         for endpoint, params in endpoints:
             response = None
             try:
-                response = self._get_browser(endpoint, KIND_XHR, params=params)
+                response = self._get_browser(
+                    endpoint, KIND_XHR, params=params,
+                    referer=f"{self.BASE_URL}/@{user}",
+                )
                 if response.status_code != StatusCode.OK:
                     continue
                 data = response.json()
@@ -1525,7 +1537,10 @@ class TikTokAPI:
         falls back to scraping the live page directly.
         """
         try:
-            data = self._room_info_payload(room_id)
+            data = self._room_info_payload(
+                room_id,
+                referer=f"{self.BASE_URL}/@{user}/live" if user else None,
+            )
         except Exception:
             data = {}
         if not isinstance(data, dict):

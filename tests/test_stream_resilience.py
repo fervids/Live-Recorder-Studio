@@ -555,6 +555,104 @@ class ScrubProxyQualityTests(unittest.TestCase):
         self.assertFalse(legacy.exists())
 
 
+class HumanRequestTests(unittest.TestCase):
+    """Requests should look like one browser session having a visit, not a
+    metronome of fresh connections with root referers."""
+
+    def _api(self):
+        from core.tiktok_api import TikTokAPI
+
+        api = TikTokAPI(proxy=None, cookies=None, use_tikrec=False)
+        self.addCleanup(api.close)
+        return api
+
+    def test_room_info_uses_live_page_referer(self):
+        api = self._api()
+        seen = {}
+        payload = {
+            "status_code": 0,
+            "data": {
+                "status": "2",
+                "stream_url": {"flv_pull_url": {"SD": "https://cdn.example/x.flv"}},
+            },
+        }
+
+        def fake_get(url, kind=None, *args, **kwargs):
+            seen["url"] = url
+            seen["referer"] = kwargs.get("referer")
+            return SimpleNamespace(status_code=200, headers={}, json=lambda: payload)
+
+        api._get_browser = fake_get
+        alive, _payload, _streams = api.resolve_stream("123", user="Creator")
+        self.assertTrue(alive)
+        self.assertIn("webcast/room/info", seen["url"])
+        self.assertEqual(seen["referer"], "https://www.tiktok.com/@Creator/live")
+
+    def test_room_lookup_uses_profile_referer(self):
+        api = self._api()
+        seen = {}
+
+        def fake_get(url, kind=None, *args, **kwargs):
+            seen["referer"] = kwargs.get("referer")
+            return SimpleNamespace(
+                status_code=200, headers={},
+                json=lambda: {"room": {"room_id": "456"}},
+            )
+
+        api._get_browser = fake_get
+        self.assertEqual(api._get_room_id_from_tiktok_api("Creator"), "456")
+        self.assertEqual(seen["referer"], "https://www.tiktok.com/@Creator")
+
+    def test_live_api_pool_reuses_until_discarded(self):
+        state_mod.close_live_api_pool()
+        self.addCleanup(state_mod.close_live_api_pool)
+        made = []
+
+        class FakeApi:
+            def __init__(self):
+                self.closed = False
+                made.append(self)
+
+            def close(self):
+                self.closed = True
+
+        key = ("proxy", "dev", (("sessionid", "x"),), True, 1, 2, 15.0)
+        first = state_mod._live_api_checkout(key, FakeApi)
+        state_mod._live_api_release(first)
+        again = state_mod._live_api_checkout(key, FakeApi)
+        self.assertIs(again, first)
+        self.assertEqual(len(made), 1)
+        state_mod._live_api_release(again, discard=True)
+        self.assertTrue(first.closed)
+        fresh = state_mod._live_api_checkout(key, FakeApi)
+        self.assertIsNot(fresh, first)
+        other = state_mod._live_api_checkout(("other-key",), FakeApi)
+        self.assertIsNot(other, fresh)
+        state_mod._live_api_release(fresh)
+        state_mod._live_api_release(other)
+
+    def test_new_live_api_session_warms_up_with_navigation(self):
+        from http_utils.fingerprint import KIND_NAV
+
+        warm_calls = []
+
+        class FakeTikTokAPI:
+            BASE_URL = "https://www.tiktok.com"
+
+            def __init__(self, **kwargs):
+                pass
+
+            def _get_browser(self, url, kind=None, *args, **kwargs):
+                warm_calls.append((url, kind))
+                return SimpleNamespace(close=lambda: None)
+
+        fetcher = state_mod._PacedLiveInfoFetcher(cookies={}, device_id="d")
+        with patch("core.tiktok_api.TikTokAPI", FakeTikTokAPI):
+            api = fetcher._create_api()
+        self.assertIsInstance(api, FakeTikTokAPI)
+        self.assertEqual(warm_calls, [("https://www.tiktok.com/foryou", KIND_NAV)])
+
+
 class MediaSessionPoolTests(unittest.TestCase):
     def setUp(self):
         stream_mod.close_sessions()

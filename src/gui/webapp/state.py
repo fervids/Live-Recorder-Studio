@@ -213,9 +213,125 @@ except ImportError:
     RequestPacer = None
 
 try:
-    from http_utils.fingerprint import BrowserProfile
+    from http_utils.fingerprint import KIND_NAV, BrowserProfile
 except ImportError:
+    KIND_NAV = "web_navigation"
     BrowserProfile = None
+
+
+# --- pooled live-info API clients -------------------------------------------
+# A browser keeps one tab/session alive across checks: same TLS connections,
+# same cookie jar (including server-rotated msToken), same device identity.
+# Creating a fresh TikTokAPI (new HttpClient, new TLS handshake, reseeded
+# cookies) for every check is the opposite of that. Live-info fetchers check
+# a client out of this small pool for one fetch and return it afterwards, so
+# sequential checks reuse a warm session while concurrent checks still never
+# share one client. The pool is keyed by proxy/device/cookies/settings, so a
+# cookie or pacer/settings change naturally checks out a different client.
+_LIVE_API_MAX_POOLED = 4
+_LIVE_API_FREE: dict[tuple, list] = {}
+_LIVE_API_INUSE: dict[int, tuple] = {}
+_LIVE_API_TEMP: dict[int, tuple] = {}
+_LIVE_API_COUNT = 0
+_LIVE_API_LOCK = threading.Lock()
+
+
+def _cookie_fingerprint(cookies) -> tuple:
+    if not cookies:
+        return ()
+    try:
+        return tuple(sorted((str(k), str(v)) for k, v in dict(cookies).items()))
+    except Exception:
+        pass
+    try:
+        return tuple(sorted((str(c.name), str(c.value)) for c in cookies))
+    except Exception:
+        return ()
+
+
+def _close_live_api(api) -> None:
+    close = getattr(api, "close", None)
+    if callable(close):
+        try:
+            close()
+            return
+        except Exception:
+            pass
+    shutdown = getattr(api, "shutdown", None)
+    if callable(shutdown):
+        try:
+            shutdown()
+        except Exception:
+            pass
+
+
+def _live_api_checkout(key, factory):
+    """Check out a pooled live-info API client for ``key`` (pair with release)."""
+    global _LIVE_API_COUNT
+    with _LIVE_API_LOCK:
+        free = _LIVE_API_FREE.get(key)
+        if free:
+            api = free.pop()
+            if not free:
+                del _LIVE_API_FREE[key]
+            _LIVE_API_INUSE[id(api)] = (key, api)
+            return api
+    # Build outside the lock: client construction may probe a proxy (slow),
+    # and only the registration needs to be atomic.
+    api = factory()
+    with _LIVE_API_LOCK:
+        if _LIVE_API_COUNT < _LIVE_API_MAX_POOLED:
+            _LIVE_API_COUNT += 1
+            _LIVE_API_INUSE[id(api)] = (key, api)
+        else:
+            _LIVE_API_TEMP[id(api)] = (key, api)
+    return api
+
+
+def _live_api_release(api, discard: bool = False) -> None:
+    """Return a checked-out live-info API client to the pool (or close it)."""
+    global _LIVE_API_COUNT
+    if api is None:
+        return
+    close_it = False
+    with _LIVE_API_LOCK:
+        entry = _LIVE_API_INUSE.pop(id(api), None)
+        if entry is not None:
+            key, pooled = entry
+            if pooled is not api:
+                return
+            if discard:
+                _LIVE_API_COUNT = max(0, _LIVE_API_COUNT - 1)
+                close_it = True
+            else:
+                _LIVE_API_FREE.setdefault(key, []).append(api)
+        else:
+            temp = _LIVE_API_TEMP.pop(id(api), None)
+            if temp is None:
+                return
+            _key, temp_api = temp
+            if temp_api is not api:
+                return
+            close_it = True
+    if close_it:
+        _close_live_api(api)
+
+
+def close_live_api_pool() -> None:
+    """Close every pooled/temporary live-info API client (app shutdown)."""
+    global _LIVE_API_COUNT
+    with _LIVE_API_LOCK:
+        apis = []
+        for pooled in _LIVE_API_FREE.values():
+            apis.extend(pooled)
+        apis.extend(api for _key, api in _LIVE_API_INUSE.values())
+        apis.extend(api for _key, api in _LIVE_API_TEMP.values())
+        _LIVE_API_FREE.clear()
+        _LIVE_API_INUSE.clear()
+        _LIVE_API_TEMP.clear()
+        _LIVE_API_COUNT = 0
+    for api in apis:
+        _close_live_api(api)
 
 
 class _PacedLiveInfoFetcher(LiveInfoFetcher):
@@ -227,7 +343,18 @@ class _PacedLiveInfoFetcher(LiveInfoFetcher):
         self._shared_pacing = pacing
         self._default_timeout = default_timeout
 
-    def _api(self):
+    def _pool_key(self) -> tuple:
+        return (
+            self.proxy or "",
+            str(self.device_id or ""),
+            _cookie_fingerprint(self.cookies),
+            bool(self.use_tikrec),
+            id(self._shared_profile),
+            id(self._shared_pacing),
+            self._default_timeout,
+        )
+
+    def _create_api(self):
         from core.tiktok_api import TikTokAPI
 
         kwargs = dict(
@@ -244,9 +371,31 @@ class _PacedLiveInfoFetcher(LiveInfoFetcher):
         if self._default_timeout is not None:
             extras["default_timeout"] = self._default_timeout
         try:
-            return TikTokAPI(**kwargs, **extras)
+            api = TikTokAPI(**kwargs, **extras)
         except TypeError:
-            return TikTokAPI(**kwargs)
+            api = TikTokAPI(**kwargs)
+        # Warm the fresh session like a browser landing on TikTok: one
+        # navigation first (seeds scoped cookies/msToken coherently), then the
+        # XHRs that follow look like they belong to that visit. Pooled reuse
+        # means this costs one paced request per session, not per check.
+        warm = getattr(api, "_get_browser", None)
+        if callable(warm):
+            try:
+                # retry=False: a challenged landing page must never stall the
+                # real check behind a backoff sleep; best-effort only.
+                response = warm(f"{api.BASE_URL}/foryou", KIND_NAV, retry=False)
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+            except Exception:
+                pass
+        return api
+
+    def _api(self):
+        return _live_api_checkout(self._pool_key(), self._create_api)
+
+    def _release_api(self, api) -> None:
+        _live_api_release(api)
 
 
 ROOT = _ROOT
@@ -899,13 +1048,12 @@ class AppState:
             delay = base + random.uniform(0, 10)
         delay = max(65.0, delay)
         if auto:
-            # Auto-record accounts must be checked often enough to catch a
-            # go-live promptly. Offline backoff still applies up to the cap,
-            # but the cap is the detection interval, never the longer
-            # poll_interval. This is independent of the manual poll setting.
-            cap = min(_AUTO_DETECT_INTERVAL_S, self._max_detect_delay())
-            delay = min(delay, cap)
-            delay = max(_AUTO_DETECT_INTERVAL_S, delay)
+            # Auto-record accounts still poll on a jittered cadence inside
+            # [60s floor, max_detect_delay cap]: forcing exactly 60.0s made
+            # every auto account check on a metronome. The cap keeps go-live
+            # detection bounded; the jitter makes the cadence human.
+            cap = max(_AUTO_DETECT_INTERVAL_S, self._max_detect_delay())
+            delay = min(max(delay, _AUTO_DETECT_INTERVAL_S), cap)
         return delay
 
     # ------------------------------------------------------------- persistence
@@ -3021,6 +3169,10 @@ class AppState:
             from gui.webapp.stream import close_sessions as _close_media_sessions
 
             _close_media_sessions()
+        except Exception:
+            pass
+        try:
+            close_live_api_pool()
         except Exception:
             pass
         try:
