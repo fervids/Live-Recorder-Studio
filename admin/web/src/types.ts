@@ -89,4 +89,25 @@ export interface HealthDiag {
   newest_event_at: number | null;
 }
 
+export interface DistributionRow {
+  value: string;
+  installs: number;
+  share: number;
+}
+
+export interface CreatorRow {
+  username: string;
+  installs_tracking: number;
+  recordings_completed: number;
+}
+
+export interface Insights {
+  generated_at: number;
+  fleet: { total: number; with_snapshot: number; coverage: number; latest_snapshot_at: number | null };
+  averages: Record<string, number | null>;
+  distributions: Record<string, DistributionRow[]>;
+  recordings: { failover_pct: number | null; cdn_index_avg: number | null };
+  top_creators: CreatorRow[];
+}
+
 export type RangeName = "24h" | "7d" | "30d";

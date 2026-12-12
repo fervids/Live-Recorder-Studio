@@ -47,6 +47,33 @@ export interface ValidEvent {
   account_count: number | null;
   error_kind: string | null;
   error_stage: string | null;
+  cdn_index: number | null;
+  cdn_count: number | null;
+  username: string | null;
+  snapshot: Record<string, number | string | string[]> | null;
+}
+
+export interface CreatorRow {
+  username: string;
+  installs_tracking: number;
+  recordings_completed: number;
+}
+
+export interface DistributionRow {
+  value: string;
+  installs: number;
+  share: number;
+}
+
+export interface Insights {
+  generated_at: number;
+  fleet: { total: number; with_snapshot: number; coverage: number; latest_snapshot_at: number | null };
+  /** Mean of each numeric snapshot field across installs reporting it. */
+  averages: Record<string, number | null>;
+  /** Install-count distributions of categorical snapshot fields. */
+  distributions: Record<string, DistributionRow[]>;
+  recordings: { failover_pct: number | null; cdn_index_avg: number | null };
+  top_creators: CreatorRow[];
 }
 
 export interface Overview {
@@ -140,6 +167,7 @@ export interface Store {
   errorsGrouped(since: number, limit?: number): Promise<ErrorGroupRow[]>;
   feed(limit: number): Promise<FeedRow[]>;
   installations(limit: number, offset: number): Promise<{ rows: InstallationRow[]; total: number }>;
+  insights(now: number): Promise<Insights>;
   health(now: number): Promise<HealthDiag>;
   prune(eventOlderThan: number, rateOlderThan: number): Promise<{ eventsDeleted: number; rateDeleted: number }>;
 }

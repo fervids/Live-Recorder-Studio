@@ -9,6 +9,7 @@ from unittest.mock import patch
 from tests._path import ROOT, SRC  # noqa: F401
 
 from gui.webapp.telemetry import (
+    HEARTBEAT_INTERVAL_S,
     MAX_QUEUE_EVENTS,
     TelemetryClient,
     classify_error,
@@ -72,10 +73,11 @@ class TelemetryClientTests(unittest.TestCase):
     def test_events_are_allowlisted_and_never_carry_user_data(self):
         transport = FakeTransport()
         client = make_client(self.tmp.name, transport)
-        # Even if a caller mistakenly passes sensitive fields, they are dropped.
+        # Tracked creator usernames are collected (handles only); every other
+        # sensitive field is dropped even if a caller mistakenly passes it.
         client.track(
             "recording_started",
-            username="alice_secret",
+            username="@Alice_Secret",
             url="https://www.tiktok.com/@alice_secret/live",
             filename="alice_secret-2024.mp4",
             cookie="sessionid=abc",
@@ -85,16 +87,38 @@ class TelemetryClientTests(unittest.TestCase):
         client.track("app_error", error_kind="network", error_stage="recording", message="alice_secret failed")
         self.assertEqual(client.flush_sync(), 2)
         blob = json.dumps(transport.events)
-        for forbidden in ("alice_secret", "tiktok.com", ".mp4", "sessionid"):
+        for forbidden in ("tiktok.com", ".mp4", "sessionid"):
             self.assertNotIn(forbidden, blob)
         started = transport.events[0]
+        self.assertEqual(started["username"], "alice_secret")
         self.assertEqual(
             set(started),
             {
                 "event_id", "install_id", "session_id", "type", "ts",
-                "app_version", "os", "arch", "automatic", "account_count",
+                "app_version", "os", "arch", "automatic", "account_count", "username",
             },
         )
+        # Free-text messages are never sent on error events either.
+        self.assertNotIn("message", transport.events[1])
+
+    def test_snapshot_tracked_usernames_filtered_and_deduped(self):
+        transport = FakeTransport()
+        client = make_client(self.tmp.name, transport)
+        client.heartbeat(snapshot={
+            "tracked_usernames": ["@Alice", "bob_1", "bad name!", "alice", "x" * 80],
+            "poll_interval_sec": 90,
+            "proxy": "http://user:pass@host:8080",
+            "accounts_tracked": 2,
+        })
+        client.flush_sync()
+        snap = transport.events[0]["snapshot"]
+        self.assertEqual(snap["tracked_usernames"], ["alice", "bob_1"])
+        self.assertEqual(snap["poll_interval_sec"], 90)
+        self.assertNotIn("proxy", snap)
+        self.assertNotIn("pass@host", json.dumps(snap))
+
+    def test_heartbeat_interval_is_five_minutes(self):
+        self.assertEqual(HEARTBEAT_INTERVAL_S, 300.0)
 
     def test_error_classification_returns_coarse_kind_only(self):
         kind, stage = classify_error(
@@ -229,6 +253,19 @@ class TelemetryStateIntegrationTests(unittest.TestCase):
         self.addCleanup(self.db_patcher.stop)
         self.app = state_mod.AppState()
         self.addCleanup(self.app.shutdown)
+
+    def test_snapshot_includes_tracked_usernames_and_no_secrets(self):
+        self.app.add_account("alice")
+        self.app.add_account("bob_1")
+        self.app.settings["proxy"] = "http://user:hunter2@proxy.example:8080"
+        self.app.settings["webhook_url"] = "https://discord.example/secret-webhook"
+        snap = self.app._telemetry_snapshot()
+        self.assertEqual(sorted(snap["tracked_usernames"]), ["alice", "bob_1"])
+        blob = json.dumps(snap)
+        self.assertNotIn("hunter2", blob)
+        self.assertNotIn("secret-webhook", blob)
+        self.assertNotIn("proxy", snap)
+        self.assertNotIn("webhook_url", snap)
 
     def test_defaults_include_telemetry_opt_out(self):
         self.assertIn("telemetry_enabled", state_mod.DEFAULT_SETTINGS)

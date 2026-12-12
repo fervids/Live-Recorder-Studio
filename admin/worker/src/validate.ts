@@ -57,6 +57,10 @@ export const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "account_count",
   "error_kind",
   "error_stage",
+  "cdn_index",
+  "cdn_count",
+  "snapshot",
+  "username",
 ]);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -70,7 +74,115 @@ const NUMERIC_BOUNDS: Record<string, [number, number]> = {
   file_size_mb: [0, 1024 * 1024],
   concurrent_recordings: [0, 64],
   account_count: [0, 100000],
+  cdn_index: [0, 64],
+  cdn_count: [0, 64],
 };
+
+// Heartbeat snapshot allowlist (mirrors telemetry.py SNAPSHOT_*).
+export const SNAPSHOT_NUMERIC_BOUNDS: Record<string, [number, number]> = {
+  poll_interval_sec: [0, 86400],
+  max_concurrent_setting: [0, 64],
+  check_concurrency_setting: [0, 64],
+  grid_max_tiles_setting: [0, 64],
+  retention_days_setting: [0, 36500],
+  min_free_gb_setting: [0, 100000],
+  auto_record_enabled: [0, 1],
+  rate_saver_enabled: [0, 1],
+  update_check_enabled: [0, 1],
+  use_tikrec_enabled: [0, 1],
+  ffmpeg_available: [0, 1],
+  accounts_tracked: [0, 100000],
+  accounts_live_now: [0, 100000],
+  accounts_recording_now: [0, 100000],
+  accounts_auto_record: [0, 100000],
+  cookie_profile_count: [0, 10000],
+  recordings_local_count: [0, 1000000],
+  recordings_local_size_mb: [0, 104857600],
+  output_free_gb: [0, 1048576],
+  local_total_sessions: [0, 10000000],
+  local_total_recording_seconds: [0, 1000000000],
+  session_recordings_completed: [0, 1000000],
+  session_recordings_failed: [0, 1000000],
+  session_errors: [0, 1000000],
+  checks_full_total: [0, 10000000],
+  checks_skipped_total: [0, 10000000],
+  rate_limit_hits_total: [0, 10000000],
+  p95_latency_ms: [0, 3600000],
+};
+export const SNAPSHOT_ENUM_FIELDS = new Set([
+  "encoder_setting",
+  "preview_quality",
+  "theme",
+  "fingerprint_profile",
+  "os_release",
+  "python_version",
+  "locale_primary",
+]);
+const SNAPSHOT_TOKEN_RE = /^[a-z0-9_-]{1,32}$/;
+const SNAPSHOT_VERSION_RE = /^[0-9][0-9.]{0,15}$/;
+const SNAPSHOT_LOCALE_RE = /^[a-z]{2,3}$/;
+
+export type SnapshotMap = Record<string, number | string | string[]>;
+
+const USERNAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+export function normalizeUsername(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const name = value.trim().replace(/^@+/, "").toLowerCase();
+  if (!name || !USERNAME_RE.test(name) || !name.replace(/[._-]/g, "")) return null;
+  return name;
+}
+
+export function validateSnapshot(
+  raw: unknown,
+): { ok: true; snapshot: SnapshotMap | null } | { ok: false; error: string } {
+  if (raw === undefined || raw === null) return { ok: true, snapshot: null };
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "snapshot must be an object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  const keys = Object.keys(obj);
+  if (keys.length > 40) return { ok: false, error: "snapshot has too many fields" };
+  const clean: SnapshotMap = {};
+  for (const key of keys) {
+    const value = obj[key];
+    if (key === "tracked_usernames") {
+      if (!Array.isArray(value) || value.length > 200) {
+        return { ok: false, error: "snapshot.tracked_usernames must be an array of at most 200 handles" };
+      }
+      const names: string[] = [];
+      for (const entry of value) {
+        const name = normalizeUsername(entry);
+        if (!name) return { ok: false, error: "snapshot.tracked_usernames contains an invalid handle" };
+        if (!names.includes(name)) names.push(name);
+      }
+      if (names.length) clean[key] = names;
+      continue;
+    }
+    const bounds = SNAPSHOT_NUMERIC_BOUNDS[key];
+    if (bounds) {
+      if (typeof value !== "number" || !Number.isFinite(value) || value < bounds[0] || value > bounds[1]) {
+        return { ok: false, error: `snapshot.${key} out of range` };
+      }
+      clean[key] = value;
+      continue;
+    }
+    if (SNAPSHOT_ENUM_FIELDS.has(key)) {
+      if (typeof value !== "string") return { ok: false, error: `snapshot.${key} must be a string` };
+      const ok =
+        key === "python_version"
+          ? SNAPSHOT_VERSION_RE.test(value)
+          : key === "locale_primary"
+            ? SNAPSHOT_LOCALE_RE.test(value)
+            : SNAPSHOT_TOKEN_RE.test(value);
+      if (!ok) return { ok: false, error: `snapshot.${key} is malformed` };
+      clean[key] = value;
+      continue;
+    }
+    return { ok: false, error: `snapshot field not allowed: ${key}` };
+  }
+  return { ok: true, snapshot: Object.keys(clean).length ? clean : null };
+}
 
 export const MAX_BATCH_EVENTS = 50;
 export const MAX_BODY_BYTES = 64 * 1024;
@@ -174,6 +286,15 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
     errorStage = errorStage ?? (obj.type === "recording_failed" ? "recording" : "app");
   }
 
+  const snapshotResult = validateSnapshot(obj.snapshot);
+  if (!snapshotResult.ok) return { ok: false, error: snapshotResult.error };
+
+  let username: string | null = null;
+  if (obj.username !== undefined && obj.username !== null) {
+    username = normalizeUsername(obj.username);
+    if (!username) return { ok: false, error: "username is malformed" };
+  }
+
   return {
     ok: true,
     event: {
@@ -194,6 +315,10 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
       account_count: numbers.account_count ?? null,
       error_kind: errorKind,
       error_stage: errorStage,
+      cdn_index: numbers.cdn_index ?? null,
+      cdn_count: numbers.cdn_count ?? null,
+      username,
+      snapshot: snapshotResult.snapshot,
     },
   };
 }

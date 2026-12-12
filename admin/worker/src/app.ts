@@ -314,6 +314,8 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
         }
         case "/api/admin/feed":
           return jsonResponse({ feed: await store.feed(parseLimit(url, 50, 200)) }, 200, cors);
+        case "/api/admin/insights":
+          return jsonResponse(await store.insights(nowS), 200, cors);
         case "/api/admin/installations": {
           const limit = parseLimit(url, 25, 100);
           const offsetRaw = Number.parseInt(url.searchParams.get("offset") ?? "", 10);

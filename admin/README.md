@@ -20,11 +20,12 @@ side, re-validated in `worker/src/validate.ts`):
 
 | Sent | Never sent |
 |---|---|
-| random `install_id` / `session_id` UUIDs, event UUID | TikTok usernames, display names |
+| random `install_id` / `session_id` UUIDs, event UUID | display names, bios, follower counts |
 | event type (`app_started`, `heartbeat`, `recording_started/completed/failed`, `app_error`, `app_shutdown`) | stream/profile URLs, room IDs |
 | app version, OS, CPU arch | recording filenames or paths |
 | durations: session, recording seconds, file size (MB) | cookie values, credentials, tokens |
 | counts: tracked-account count, concurrent recordings, auto/manual | account notes/tags, messages, video content |
+| tracked creator usernames (handles) + per-recording creator | stream URLs, room IDs, filenames, cookies (see below) |
 | coarse error kind + stage (e.g. `ffmpeg_missing` / `recording`) | raw error text, raw IP addresses |
 
 Raw IPs are never stored. For rate limiting the Worker stores
