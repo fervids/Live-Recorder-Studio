@@ -30,15 +30,16 @@ It's a one-person project, so things get added when I have time and bug reports 
 
 ## What it does
 
-- Preview a live before recording (low latency, portrait player, multiview grid)
+- Preview a live before recording (low latency, portrait player, multiview grid, HLS playlist rewriting through the local proxy)
 - Auto-record tracked creators when they go live (~60 s detection window, per-account toggles)
-- Record several streams at once, up to a limit you set
+- Record several streams at once, up to a limit you set — into per-creator folders that keep themselves organized
 - Built-in one-click cookie helper so live detection works reliably
-- Handles reconnects and timestamp jumps while recording, so you don't get a frozen "six hour" video
-- Trim clips without touching the original file
-- Tracks viewers, sessions and recording time
+- Handles reconnects, timestamp jumps, and 250 ms network blips while recording, so you don't get a frozen "six hour" video or visible gaps
+- Frame-by-frame scrubbing with a proxy-backed, near-native-quality preview; trim clips without touching the original file
+- Tracks viewers, sessions and recording time; account avatars cached so the Accounts page renders instantly
+- All outbound requests behave like one coherent human browser session
 - Your recordings, accounts and cookies stay on your PC. The built-in server only listens on `127.0.0.1`
-- Optional anonymous telemetry (on by default, one checkbox to turn off — see [Privacy](#privacy))
+- Anonymous telemetry (on by default, one checkbox to turn off — see [Privacy](#privacy)) feeding a private monitoring dashboard, so breakage gets spotted from real installs instead of waiting for bug reports
 - Shows a small "New update" notice when a newer release exists
 
 It opens in its own window like any other app. No browser tab.
@@ -317,6 +318,9 @@ Tests (from the repo root):
 **Preview pipeline:** the preview plays the CDN rendition directly in WebView2 using HLS/mpegts.js. Recording writes the stream to disk and normalizes timestamps before FFmpeg converts to MP4. If no encoder is available only conversion breaks, preview keeps working.
 
 ## Changelog
+
+**7.9.0** (current)
+- **The Watchtower release.** Live Recorder Studio grows eyes: opted-in installs send anonymous telemetry (5-minute heartbeat snapshots, recording outcomes, tracked creator handles — allowlisted fields only, never URLs, filenames, cookies or content) to a private Cloudflare dashboard, so crashes, failed recordings and broken updates show up in minutes instead of waiting for bug reports. Plus the merged testing-branch haul: proxy-backed frame-by-frame scrubbing at near-native quality, per-creator recording folders, stream-blip resilience with exponential reconnect backoff and CDN refresh, phantom-STARTING fixes, cached account avatars, HLS playlist rewriting with proxy fallback, one-coherent-human-session outbound requests, and a tidier portable layout. Includes everything from 7.8.1. Read the full [v7.9.0 release notes](docs/releases/v7.9.0.md).
 
 **7.8.1**
 - **Build reliability.** Explicitly selected encoders no longer make health checks fail on machines without runnable FFmpeg, and Telegram session copying/cleanup handles real on-disk sources and partial artifacts reliably. Read the full [v7.8.1 release notes](docs/releases/v7.8.1.md).
