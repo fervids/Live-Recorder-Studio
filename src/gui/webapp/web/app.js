@@ -3995,6 +3995,12 @@ async function saveSettings(savedMessage = "Settings saved") {
 }
 
 /* ----------------------------------------------------------------- engine */
+// Rolling activity history for the sidebar bars: heights come from real
+// signals (recording byte throughput + live viewer totals on each SSE
+// tick), the CSS transition animates between samples. Idle settles low.
+const engineHistory = [22, 30, 24, 34, 26, 30, 22, 28];
+let engineLastBytes = null;
+
 function renderEngine() {
   const live = state.accounts.filter((a) => a.live).length;
   const rec = state.accounts.filter((a) => isRecording(a)).length;
@@ -4002,6 +4008,29 @@ function renderEngine() {
   $("#engineMeta").textContent = `${rec} recording · ${live} live`;
   $("#engineDot").className = "dot " + (rec ? "live" : live ? "ok" : "");
   $(".engine-card").classList.toggle("on", rec > 0 || live > 0);
+
+  let bytes = 0;
+  let viewers = 0;
+  state.accounts.forEach((a) => {
+    if (isRecording(a)) bytes += Number(a.bytes) || 0;
+    else if (a.live) viewers += Number(a.viewers) || 0;
+  });
+  const delta = engineLastBytes == null ? 0 : Math.max(0, bytes - engineLastBytes);
+  engineLastBytes = bytes;
+  let level = 20;
+  if (rec > 0 || live > 0) {
+    level = Math.min(
+      96,
+      36 + rec * 14 + live * 5
+        + Math.min(28, delta / 6000)
+        + Math.min(14, viewers / 100),
+    );
+  }
+  engineHistory.push(level);
+  engineHistory.shift();
+  $$(".engine-bars i").forEach((bar, i) => {
+    bar.style.height = `${Math.round(engineHistory[i] ?? 24)}%`;
+  });
 }
 
 /* ------------------------------------------------------------------ render */
@@ -4148,7 +4177,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.2";
+    $("#version").textContent = data.version || "7.9.3";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {

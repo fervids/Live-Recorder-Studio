@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.2** (current)
+**7.9.3** (current)
+- The sidebar engine bars now follow recording throughput and live viewer counts, animating between samples and cycling through the spectrum while something is recording or being watched. The main window also lost its glassy and shadowed chrome: the top bar is solid, cards are flat, controls share one corner radius, and the empty-state and banner icons sit plainly in the text color. Nothing moved; navigation and controls stay where they were. Read the full [v7.9.3 release notes](docs/releases/v7.9.3.md).
+
+**7.9.2**
 - **Abrupt-end recordings and delete fixes.** When a creator ends their live abruptly, the CDN drops the stream URL (HTTP 404 on reconnect) — those recordings now finish and convert to MP4 instead of being stranded as unlisted `.flv` files; HTTP 403/429/5xx rotate CDNs and still convert whatever was captured if every candidate fails. Recording delete is reliable: transient Windows file locks (stalled thumbnail streams) are retried server-side, thumbnails are aborted before deleting, and bulk delete reports honest per-file results instead of clearing your selection and claiming success when nothing was deleted. Telemetry errors now carry a short detail code (exception type, HTTP/OS/curl error numbers — never raw message text), so the admin dashboard shows e.g. "file in use · winerror 32" instead of "other". The admin dashboard itself was restyled flatter and quieter. Read the full [v7.9.2 release notes](docs/releases/v7.9.2.md).
 
 **7.9.1**

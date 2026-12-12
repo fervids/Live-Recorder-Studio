@@ -16,6 +16,8 @@ build/
 .ruff_cache/
 .coverage
 htmlcov/
+.unslop-anything/
+.unslopovich/
 
 # Local data (runtime state and credentials — never commit these)
 gui_state.json

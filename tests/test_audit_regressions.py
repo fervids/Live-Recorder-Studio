@@ -645,6 +645,30 @@ class FrontendAuditTests(unittest.TestCase):
         self.assertNotIn("state.selectedRecordings.clear()", bulk)
         self.assertNotIn("Selected recordings deleted", bulk)
 
+    def test_engine_bars_are_live_rgb_not_static_fixtures(self):
+        # The sidebar bars used to be fixed nth-child heights with a flat
+        # accent color. They must be driven by renderEngine() samples and
+        # only take the RGB hue-cycle treatment while the engine is active.
+        js = _asset("app.js")
+        css = _asset("styles.css")
+        self.assertIn("engineHistory.push(level)", js)
+        self.assertIn('bar.style.height', js)
+        self.assertIn("@keyframes engine-hue-cycle", css)
+        self.assertIn(".engine-card.on .engine-bars i:nth-child(1)", css)
+        self.assertNotIn(".engine-bars i:nth-child(2) { height:", css)
+        self.assertNotIn(".engine-bars i:nth-child(6) { height:", css)
+
+    def test_main_ui_uses_one_flat_token_system(self):
+        # Taste-system pass: flat opaque chrome (no topbar blur, no brand
+        # gradient, no card shadow token) and one control radius token
+        # instead of ad-hoc 9px corners scattered across components.
+        css = _asset("styles.css")
+        self.assertNotIn("backdrop-filter: blur(8px)", css)
+        self.assertNotIn("linear-gradient(145deg", css)
+        self.assertNotIn("--shadow:", css)
+        self.assertNotIn("border-radius: 9px", css)
+        self.assertIn("background: var(--bg-soft);", css)
+
     def test_queued_trim_token_is_polled_and_stale_token_rejected(self):
         js = _asset("app.js")
         for hook in (

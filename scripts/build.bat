@@ -38,7 +38,7 @@ if exist "%VERSION_FILE%" del /q "%VERSION_FILE%" >nul 2>nul
 %PY% -c "import tomllib,pathlib;pathlib.Path(r'%VERSION_FILE%').write_text(tomllib.load(open('pyproject.toml','rb'))['project']['version'])" >nul 2>nul
 if exist "%VERSION_FILE%" set /p APP_VERSION=<"%VERSION_FILE%"
 if exist "%VERSION_FILE%" del /q "%VERSION_FILE%" >nul 2>nul
-if not defined APP_VERSION set "APP_VERSION=7.9.2"
+if not defined APP_VERSION set "APP_VERSION=7.9.3"
 
 rem --- test builds say so in the app --------------------------------------
 rem A build made from the "testing" branch is a test build: CI ships those as
