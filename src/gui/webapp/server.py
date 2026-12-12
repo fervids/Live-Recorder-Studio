@@ -32,6 +32,8 @@ from gui.webapp.state import (
     update_cookie_profile,
     delete_cookie_profile,
     unlink_recording_sidecars,
+    scrub_proxy_path,
+    scrub_proxy_ready,
 )
 from gui.webapp import stream as stream_mod
 from gui.webapp.updater import UPDATER
@@ -811,19 +813,27 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._check_host()
             parsed = urlparse(self.path)
-            if parsed.path != "/api/recordings/file":
+            if parsed.path not in (
+                "/api/recordings/file",
+                "/api/recordings/scrub-proxy",
+            ):
                 return self._error("Not found", 404)
             recording = STATE.safe_recording_path(
                 parse_qs(parsed.query).get("path", [""])[0], must_exist=True
             )
             if not recording or recording.suffix.lower() != ".mp4":
                 return self._error("File not found", 404)
+            target = recording
+            if parsed.path == "/api/recordings/scrub-proxy":
+                target = scrub_proxy_path(recording)
+                if target.is_symlink() or not scrub_proxy_ready(recording, target):
+                    return self._error("Smooth scrub preview is not ready", 404)
             try:
-                size = recording.stat().st_size
+                size = target.stat().st_size
             except OSError:
                 return self._error("Unable to read recording", 500)
-            ctype = mimetypes.guess_type(str(recording))[0] or "video/mp4"
-            return self._serve_file_range(recording, size, ctype)
+            ctype = mimetypes.guess_type(str(target))[0] or "video/mp4"
+            return self._serve_file_range(target, size, ctype)
         except _RequestError as e:
             self.close_connection = True
             return self._error(e.message, e.code)
@@ -894,6 +904,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not recording:
                     return self._error("File not found", 404)
                 return self._json(STATE.recording_metadata(recording))
+            if path == "/api/recordings/scrub-proxy":
+                recording = STATE.safe_recording_path(
+                    qs.get("path", [""])[0], must_exist=True
+                )
+                if not recording or recording.suffix.lower() != ".mp4":
+                    return self._error("File not found", 404)
+                proxy = scrub_proxy_path(recording)
+                if proxy.is_symlink() or not scrub_proxy_ready(recording, proxy):
+                    return self._error("Smooth scrub preview is not ready", 404)
+                try:
+                    size = proxy.stat().st_size
+                except OSError:
+                    return self._error("Unable to read scrub preview", 500)
+                return self._serve_file_range(proxy, size, "video/mp4")
             if path == "/api/video/job":
                 job_id = qs.get("id", [""])[0]
                 job = JOBS.get(job_id) if JOBS and job_id else None
@@ -1198,6 +1222,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/maintenance/retention":
                 return self._json({"deleted": STATE.cleanup_retention()})
+            if path == "/api/recordings/scrub-proxy":
+                data = self._body()
+                p = STATE.safe_recording_path(data.get("path", ""), must_exist=True)
+                if not p or p.suffix.lower() != ".mp4":
+                    return self._error("File not found", 404)
+                proxy = scrub_proxy_path(p)
+                if not proxy.is_symlink() and scrub_proxy_ready(p, proxy):
+                    return self._json({"ready": True})
+                try:
+                    st = p.stat()
+                    key = f"scrub-proxy:{p}|{st.st_mtime_ns}|{st.st_size}"
+                except OSError:
+                    return self._error("File not found", 404)
+
+                def _prepare_proxy():
+                    ready = bool(STATE.build_scrub_proxy(str(p)))
+                    return {
+                        "ready": ready,
+                        "error": None if ready else "Could not prepare scrub preview",
+                        "status": "done" if ready else "error",
+                    }
+
+                status, token, created = _heavy_submit(key, _prepare_proxy)
+                return self._json(
+                    {"ready": False, "job": token, "status": status["status"]},
+                    202,
+                )
             if path == "/api/recordings/optimize":
                 data = self._body()
                 p = STATE.safe_recording_path(data.get("path", ""), must_exist=True)

@@ -226,13 +226,17 @@ class SettingsPutTests(_ServerTestCase):
 
 
 class SidecarCleanupTests(_ServerTestCase):
-    def test_delete_removes_metadata_and_thumbnail(self):
+    def test_delete_removes_metadata_thumbnail_and_scrub_proxy(self):
         video = self.folder / "TK_creator_delete.mp4"
         video.write_bytes(b"mp4")
         sidecar = video.with_suffix(".json")
         sidecar.write_text("{}", encoding="utf-8")
         thumb = video.with_suffix(".jpg")
         thumb.write_bytes(b"jpg")
+        proxy = video.with_name(video.stem + ".scrub.mp4")
+        proxy.write_bytes(b"proxy")
+        tmp_proxy = video.with_name(video.stem + ".scrub.tmp.mp4")
+        tmp_proxy.write_bytes(b"tmp")
 
         status, _, _ = _request(
             self.port, "POST", "/api/recordings/delete",
@@ -243,8 +247,10 @@ class SidecarCleanupTests(_ServerTestCase):
         self.assertFalse(video.exists())
         self.assertFalse(sidecar.exists())
         self.assertFalse(thumb.exists())
+        self.assertFalse(proxy.exists())
+        self.assertFalse(tmp_proxy.exists())
 
-    def test_retention_removes_metadata_and_thumbnail(self):
+    def test_retention_removes_metadata_thumbnail_and_scrub_proxy(self):
         old_settings = dict(server_mod.STATE.settings)
         with patch.object(server_mod.STATE, "save"):
             try:
@@ -257,17 +263,69 @@ class SidecarCleanupTests(_ServerTestCase):
                 )
                 thumb = video.with_suffix(".jpg")
                 thumb.write_bytes(b"jpg")
+                proxy = video.with_name(video.stem + ".scrub.mp4")
+                proxy.write_bytes(b"proxy")
                 old = time.time() - 10 * 86400
-                for item in (video, sidecar, thumb):
+                for item in (video, sidecar, thumb, proxy):
                     os.utime(item, (old, old))
                 server_mod.STATE.settings["retention_days"] = 1
                 self.assertEqual(server_mod.STATE.cleanup_retention(), 1)
                 self.assertFalse(video.exists())
                 self.assertFalse(sidecar.exists())
                 self.assertFalse(thumb.exists())
+                self.assertFalse(proxy.exists())
             finally:
                 server_mod.STATE.settings.clear()
                 server_mod.STATE.settings.update(old_settings)
+
+    def test_retention_removes_proxy_when_metadata_is_missing(self):
+        old_settings = dict(server_mod.STATE.settings)
+        with patch.object(server_mod.STATE, "save"):
+            try:
+                video = self.folder / "TK_creator_nosidecar.mp4"
+                video.write_bytes(b"mp4")
+                proxy = video.with_name(video.stem + ".scrub.mp4")
+                proxy.write_bytes(b"proxy")
+                old = time.time() - 10 * 86400
+                for item in (video, proxy):
+                    os.utime(item, (old, old))
+                server_mod.STATE.settings["retention_days"] = 1
+                self.assertEqual(server_mod.STATE.cleanup_retention(), 1)
+                self.assertFalse(video.exists())
+                self.assertFalse(proxy.exists())
+            finally:
+                server_mod.STATE.settings.clear()
+                server_mod.STATE.settings.update(old_settings)
+
+    def test_prune_scrub_proxies_bounds_the_cache(self):
+        scratch_root = self.folder / "root"
+        scratch_root.mkdir()
+        now = time.time()
+        proxies = []
+        for index in range(3):
+            video = self.folder / f"TK_prune_{index}.mp4"
+            video.write_bytes(b"mp4")
+            proxy = video.with_name(video.stem + ".scrub.mp4")
+            proxy.write_bytes(b"x" * 600)
+            # Oldest first; prune must delete in that order.
+            os.utime(proxy, (now - 300 + index * 60, now - 300 + index * 60))
+            proxies.append(proxy)
+        orphan = self.folder / "TK_gone.scrub.mp4"
+        orphan.write_bytes(b"x" * 600)
+
+        with patch.object(state_mod, "ROOT", scratch_root), \
+                patch.object(state_mod, "SCRUB_PROXY_CACHE_MAX_BYTES", 1000):
+            self.assertEqual(server_mod.STATE.prune_scrub_proxies(), 3)
+            self.assertFalse(proxies[0].exists())
+            self.assertFalse(proxies[1].exists())
+            self.assertTrue(proxies[2].exists())
+            self.assertFalse(orphan.exists())
+            # The proxy being generated is never evicted by its own build.
+            with patch.object(state_mod, "SCRUB_PROXY_CACHE_MAX_BYTES", 1):
+                self.assertEqual(
+                    server_mod.STATE.prune_scrub_proxies(keep=proxies[2]), 0
+                )
+            self.assertTrue(proxies[2].exists())
 
 
 class ErrorLeakTests(_ServerTestCase):

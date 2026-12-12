@@ -304,25 +304,67 @@ def _atomic_write_json(path: Path, data) -> None:
             pass
 
 
+SCRUB_PROXY_SUFFIX = ".scrub.mp4"
+
+
 def unlink_recording_sidecars(path: Path, sidecar: dict | None = None) -> None:
-    """Remove metadata/thumbnail files belonging to a deleted video.
+    """Remove metadata/thumbnail/scrub-proxy files belonging to a deleted video.
 
     Callers that already validated ownership may omit ``sidecar`` (legacy
-    behaviour).  When a sidecar dict is supplied, files are removed only if it
-    actually describes this video, so unrelated ``.json``/``.jpg`` files that
-    happen to share the stem are preserved.
+    behaviour).  When a sidecar dict is supplied, ``.json``/``.jpg`` files are
+    removed only if it actually describes this video, so unrelated files that
+    happen to share the stem are preserved.  The scrub proxies are derived
+    caches with a reserved name, so they always go with their recording even
+    when the metadata file is missing or stale.
     """
-    if sidecar is not None:
-        validated = isinstance(sidecar, dict) and (
-            str(sidecar.get("file") or "") == path.name
-        )
-        if not validated:
-            return
-    for suffix in (".json", ".jpg"):
+    validated = sidecar is None or (
+        isinstance(sidecar, dict)
+        and str(sidecar.get("file") or "") == path.name
+    )
+    if validated:
+        for suffix in (".json", ".jpg"):
+            try:
+                path.with_suffix(suffix).unlink(missing_ok=True)
+            except OSError:
+                pass
+    for suffix in (SCRUB_PROXY_SUFFIX, ".scrub.tmp.mp4"):
         try:
             path.with_suffix(suffix).unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def scrub_proxy_path(path: Path) -> Path:
+    """Return the cached low-resolution scrub proxy beside a recording."""
+    return path.with_name(path.stem + SCRUB_PROXY_SUFFIX)
+
+
+def scrub_proxy_source(proxy: Path) -> Path | None:
+    """Return the recording a scrub proxy belongs to, if the name fits."""
+    if not proxy.name.endswith(SCRUB_PROXY_SUFFIX):
+        return None
+    return proxy.with_name(proxy.name[: -len(SCRUB_PROXY_SUFFIX)] + ".mp4")
+
+
+def scrub_proxy_ready(recording: Path, proxy: Path | None = None) -> bool:
+    """True when a non-empty scrub proxy is at least as new as the recording."""
+    proxy = proxy or scrub_proxy_path(recording)
+    try:
+        proxy_stat = proxy.stat()
+        recording_stat = recording.stat()
+    except OSError:
+        return False
+    return proxy_stat.st_size > 1024 and proxy_stat.st_mtime >= recording_stat.st_mtime
+
+
+# A 360p all-intra proxy seeks in a few milliseconds in Chromium, which is what
+# makes frame-by-frame scrubbing possible.  At 60 fps it costs roughly 8 MB per
+# source minute, so the disposable cache is capped below: a multi-hour
+# recording can never fill the disk with previews.
+SCRUB_PROXY_WIDTH = 360
+SCRUB_PROXY_CRF = 33
+SCRUB_PROXY_CACHE_MAX_BYTES = 1024 * 1024 * 1024
+SCRUB_PROXY_TIMEOUT_S = 4 * 60 * 60
 
 
 # Only these keys take part in the cached pacer/profile identity, so ordinary
@@ -2459,6 +2501,117 @@ class AppState:
                 pass
             return False
 
+    def prune_scrub_proxies(self, keep: Path | None = None) -> int:
+        """Bound the disposable scrub-proxy cache.
+
+        Proxies whose recording no longer exists are always removed.  When the
+        rest exceed ``SCRUB_PROXY_CACHE_MAX_BYTES``, the oldest are discarded
+        first; they simply regenerate the next time that recording is opened.
+        """
+        bases = {self.output_folder(), ROOT}
+        entries: list[tuple[float, Path, int]] = []
+        removed = 0
+        total = 0
+        for base in bases:
+            try:
+                proxies = list(base.glob(f"*{SCRUB_PROXY_SUFFIX}"))
+            except OSError:
+                continue
+            for proxy in proxies:
+                if proxy.is_symlink():
+                    continue
+                source = scrub_proxy_source(proxy)
+                try:
+                    st = proxy.stat()
+                except OSError:
+                    continue
+                if not source or not source.is_file():
+                    try:
+                        proxy.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+                    continue
+                entries.append((st.st_mtime, proxy, st.st_size))
+                total += st.st_size
+        if total > SCRUB_PROXY_CACHE_MAX_BYTES:
+            for mtime, proxy, size in sorted(entries, key=lambda item: item[0]):
+                if total <= SCRUB_PROXY_CACHE_MAX_BYTES:
+                    break
+                # Never race a proxy another tab just finished generating.
+                if time.time() - mtime < 10:
+                    continue
+                if keep is not None:
+                    try:
+                        if proxy.samefile(keep):
+                            continue
+                    except OSError:
+                        pass
+                try:
+                    proxy.unlink()
+                except OSError:
+                    continue
+                total -= size
+                removed += 1
+        if removed:
+            self.log("info", f"Cleared {removed} cached scrub preview(s) to save disk space.")
+        return removed
+
+    def build_scrub_proxy(self, value: str) -> bool:
+        """Create the cached all-intra proxy used for frame-by-frame scrubbing.
+
+        The proxy is low resolution and silent; it is only shown while the
+        user drags/step-seeks, then the full-quality recording is restored.
+        """
+        path = self.safe_recording_path(value, must_exist=True)
+        if not path or path.suffix.lower() != ".mp4":
+            return False
+        proxy = scrub_proxy_path(path)
+        if proxy.is_symlink():
+            try:
+                proxy.unlink()
+            except OSError:
+                return False
+        if scrub_proxy_ready(path, proxy):
+            return True
+        self.prune_scrub_proxies(keep=proxy)
+        tmp = path.with_name(path.stem + ".scrub.tmp.mp4")
+        try:
+            ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
+            cmd = [
+                ffmpeg, "-y", "-loglevel", "error", "-nostdin", "-i", str(path),
+                "-map", "0:v:0", "-an", "-sn", "-dn",
+                # Every frame is a keyframe, so a seek never decodes a GOP.
+                "-vf", f"scale=w='min({SCRUB_PROXY_WIDTH},iw)':h=-2",
+                "-c:v", "libx264", "-preset", "ultrafast",
+                "-crf", str(SCRUB_PROXY_CRF),
+                "-g", "1", "-keyint_min", "1", "-sc_threshold", "0",
+                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
+                # Leave headroom for playback/recording on the same machine.
+                "-threads", "2", "-movflags", "+faststart", str(tmp),
+            ]
+            self.log("info", f"Preparing smooth scrubbing for {path.name}…")
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=SCRUB_PROXY_TIMEOUT_S,
+                **_no_window_kwargs(),
+            )
+            if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 1024:
+                detail = (proc.stderr or b"").decode("utf-8", "replace")[-400:]
+                raise RuntimeError(detail or "ffmpeg failed")
+            tmp.replace(proxy)
+            self.log("success", f"Smooth scrubbing ready for {path.name}.")
+            return True
+        except Exception as e:
+            self.log("warn", f"Could not prepare smooth scrubbing for {path.name}: {e}")
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+
     def repair_timestamps(self, value: str) -> bool:
         """Re-encode an existing recording onto a continuous timeline.
 
@@ -2518,9 +2671,10 @@ class AppState:
                 if not base.exists():
                     continue
                 for p in base.glob("*.mp4"):
-                    # Intermediates created by optimize/repair are not
-                    # user recordings and must never be listed or deleted.
-                    if p.name.endswith(".tmp.mp4"):
+                    # Intermediates created by optimize/repair and the cached
+                    # scrub proxy are not user recordings and must never be
+                    # listed or deleted as such.
+                    if p.name.endswith((".tmp.mp4", SCRUB_PROXY_SUFFIX)):
                         continue
                     try:
                         st = p.stat()
