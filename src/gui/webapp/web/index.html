@@ -65,7 +65,7 @@
       <div class="engine-meta" id="engineMeta">0 recording · 0 live</div>
       <div class="engine-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     </div>
-    <div class="side-foot">Local only · v<span id="version">7.8.1</span>
+    <div class="side-foot">Local only · v<span id="version">7.9.0</span>
       <span class="test-tag" id="testBuildTag" hidden title="This is a test build">TEST BUILD</span>
     </div>
   </aside>
@@ -589,7 +589,8 @@
     </div>
     <div class="player-stage" id="playerStage" title="Scroll to zoom · drag to pan · double-click to toggle zoom">
       <video id="recordingPlayer" playsinline></video>
-      <video id="scrubVideo" muted playsinline preload="auto"></video>
+      <video id="scrubPreview" muted playsinline preload="none"></video>
+      <video id="scrubVideo" muted playsinline preload="none"></video>
       <div class="frame-badge" id="frameBadge">—</div>
       <div class="zoom-badge" id="zoomBadge" aria-hidden="true">100%</div>
     </div>

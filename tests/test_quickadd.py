@@ -545,6 +545,54 @@ class AvatarCacheTests(_QuickAddCase):
         self.assertEqual(dupe["avatar_cached"], "QkFTRTY1")
         self.assertEqual(self.downloads.call_count, 1)
 
+    def test_signed_url_rotation_does_not_refetch(self):
+        # TikTok re-signs avatar URLs on every response (rotating expiry /
+        # signature query params, sometimes another CDN host). That is the
+        # same picture, not a new one: checks must not re-pull it.
+        self._add(
+            "rotating_creator",
+            avatar_url="https://cdn.example/avatar.jpg?x-expires=111&x-signature=AAA",
+        )
+        updated = self._add(
+            "rotating_creator",
+            avatar_url="https://p16.other.example/avatar.jpg?x-expires=999&x-signature=BBB",
+        )
+        self.assertEqual(self.downloads.call_count, 1)
+        self.assertEqual(updated["avatar_cached"], "QkFTRTY1")
+
+    def test_cached_avatar_adopted_from_disk_without_network(self):
+        self._add("adopted_creator")
+        self.assertEqual(self.downloads.call_count, 1)
+        internal = state_mod.STATE.accounts["adopted_creator"]
+        # Simulate a restart: in-memory avatar state is never persisted.
+        for key in ("_avatar_cache", "_avatar_cache_at", "_avatar_cache_source"):
+            internal.pop(key, None)
+        public = state_mod.STATE.public_account("adopted_creator")
+        self.assertEqual(public["avatar_cached"], "QkFTRTY1")
+        self.assertEqual(self.downloads.call_count, 1)
+
+    def test_disk_cache_is_keyed_by_username(self):
+        state_mod._store_cached_avatar(
+            "KeyedCreator", "https://cdn.example/a.jpg?sig=1", "QkFTRTY1"
+        )
+        self.assertEqual(
+            state_mod._load_cached_avatar(
+                "keyedcreator", "https://other.example/zz.jpg?sig=2"
+            ),
+            "QkFTRTY1",
+        )
+        entry = state_mod._load_cached_avatar_entry("KEYEDCREATOR")
+        self.assertIsNotNone(entry)
+        self.assertAlmostEqual(entry[1], time.time(), delta=5)
+        self.assertEqual(
+            state_mod._avatar_identity("https://a.example/x/y.jpg?s=1"),
+            state_mod._avatar_identity("https://b.example/x/y.jpg?s=2"),
+        )
+        self.assertNotEqual(
+            state_mod._avatar_identity("https://a.example/x/y.jpg"),
+            state_mod._avatar_identity("https://a.example/x/z.jpg"),
+        )
+
     def test_changed_avatar_url_refetches(self):
         self._add("changed_creator")
         updated = self._add(

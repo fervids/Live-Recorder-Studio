@@ -13,6 +13,7 @@ import os
 import queue
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -32,6 +33,8 @@ from gui.webapp.state import (
     update_cookie_profile,
     delete_cookie_profile,
     unlink_recording_sidecars,
+    scrub_proxy_path,
+    scrub_proxy_ready,
 )
 from gui.webapp import stream as stream_mod
 from gui.webapp.updater import UPDATER
@@ -101,6 +104,10 @@ _EXPORT_KINDS = ("summary", "sessions", "samples")
 # Non-streaming requests must not hold a worker forever. Long-lived SSE / FLV
 # / HLS responses opt out in _chunk_start() and enforce their own heartbeat.
 REQUEST_TIMEOUT_S = 12
+# Recording files can be multi-GB and may live on slow external drives. Read
+# them in large blocks so sustained playback is not limited by per-read
+# latency, and keep the response latency low with TCP_NODELAY.
+_FILE_STREAM_CHUNK = 256 * 1024
 SSE_HEARTBEAT_S = 10
 SSE_MAX_CONNECTIONS = 16
 HEAVY_WORKERS = 3
@@ -814,6 +821,15 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "TikTokRecorderUI"
     timeout = REQUEST_TIMEOUT_S
 
+    def setup(self):
+        super().setup()
+        try:
+            # The whole UI is loopback-only. Disable Nagle so small API replies
+            # and media seek ranges are not delayed by delayed ACKs.
+            self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except (OSError, AttributeError):
+            pass
+
     # ------------------------------------------------------------- utilities
     def log_message(self, fmt, *args):  # silence noisy request logs
         return
@@ -1166,7 +1182,7 @@ class Handler(BaseHTTPRequestHandler):
                 fh.seek(start)
                 remaining = length
                 while remaining > 0:
-                    chunk = fh.read(min(64 * 1024, remaining))
+                    chunk = fh.read(min(_FILE_STREAM_CHUNK, remaining))
                     if not chunk:
                         # The file was truncated while streaming: advertise the
                         # short read by closing instead of holding the socket.
@@ -1183,19 +1199,27 @@ class Handler(BaseHTTPRequestHandler):
         try:
             self._check_host()
             parsed = urlparse(self.path)
-            if parsed.path != "/api/recordings/file":
+            if parsed.path not in (
+                "/api/recordings/file",
+                "/api/recordings/scrub-proxy",
+            ):
                 return self._error("Not found", 404)
             recording = STATE.safe_recording_path(
                 parse_qs(parsed.query).get("path", [""])[0], must_exist=True
             )
             if not recording or recording.suffix.lower() != ".mp4":
                 return self._error("File not found", 404)
+            target = recording
+            if parsed.path == "/api/recordings/scrub-proxy":
+                target = scrub_proxy_path(recording)
+                if target.is_symlink() or not scrub_proxy_ready(recording, target):
+                    return self._error("Smooth scrub preview is not ready", 404)
             try:
-                size = recording.stat().st_size
+                size = target.stat().st_size
             except OSError:
                 return self._error("Unable to read recording", 500)
-            ctype = mimetypes.guess_type(str(recording))[0] or "video/mp4"
-            return self._serve_file_range(recording, size, ctype)
+            ctype = mimetypes.guess_type(str(target))[0] or "video/mp4"
+            return self._serve_file_range(target, size, ctype)
         except _RequestError as e:
             self.close_connection = True
             return self._error(e.message, e.code)
@@ -1266,6 +1290,20 @@ class Handler(BaseHTTPRequestHandler):
                 if not recording:
                     return self._error("File not found", 404)
                 return self._json(STATE.recording_metadata(recording))
+            if path == "/api/recordings/scrub-proxy":
+                recording = STATE.safe_recording_path(
+                    qs.get("path", [""])[0], must_exist=True
+                )
+                if not recording or recording.suffix.lower() != ".mp4":
+                    return self._error("File not found", 404)
+                proxy = scrub_proxy_path(recording)
+                if proxy.is_symlink() or not scrub_proxy_ready(recording, proxy):
+                    return self._error("Smooth scrub preview is not ready", 404)
+                try:
+                    size = proxy.stat().st_size
+                except OSError:
+                    return self._error("Unable to read scrub preview", 500)
+                return self._serve_file_range(proxy, size, "video/mp4")
             if path == "/api/video/job":
                 job_id = qs.get("id", [""])[0]
                 job = JOBS.get(job_id) if JOBS and job_id else None
@@ -1622,6 +1660,33 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/maintenance/retention":
                 return self._json({"deleted": STATE.cleanup_retention()})
+            if path == "/api/recordings/scrub-proxy":
+                data = self._body()
+                p = STATE.safe_recording_path(data.get("path", ""), must_exist=True)
+                if not p or p.suffix.lower() != ".mp4":
+                    return self._error("File not found", 404)
+                proxy = scrub_proxy_path(p)
+                if not proxy.is_symlink() and scrub_proxy_ready(p, proxy):
+                    return self._json({"ready": True})
+                try:
+                    st = p.stat()
+                    key = f"scrub-proxy:{p}|{st.st_mtime_ns}|{st.st_size}"
+                except OSError:
+                    return self._error("File not found", 404)
+
+                def _prepare_proxy():
+                    ready = bool(STATE.build_scrub_proxy(str(p)))
+                    return {
+                        "ready": ready,
+                        "error": None if ready else "Could not prepare scrub preview",
+                        "status": "done" if ready else "error",
+                    }
+
+                status, token, created = _heavy_submit(key, _prepare_proxy)
+                return self._json(
+                    {"ready": False, "job": token, "status": status["status"]},
+                    202,
+                )
             if path == "/api/recordings/optimize":
                 data = self._body()
                 p = STATE.safe_recording_path(data.get("path", ""), must_exist=True)
@@ -2411,6 +2476,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not streams:
                     return self._error("No stream", 409)
                 url = streams[idx].get("url")
+                if not url or not stream_mod._allowed(url):
+                    return self._error("Playlist unavailable", 502)
                 try:
                     profile = _cookie_profile(acc.get("cookie_profile"))
                     text = stream_mod.fetch_playlist(
@@ -2441,9 +2508,42 @@ class Handler(BaseHTTPRequestHandler):
                 target = (qs.get("u") or [""])[0]
                 if not target:
                     return self._error("Missing url", 400)
+                profile = _cookie_profile(acc.get("cookie_profile"))
+                # HLS master playlists point at variant playlists, which in turn
+                # contain the media segments. Recursively rewrite those playlists;
+                # sending a nested .m3u8 through pipe_asset would return its raw
+                # relative URLs to the browser at the wrong origin.
+                if urlparse(target).path.lower().endswith(".m3u8"):
+                    # Never let the recursive playlist branch bypass pipe_asset's
+                    # CDN allowlist + DNS safety checks.
+                    if not stream_mod._allowed(target):
+                        return self._error("Playlist unavailable", 502)
+                    try:
+                        text = stream_mod.fetch_playlist(
+                            target,
+                            acc["username"],
+                            idx,
+                            profile["cookies"],
+                            profile["device_id"],
+                            proxy=STATE.settings.get("proxy") or None,
+                        )
+                    except Exception as e:
+                        try:
+                            STATE.log(
+                                "error",
+                                _scrub_log_text(
+                                    f"Variant playlist fetch failed for {name}: "
+                                    f"{type(e).__name__}: {e}"
+                                ),
+                            )
+                        except Exception:
+                            pass
+                        return self._error("Playlist unavailable", 502)
+                    return self._send(
+                        200, text.encode("utf-8"), "application/vnd.apple.mpegurl"
+                    )
                 self._chunk_start("video/mp2t")
                 response_started = True
-                profile = _cookie_profile(acc.get("cookie_profile"))
                 gone = threading.Event()
 
                 def write_chunk(data: bytes):

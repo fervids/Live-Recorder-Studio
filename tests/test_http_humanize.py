@@ -528,19 +528,36 @@ class RequestPacerTests(ContractTestCase):
         super().setUp()
         self.pacing = _require(self, pc, "http_utils.pacing")
 
-    def test_next_gap_respects_min_gap_and_jitter_and_never_sleeps(self):
+    def test_next_gap_is_lognormal_with_occasional_long_pause(self):
         clock, sleep = FakeClock(), SleepRecorder()
         pacer = _pacer(self.pacing, clock=clock, sleep=sleep)
-        pacer.next_gap("api")  # first call has no predecessor to space from
+        pacer.reserve("api")  # first call has no predecessor to space from
+        pacer.commit("api")
         gaps = []
-        for _ in range(25):
-            clock.advance(0.001)
-            gaps.append(pacer.next_gap("api"))
+        for _ in range(120):
+            clock.advance(3.0)  # cold: beyond the burst window
+            gaps.append(pacer.reserve("api"))
+            pacer.commit("api")
 
-        self.assertEqual(sleep.calls, [], "next_gap must be a pure calculation")
-        self.assertTrue(all(0 <= g <= 1.2 + 1e-6 for g in gaps), gaps)
-        self.assertTrue(min(gaps) >= 0.5 - 0.002 - 1e-6, gaps)
-        self.assertTrue(max(gaps) - min(gaps) > 0.05, "jitter is not being applied")
+        self.assertEqual(sleep.calls, [], "reserve must be a pure calculation")
+        self.assertTrue(all(0.35 <= g <= 8.01 for g in gaps), (min(gaps), max(gaps)))
+        self.assertTrue(max(gaps) - min(gaps) > 0.5, "jitter is not being applied")
+        mean = statistics.mean(gaps)
+        self.assertTrue(0.6 <= mean <= 1.6, mean)
+        self.assertTrue(any(g > 1.2 for g in gaps), "lognormal long tail missing")
+
+    def test_burst_gap_is_shorter_than_cold_gap(self):
+        clock, sleep = FakeClock(), SleepRecorder()
+        pacer = _pacer(self.pacing, clock=clock, sleep=sleep)
+        self.assertEqual(pacer.reserve("api"), 0.0)
+        pacer.commit("api")
+        clock.advance(0.05)  # follow-up inside the burst window
+        burst = pacer.reserve("api")
+        self.assertTrue(0 < burst <= 0.65, burst)
+        pacer.commit("api")
+        clock.advance(10.0)  # cold again after a lull
+        cold = pacer.reserve("api")
+        self.assertGreaterEqual(cold, 0.35)
 
     def test_disabled_pacing_yields_zero_gaps(self):
         sleep = SleepRecorder()

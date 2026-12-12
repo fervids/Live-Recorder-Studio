@@ -47,7 +47,33 @@ const state = {
   thumbnailCache: new Map(),
   thumbnailPending: new Set(),
   playerMeta: null,
+  playerRec: null,
+  // Recording-player seeks are coalesced: rapid pointer moves and held arrow
+  // keys update one pending target instead of issuing a seek per event.
+  pendingSeek: null,
+  seekInFlight: null,
+  seekTimer: 0,
+  lastSeekAt: 0,
   filmstripURL: null,
+  filmstripCache: new Map(),
+  filmstripTimer: 0,
+  filmstripEpoch: 0,
+  // All-intra low-res proxy used for frame-by-frame drag/step previews. It is
+  // generated lazily by the backend and only shown while the player is paused.
+  proxy: {
+    generation: 0,
+    key: "",
+    ready: false,
+    prepareTimer: 0,
+    pollTimer: 0,
+    pending: null,
+    seeking: false,
+    seekTimer: 0,
+    settleTimer: 0,
+    settling: false,
+    time: null,
+  },
+  scrubPreviewMode: false,
   scrubRAF: 0,
   scrubToken: 0,
   scrubSeeking: false,
@@ -354,13 +380,14 @@ async function checkForUpdates() {
 // tag + persistent banner + window title. Nothing here can be dismissed: the
 // point is that nobody mistakes a test build for a release.
 const TEST_BUILD_TITLE = "TEST BUILD — TikTok Live Recorder — Studio";
+const RELEASE_TITLE = "TikTok Live Recorder — Studio";
 
 function applyTestBuild(isTest) {
   const tag = $("#testBuildTag");
   if (tag) tag.hidden = !isTest;
   const banner = $("#testBuildBanner");
   if (banner) banner.hidden = !isTest;
-  if (isTest) document.title = TEST_BUILD_TITLE;
+  document.title = isTest ? TEST_BUILD_TITLE : RELEASE_TITLE;
 }
 
 let audioCtx = null;
@@ -534,15 +561,18 @@ function destroyPlayer() {
 // tile. Keeping latency chasing on the FLV loader and the low-latency HLS
 // tuning in one place avoids drifting behaviour between the two views.
 const PREVIEW_RETRY_MAX = 6;
-const previewRetryDelay = (retries) => Math.min(8000, 1500 * Math.pow(1.5, retries));
+const previewRetryDelay = (retries) => Math.min(8000, 400 * Math.pow(1.6, retries));
 
 function flvPreviewConfig() {
   return {
-    enableStashBuffer: false,
-    stashInitialSize: 128,
+    // Keep a small stash buffer and at least ~1.5s of buffered media in
+    // reserve. The old zero-buffer / 0.4s-reserve tuning turned every
+    // quarter-second upstream hiccup into a visible buffer spinner.
+    enableStashBuffer: true,
+    stashInitialSize: 128 * 1024,
     liveBufferLatencyChasing: true,
-    liveBufferLatencyMaxLatency: 3.0,
-    liveBufferLatencyMinRemain: 0.4,
+    liveBufferLatencyMaxLatency: 5.0,
+    liveBufferLatencyMinRemain: 1.5,
     lazyLoad: false,
     autoCleanupSourceBuffer: true,
   };
@@ -551,11 +581,15 @@ function flvPreviewConfig() {
 function hlsPreviewConfig() {
   return {
     lowLatencyMode: true,
-    backBufferLength: 20,
-    liveBackBufferLength: 10,
-    liveSyncDurationCount: 1,
-    maxLiveSyncPlaybackRate: 2,
-    maxBufferLength: 6,
+    backBufferLength: 30,
+    liveBackBufferLength: 15,
+    liveSyncDurationCount: 2,
+    maxLiveSyncPlaybackRate: 1.5,
+    // Absorb multi-hundred-ms CDN gaps inside the player buffer instead of
+    // surfacing them as stalls; fragment retries stay inside hls.js.
+    maxBufferLength: 12,
+    fragLoadingMaxRetry: 4,
+    manifestLoadingMaxRetry: 3,
   };
 }
 
@@ -2064,32 +2098,300 @@ function playerDuration() {
     : (state.playerMeta?.duration || 0);
 }
 
-function seekTo(t, precise = false) {
-  const v = $("#recordingPlayer");
-  const numeric = Number(t);
-  if (!Number.isFinite(numeric)) return;
-  const target = Math.max(0, Math.min(playerDuration(), numeric));
-  // fastSeek is snappier for dragging; exact currentTime is used for stepping.
-  try {
-    if (!precise && typeof v.fastSeek === "function") v.fastSeek(target);
-    else v.currentTime = target;
-  } catch (_) { 
-    try { v.currentTime = target; } catch (_) { /* invalid target */ }
+/* ---------------------------------------------------- frame-by-frame proxy */
+function scrubProxyUrl(rec) {
+  return `/api/recordings/scrub-proxy?path=${encodeURIComponent(rec.path)}`;
+}
+
+function resetScrubProxy() {
+  const proxy = state.proxy;
+  proxy.generation++;
+  proxy.key = "";
+  proxy.ready = false;
+  proxy.pending = null;
+  proxy.seeking = false;
+  proxy.settling = false;
+  proxy.time = null;
+  clearTimeout(proxy.prepareTimer);
+  clearTimeout(proxy.pollTimer);
+  clearTimeout(proxy.seekTimer);
+  clearTimeout(proxy.settleTimer);
+  proxy.prepareTimer = 0;
+  proxy.pollTimer = 0;
+  proxy.seekTimer = 0;
+  proxy.settleTimer = 0;
+  state.scrubPreviewMode = false;
+  hideScrubPreview();
+  const video = $("#scrubPreview");
+  if (video) {
+    try {
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    } catch (_) {}
   }
+}
+
+function prepareScrubProxy(rec, token, delayMs = 700) {
+  clearTimeout(state.proxy.prepareTimer);
+  const generation = state.proxy.generation;
+  state.proxy.prepareTimer = setTimeout(async () => {
+    state.proxy.prepareTimer = 0;
+    if (token !== state.scrubToken || generation !== state.proxy.generation) return;
+    try {
+      const data = await api("/api/recordings/scrub-proxy", {
+        method: "POST",
+        body: JSON.stringify({ path: rec.path }),
+      });
+      if (token !== state.scrubToken || generation !== state.proxy.generation) return;
+      if (data.ready) activateScrubProxy(rec, token, generation);
+      else if (data.job) pollScrubProxy(data.job, rec, token, generation);
+    } catch (_) {
+      // No proxy is only a missed optimisation; direct exact seeks still work.
+    }
+  }, delayMs);
+}
+
+function activateScrubProxy(rec, token, generation) {
+  if (token !== state.scrubToken || generation !== state.proxy.generation) return;
+  if (!state.playerRec || state.playerRec.path !== rec.path) return;
+  const video = $("#scrubPreview");
+  if (!video) return;
+  clearTimeout(state.proxy.pollTimer);
+  state.proxy.pollTimer = 0;
+  const key = filmstripKey(rec);
+  if (state.proxy.key === key && video.getAttribute("src")) return;
+  state.proxy.key = key;
+  video.addEventListener("loadedmetadata", () => {
+    if (token === state.scrubToken && generation === state.proxy.generation) {
+      state.proxy.ready = true;
+    }
+  }, { once: true });
+  video.addEventListener("error", () => {
+    if (generation === state.proxy.generation) {
+      state.proxy.ready = false;
+      hideScrubPreview();
+    }
+  }, { once: true });
+  video.preload = "auto";
+  video.src = scrubProxyUrl(rec);
+  video.load();
+}
+
+function pollScrubProxy(jobToken, rec, token, generation) {
+  const tick = async () => {
+    if (token !== state.scrubToken || generation !== state.proxy.generation) return;
+    try {
+      const data = await api(`/api/heavy-job?id=${encodeURIComponent(jobToken)}`);
+      if (token !== state.scrubToken || generation !== state.proxy.generation) return;
+      const status = data?.job?.status;
+      if (status === "done") {
+        // A done job can still mean ffmpeg failed; the video error handler
+        // then falls back to exact main-video seeks.
+        activateScrubProxy(rec, token, generation);
+        return;
+      }
+      if (status === "error") return;
+    } catch (_) {
+      // Transient poll failure: keep trying until the player closes.
+    }
+    if (token !== state.scrubToken || generation !== state.proxy.generation) return;
+    state.proxy.pollTimer = setTimeout(tick, 1500);
+  };
+  state.proxy.pollTimer = setTimeout(tick, 500);
+}
+
+function showScrubPreview() {
+  if (!state.proxy.ready) return false;
+  $("#playerStage").classList.add("scrub-preview");
+  applyZoom();
+  return true;
+}
+
+function hideScrubPreview() {
+  const stage = $("#playerStage");
+  if (stage) stage.classList.remove("scrub-preview");
+}
+
+function finishProxySeek() {
+  clearTimeout(state.proxy.seekTimer);
+  state.proxy.seekTimer = 0;
+  state.proxy.seeking = false;
+  if (state.proxy.pending != null) pumpProxySeek();
+}
+
+function pumpProxySeek() {
+  const v = $("#scrubPreview");
+  if (!v || state.proxy.seeking || state.proxy.pending == null) return;
+  const target = state.proxy.pending;
+  state.proxy.pending = null;
+  state.proxy.seeking = true;
+  if (Math.abs((v.currentTime || 0) - target) < 1e-3) {
+    finishProxySeek();
+    return;
+  }
+  try {
+    // Exact assignment: the proxy is all-intra, so every frame is seekable.
+    v.currentTime = target;
+  } catch (_) {
+    finishProxySeek();
+    return;
+  }
+  clearTimeout(state.proxy.seekTimer);
+  state.proxy.seekTimer = setTimeout(finishProxySeek, 1000);
+}
+
+function seekProxyTo(t) {
+  const target = Math.max(0, Math.min(playerDuration(), Number(t) || 0));
+  if (!showScrubPreview()) {
+    state.proxy.time = null;
+    hideScrubPreview();
+    return false;
+  }
+  state.proxy.time = target;
+  state.proxy.settling = false;
+  state.proxy.pending = target;
+  clearTimeout(state.proxy.settleTimer);
+  state.proxy.settleTimer = 0;
   updateScrubber();
   ensureScrubLoop();
+  pumpProxySeek();
+  return true;
+}
+
+function scheduleProxySettle(delayMs = 300) {
+  if (state.proxy.time == null) return;
+  clearTimeout(state.proxy.settleTimer);
+  state.proxy.settleTimer = setTimeout(settleProxyPreview, delayMs);
+}
+
+function settleProxyPreview() {
+  state.proxy.settleTimer = 0;
+  const target = state.proxy.time;
+  if (target == null) return;
+  if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
+  if (!$("#recordingPlayer").paused || state.scrubbing) return;
+  // Bring the full-quality frame in behind the proxy; hide the proxy only
+  // once that seek has landed so the image never jumps backwards.
+  state.proxy.settling = true;
+  seekTo(target, true);
+}
+
+function finishProxySettle() {
+  state.proxy.settling = false;
+  state.proxy.time = null;
+  hideScrubPreview();
+  updateScrubber();
+}
+
+function clearScrubPreview() {
+  clearTimeout(state.proxy.settleTimer);
+  state.proxy.settleTimer = 0;
+  state.proxy.settling = false;
+  state.proxy.time = null;
+  state.proxy.pending = null;
+  hideScrubPreview();
+}
+
+function playerDisplayTime() {
+  // While a preview/proxy seek is active the media element may still report
+  // the old position; the scrubber must track the requested frame instead.
+  if (state.proxy.time != null) return state.proxy.time;
+  if (state.pendingSeek) return state.pendingSeek.t;
+  if (state.seekInFlight != null) return state.seekInFlight;
+  return $("#recordingPlayer").currentTime || 0;
+}
+
+function clearPlayerSeek() {
+  state.pendingSeek = null;
+  state.seekInFlight = null;
+  clearTimeout(state.seekTimer);
+  state.seekTimer = 0;
+}
+
+function seekTo(t, precise = false) {
+  const target = Math.max(0, Math.min(playerDuration(), Number(t) || 0));
+  state.pendingSeek = { t: target, precise: !!precise };
+  state.lastSeekAt = performance.now();
+  updateScrubber();
+  ensureScrubLoop();
+  pumpPlayerSeek();
+}
+
+function pumpPlayerSeek() {
+  const v = $("#recordingPlayer");
+  if (state.seekInFlight != null || !state.pendingSeek) return;
+  const pending = state.pendingSeek;
+  state.pendingSeek = null;
+  state.seekInFlight = pending.t;
+  state.lastSeekAt = performance.now();
+  if (Math.abs((v.currentTime || 0) - pending.t) < 1e-3) {
+    finishPlayerSeek();
+    return;
+  }
+  try {
+    // fastSeek is snappier for dragging; exact currentTime is used for stepping.
+    if (!pending.precise && typeof v.fastSeek === "function") v.fastSeek(pending.t);
+    else v.currentTime = pending.t;
+  } catch (_) {
+    try { v.currentTime = pending.t; } catch (_) { finishPlayerSeek(); return; }
+  }
+  clearTimeout(state.seekTimer);
+  // `seeked` clears this immediately; the watchdog covers aborted/unsupported
+  // seeks so a held arrow key can never wedge the queue.
+  state.seekTimer = setTimeout(finishPlayerSeek, 1500);
+}
+
+function finishPlayerSeek() {
+  clearTimeout(state.seekTimer);
+  state.seekTimer = 0;
+  state.seekInFlight = null;
+  updateScrubber();
+  ensureScrubLoop();
+  if (state.pendingSeek) {
+    pumpPlayerSeek();
+    return;
+  }
+  if (state.proxy.settling) finishProxySettle();
+}
+
+function playerStepBase() {
+  // Held arrow keys accumulate from the newest requested frame, not from the
+  // element's lagging currentTime, so repeats don't collapse onto one frame.
+  if (state.proxy.time != null) return state.proxy.time;
+  if (state.pendingSeek) return state.pendingSeek.t;
+  if (state.seekInFlight != null) return state.seekInFlight;
+  return $("#recordingPlayer").currentTime || 0;
 }
 
 function stepFrames(delta) {
   const v = $("#recordingPlayer");
+  // Preview generation yields immediately to frame stepping; it restarts once
+  // the user stops and the player has been quiet for a moment.
+  abortFilmstrip();
   v.pause();
-  seekTo(v.currentTime + delta / (state.playerMeta?.fps || 30), true);
+  const target = playerStepBase() + delta / (state.playerMeta?.fps || 30);
+  if (!seekProxyTo(target)) seekTo(target, true);
+  else scheduleProxySettle();
+  scheduleFilmstrip();
 }
 
 function stepSeconds(delta) {
   const v = $("#recordingPlayer");
+  abortFilmstrip();
   v.pause();
-  seekTo(v.currentTime + delta, true);
+  const target = playerStepBase() + delta;
+  if (!seekProxyTo(target)) seekTo(target, true);
+  else scheduleProxySettle();
+  scheduleFilmstrip();
+}
+
+function jumpTo(t) {
+  const v = $("#recordingPlayer");
+  v.pause();
+  updatePlayToggle();
+  clearScrubPreview();
+  seekTo(t, true);
 }
 
 function updatePlayToggle() {
@@ -2103,14 +2405,24 @@ function updatePlayToggle() {
 
 function togglePlay() {
   const v = $("#recordingPlayer");
-  if (v.paused) v.play().catch(() => {}); else v.pause();
+  if (v.paused) {
+    if (state.proxy.time != null) {
+      // Sync the full-quality decoder to the frame the proxy is showing before
+      // playback starts, then drop the preview layer.
+      try { v.currentTime = state.proxy.time; } catch (_) {}
+      clearScrubPreview();
+    }
+    v.play().catch(() => {});
+  } else {
+    v.pause();
+  }
   updatePlayToggle();
 }
 
 function updateScrubber() {
   const v = $("#recordingPlayer");
   const dur = playerDuration();
-  const t = v.currentTime || 0;
+  const t = playerDisplayTime();
   const pct = dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0;
   $("#scrubProgress").style.width = `${pct}%`;
   $("#scrubHead").style.left = `${pct}%`;
@@ -2155,8 +2467,11 @@ function applyZoom() {
   const lim = zoomPanLimits();
   z.x = Math.max(-lim.x, Math.min(lim.x, z.x));
   z.y = Math.max(-lim.y, Math.min(lim.y, z.y));
-  $("#recordingPlayer").style.transform =
+  const transform =
     `translate(${z.x.toFixed(2)}px, ${z.y.toFixed(2)}px) scale(${z.scale.toFixed(4)})`;
+  $("#recordingPlayer").style.transform = transform;
+  const preview = $("#scrubPreview");
+  if (preview) preview.style.transform = transform;
   $("#playerStage").classList.toggle("zoomed", z.scale > ZOOM_MIN + 1e-3);
   $("#zoomReset").textContent = `${Math.round(z.scale * 100)}%`;
   $("#zoomOut").disabled = z.scale <= ZOOM_MIN + 1e-3;
@@ -2361,39 +2676,171 @@ function drawFrame(ctx, video, dx, dy, dw, dh) {
   ctx.drawImage(video, dx + (dw - w) / 2, dy + (dh - h) / 2, w, h);
 }
 
-async function buildFilmstrip(token) {
+const FILMSTRIP_FRAMES = 24;
+const FILMSTRIP_CACHE_LIMIT = 40;
+const FILMSTRIP_DELAY_MS = 400;
+const FILMSTRIP_IDLE_MS = 700;
+
+function playerSeekIdle() {
+  return !state.pendingSeek && state.seekInFlight == null
+    && performance.now() - state.lastSeekAt >= FILMSTRIP_IDLE_MS;
+}
+
+function filmstripKey(rec) {
+  return `${rec.path}|${rec.mtime || 0}|${rec.size || 0}`;
+}
+
+function applyCachedFilmstrip(rec) {
+  const cached = rec ? state.filmstripCache.get(filmstripKey(rec)) : null;
+  $("#filmstrip").style.backgroundImage = cached ? `url(${cached})` : "";
+  return !!cached;
+}
+
+function rememberFilmstrip(rec, dataUrl) {
+  const key = filmstripKey(rec);
+  state.filmstripCache.delete(key);  // refresh the entry's LRU position
+  state.filmstripCache.set(key, dataUrl);
+  while (state.filmstripCache.size > FILMSTRIP_CACHE_LIMIT) {
+    state.filmstripCache.delete(state.filmstripCache.keys().next().value);
+  }
+}
+
+function waitVideoMetadata(v, timeoutMs = 4000) {
+  if (v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      v.removeEventListener("loadedmetadata", onReady);
+      v.removeEventListener("error", onError);
+      resolve(ok);
+    };
+    const onReady = () => finish(true);
+    const onError = () => finish(false);
+    const timer = setTimeout(() => finish(v.readyState >= 1), timeoutMs);
+    v.addEventListener("loadedmetadata", onReady);
+    v.addEventListener("error", onError);
+  });
+}
+
+function unloadScrubVideo() {
   const v = $("#scrubVideo");
-  const dur = playerDuration();
-  if (!dur) return;
-  const count = 24;
+  if (!v) return;
+  try {
+    v.pause();
+    v.preload = "none";
+    if (!v.getAttribute("src") && v.readyState === 0) return;  // already idle
+    v.removeAttribute("src");
+    v.load();  // release the hidden decoder and its buffered ranges
+  } catch (_) {}
+}
+
+function abortFilmstrip() {
+  state.filmstripEpoch++;
+  clearTimeout(state.filmstripTimer);
+  state.filmstripTimer = 0;
+  // Drop any seek that was queued for the abandoned strip so the next pause
+  // does not wait for its 4 s timeout before starting a fresh build.
+  state.seekQueue = Promise.resolve();
+  unloadScrubVideo();
+}
+
+function scheduleFilmstrip() {
+  clearTimeout(state.filmstripTimer);
+  state.filmstripTimer = 0;
+  if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
+  // The hidden filmstrip decoder must never compete with playback: build the
+  // strip only while the main player is paused and the user is not dragging.
+  if (!$("#recordingPlayer").paused || state.scrubbing) return;
+  state.filmstripTimer = setTimeout(() => {
+    state.filmstripTimer = 0;
+    if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
+    if (!$("#recordingPlayer").paused || state.scrubbing) return;
+    if (!playerSeekIdle()) {
+      // Wait for held arrow keys / an in-flight seek to settle before starting
+      // 24 preview seeks of our own.
+      scheduleFilmstrip();
+      return;
+    }
+    buildFilmstrip(state.scrubToken, state.filmstripEpoch, state.playerRec);
+  }, FILMSTRIP_DELAY_MS);
+}
+
+async function buildFilmstrip(token, epoch, rec) {
+  const v = $("#scrubVideo");
+  if (!rec || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+  const cached = state.filmstripCache.get(filmstripKey(rec));
+  if (cached) {
+    $("#filmstrip").style.backgroundImage = `url(${cached})`;
+    return;
+  }
+  let dur = playerDuration();
+  if (!dur) {
+    if (!(await waitVideoMetadata($("#recordingPlayer")))) return;
+    dur = playerDuration();
+  }
+  if (!dur || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+  if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
+  const count = FILMSTRIP_FRAMES;
   const canvas = document.createElement("canvas");
   canvas.width = 160 * count;
   canvas.height = 90;
   const ctx = canvas.getContext("2d");
   ctx.fillStyle = "#0a0b0d";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let i = 0; i < count; i++) {
-    if (token !== state.scrubToken) return;
-    // Respect the shared seek lock/queue: a hover preview may be seeking the
-    // same element, so never issue this seek concurrently with one.
-    await queueSeek(v, (dur * i) / (count - 1));
-    if (token !== state.scrubToken) return;
-    drawFrame(ctx, v, i * 160, 0, 160, 90);
+  let failed = false;
+  const onError = () => { failed = true; };
+  v.addEventListener("error", onError);
+  // preload="none" is deliberate: the file is fetched here, after the user
+  // pauses, and released below so two video decoders never run at once.
+  v.preload = "auto";
+  // The all-intra proxy makes all 24 preview seeks effectively free.
+  v.src = state.proxy.ready && state.proxy.key === filmstripKey(rec)
+    ? scrubProxyUrl(rec)
+    : recordingUrl(rec);
+  try {
+    if (!(await waitVideoMetadata(v))) return;
+    for (let i = 0; i < count; i++) {
+      if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+      if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
+      // Respect the shared seek lock/queue: a hover preview may be seeking the
+      // same element, so never issue this seek concurrently with one.
+      await queueSeek(v, (dur * i) / (count - 1));
+      if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+      if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
+      drawFrame(ctx, v, i * 160, 0, 160, 90);
+    }
+    if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
+    state.filmstripURL = dataUrl;
+    rememberFilmstrip(rec, dataUrl);
+    $("#filmstrip").style.backgroundImage = `url(${dataUrl})`;
+  } catch (_) {
+    // A preview failure must never break playback.
+  } finally {
+    v.removeEventListener("error", onError);
+    // Release the hidden decoder as soon as the strip is ready (or aborted).
+    if (epoch === state.filmstripEpoch) unloadScrubVideo();
   }
-  if (token !== state.scrubToken) return;
-  state.filmstripURL = canvas.toDataURL("image/jpeg", 0.7);
-  $("#filmstrip").style.backgroundImage = `url(${state.filmstripURL})`;
 }
 
 async function openRecordingPlayer(rec) {
   if ($("#editorModal")?.classList.contains("open")) closeRecordingEditor();
   const modal = $("#playerModal");
   const player = $("#recordingPlayer");
+  abortFilmstrip();  // stop any preview work from the previous recording
+  clearPlayerSeek();  // drop an in-flight seek from the previous recording
+  resetScrubProxy();
   state.scrubToken++;
   state.seekQueue = Promise.resolve();  // drop queued seeks from the previous recording
   const token = state.scrubToken;
+  state.playerRec = rec;
   state.playerMeta = null;
-  $("#filmstrip").style.backgroundImage = "";
+  applyCachedFilmstrip(rec);
   $("#playerCurrent").textContent = "0:00";
   $("#playerDuration").textContent = "0:00";
   $("#playerTitle").textContent = rec.name;
@@ -2404,8 +2851,6 @@ async function openRecordingPlayer(rec) {
 
   const url = recordingUrl(rec);
   player.src = url;
-  const scrubVideo = $("#scrubVideo");
-  scrubVideo.src = url;
   player.playbackRate = Number($("#playbackSpeed").value) || 1;
   state.modalReturnFocus = document.activeElement;
   modal.classList.add("open");
@@ -2418,16 +2863,24 @@ async function openRecordingPlayer(rec) {
   state.scrubRAF = 0;
   ensureScrubLoop();
   player.play().catch(() => {});
+  // Autoplay may be blocked; the strip still builds once the player pauses.
+  scheduleFilmstrip();
+  // Build the all-intra scrub proxy in the background, after initial playback
+  // has settled, so first-frame playback is not competing with the encoder.
+  prepareScrubProxy(rec, token, 700);
 
   try {
     const meta = await api(`/api/recordings/metadata?path=${encodeURIComponent(rec.path)}`);
     if (token === state.scrubToken) state.playerMeta = meta;
   } catch (_) {}
-  if (token === state.scrubToken) buildFilmstrip(token);
 }
 
 function closeRecordingPlayer() {
+  state.playerRec = null;
   state.scrubToken++;
+  abortFilmstrip();
+  clearPlayerSeek();
+  resetScrubProxy();
   state.seekQueue = Promise.resolve();  // abandon any in-flight/queued seek
   cancelAnimationFrame(state.scrubRAF);
   state.scrubRAF = 0;
@@ -2436,10 +2889,6 @@ function closeRecordingPlayer() {
   player.pause();
   player.removeAttribute("src");
   player.load();
-  const sv = $("#scrubVideo");
-  sv.pause();
-  sv.removeAttribute("src");
-  sv.load();
   resetZoom(true);
   $("#playerModal").classList.remove("open");
   $("#playerModal").setAttribute("aria-hidden", "true");
@@ -3669,7 +4118,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.8.1";
+    $("#version").textContent = data.version || "7.9.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {
@@ -4134,12 +4583,8 @@ $("#playbackSpeed").addEventListener("change", (e) => {
 });
 
 /* ---------------------------------------------------------- scrub controls */
-$("#jumpStart").addEventListener("click", () => {
-  $("#recordingPlayer").pause(); updatePlayToggle(); seekTo(0);
-});
-$("#jumpEnd").addEventListener("click", () => {
-  $("#recordingPlayer").pause(); updatePlayToggle(); seekTo(playerDuration(), true);
-});
+$("#jumpStart").addEventListener("click", () => jumpTo(0));
+$("#jumpEnd").addEventListener("click", () => jumpTo(playerDuration()));
 $("#stepBack").addEventListener("click", () => stepFrames(-1));
 $("#stepFwd").addEventListener("click", () => stepFrames(1));
 $("#secondBack").addEventListener("click", () => stepSeconds(-1));
@@ -4150,8 +4595,19 @@ initVideoEditor();
 ["play", "pause", "seeked", "timeupdate", "loadedmetadata"].forEach((evt) =>
   $("#recordingPlayer").addEventListener(evt, () => { updateScrubber(); ensureScrubLoop(); })
 );
-$("#recordingPlayer").addEventListener("play", updatePlayToggle);
-$("#recordingPlayer").addEventListener("pause", updatePlayToggle);
+$("#recordingPlayer").addEventListener("seeked", finishPlayerSeek);
+$("#scrubPreview").addEventListener("seeked", finishProxySeek);
+$("#recordingPlayer").addEventListener("play", () => {
+  // Playback always wins: abandon filmstrip seeks and release the hidden
+  // decoder so it cannot steal CPU or bandwidth from the visible video.
+  abortFilmstrip();
+  clearScrubPreview();
+  updatePlayToggle();
+});
+$("#recordingPlayer").addEventListener("pause", () => {
+  updatePlayToggle();
+  scheduleFilmstrip();
+});
 
 const scrubTrack = $("#scrubTrack");
 scrubTrack.addEventListener("mouseleave", () => {
@@ -4160,20 +4616,40 @@ scrubTrack.addEventListener("mouseleave", () => {
 scrubTrack.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType === "mouse" && ev.button !== 0) return;
   state.scrubbing = true;
+  // A drag outranks preview generation; restart the strip when the drag ends.
+  abortFilmstrip();
   try { scrubTrack.setPointerCapture(ev.pointerId); } catch (_) {}
   $("#recordingPlayer").pause();
   updatePlayToggle();
-  seekTo(scrubFraction(ev) * playerDuration());
+  const target = scrubFraction(ev) * playerDuration();
+  // The all-intra proxy follows every pointer move frame by frame; without it
+  // fall back to exact (not keyframe) seeks on the main video.
+  state.scrubPreviewMode = seekProxyTo(target);
+  if (!state.scrubPreviewMode) seekTo(target, true);
   ensureScrubLoop();
   ev.preventDefault();
 });
 scrubTrack.addEventListener("pointermove", (ev) => {
-  if (state.scrubbing) seekTo(scrubFraction(ev) * playerDuration());
+  if (!state.scrubbing) return;
+  const target = scrubFraction(ev) * playerDuration();
+  if (state.scrubPreviewMode) {
+    if (!seekProxyTo(target)) {
+      state.scrubPreviewMode = false;
+      seekTo(target, true);
+    }
+  } else {
+    seekTo(target, true);
+  }
 });
 const endScrub = () => {
   if (!state.scrubbing) return;
   state.scrubbing = false;
+  if (state.scrubPreviewMode) {
+    state.scrubPreviewMode = false;
+    scheduleProxySettle(300);
+  }
   ensureScrubLoop();
+  scheduleFilmstrip();
 };
 scrubTrack.addEventListener("pointerup", endScrub);
 scrubTrack.addEventListener("pointercancel", endScrub);
@@ -4198,8 +4674,8 @@ document.addEventListener("keydown", (e) => {
   else if (key === "l") stepSeconds(1);
   else if (e.key === ",") stepFrames(-1);
   else if (e.key === ".") stepFrames(1);
-  else if (e.key === "Home") { e.preventDefault(); v.pause(); updatePlayToggle(); seekTo(0); }
-  else if (e.key === "End") { e.preventDefault(); v.pause(); updatePlayToggle(); seekTo(playerDuration(), true); }
+  else if (e.key === "Home") { e.preventDefault(); jumpTo(0); }
+  else if (e.key === "End") { e.preventDefault(); jumpTo(playerDuration()); }
   else if (e.key === "+" || e.key === "=") { e.preventDefault(); zoomBy(ZOOM_FACTOR); }
   else if (e.key === "-" || e.key === "_") { e.preventDefault(); zoomBy(1 / ZOOM_FACTOR); }
   else if (e.key === "0") { e.preventDefault(); resetZoom(); }

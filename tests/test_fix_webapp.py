@@ -226,7 +226,7 @@ class SettingsPutTests(_ServerTestCase):
 
 
 class SidecarCleanupTests(_ServerTestCase):
-    def test_delete_removes_metadata_and_thumbnail(self):
+    def test_delete_removes_metadata_thumbnail_and_scrub_proxy(self):
         video = self.folder / "TK_creator_delete.mp4"
         video.write_bytes(b"mp4")
         sidecar = video.with_suffix(".json")
@@ -235,6 +235,12 @@ class SidecarCleanupTests(_ServerTestCase):
         sidecar.write_text(json.dumps({"file": video.name}), encoding="utf-8")
         thumb = video.with_suffix(".jpg")
         thumb.write_bytes(b"jpg")
+        proxy = state_mod.scrub_proxy_path(video)
+        proxy.write_bytes(b"proxy")
+        tmp_proxy = video.with_name(video.stem + ".scrub.tmp.mp4")
+        tmp_proxy.write_bytes(b"tmp")
+        legacy_proxy = video.with_name(video.stem + ".scrub.mp4")
+        legacy_proxy.write_bytes(b"old-proxy")
 
         status, _, _ = _request(
             self.port, "POST", "/api/recordings/delete",
@@ -245,8 +251,11 @@ class SidecarCleanupTests(_ServerTestCase):
         self.assertFalse(video.exists())
         self.assertFalse(sidecar.exists())
         self.assertFalse(thumb.exists())
+        self.assertFalse(proxy.exists())
+        self.assertFalse(legacy_proxy.exists())
+        self.assertFalse(tmp_proxy.exists())
 
-    def test_retention_removes_metadata_and_thumbnail(self):
+    def test_retention_removes_metadata_thumbnail_and_scrub_proxy(self):
         old_settings = dict(server_mod.STATE.settings)
         with patch.object(server_mod.STATE, "save"):
             try:
@@ -259,17 +268,85 @@ class SidecarCleanupTests(_ServerTestCase):
                 )
                 thumb = video.with_suffix(".jpg")
                 thumb.write_bytes(b"jpg")
+                proxy = state_mod.scrub_proxy_path(video)
+                proxy.write_bytes(b"proxy")
                 old = time.time() - 10 * 86400
-                for item in (video, sidecar, thumb):
+                for item in (video, sidecar, thumb, proxy):
                     os.utime(item, (old, old))
                 server_mod.STATE.settings["retention_days"] = 1
                 self.assertEqual(server_mod.STATE.cleanup_retention(), 1)
                 self.assertFalse(video.exists())
                 self.assertFalse(sidecar.exists())
                 self.assertFalse(thumb.exists())
+                self.assertFalse(proxy.exists())
             finally:
                 server_mod.STATE.settings.clear()
                 server_mod.STATE.settings.update(old_settings)
+
+    def test_retention_removes_proxy_when_metadata_is_missing(self):
+        old_settings = dict(server_mod.STATE.settings)
+        with patch.object(server_mod.STATE, "save"):
+            try:
+                video = self.folder / "TK_creator_nosidecar.mp4"
+                video.write_bytes(b"mp4")
+                proxy = video.with_name(video.stem + ".scrub.mp4")
+                proxy.write_bytes(b"proxy")
+                old = time.time() - 10 * 86400
+                for item in (video, proxy):
+                    os.utime(item, (old, old))
+                server_mod.STATE.settings["retention_days"] = 1
+                self.assertEqual(server_mod.STATE.cleanup_retention(), 1)
+                self.assertFalse(video.exists())
+                self.assertFalse(proxy.exists())
+            finally:
+                server_mod.STATE.settings.clear()
+                server_mod.STATE.settings.update(old_settings)
+
+    def test_prune_scrub_proxies_bounds_the_cache(self):
+        scratch_root = self.folder / "root"
+        scratch_root.mkdir()
+        now = time.time()
+        proxies = []
+        for index in range(3):
+            video = self.folder / f"TK_prune_{index}.mp4"
+            video.write_bytes(b"mp4")
+            proxy = state_mod.scrub_proxy_path(video)
+            proxy.write_bytes(b"x" * 600)
+            # Oldest first; prune must delete in that order.
+            os.utime(proxy, (now - 300 + index * 60, now - 300 + index * 60))
+            proxies.append(proxy)
+        # A superseded legacy proxy: prune reclaims it along with evictions.
+        orphan = self.folder / "TK_gone.scrub.mp4"
+        orphan.write_bytes(b"x" * 600)
+
+        with patch.object(state_mod, "ROOT", scratch_root), \
+                patch.object(state_mod, "SCRUB_PROXY_CACHE_MAX_BYTES", 1000):
+            self.assertEqual(server_mod.STATE.prune_scrub_proxies(), 3)
+            self.assertFalse(proxies[0].exists())
+            self.assertFalse(proxies[1].exists())
+            self.assertTrue(proxies[2].exists())
+            self.assertFalse(orphan.exists())
+            # The proxy being generated is never evicted by its own build.
+            with patch.object(state_mod, "SCRUB_PROXY_CACHE_MAX_BYTES", 1):
+                self.assertEqual(
+                    server_mod.STATE.prune_scrub_proxies(keep=proxies[2]), 0
+                )
+            self.assertTrue(proxies[2].exists())
+
+    def test_prune_reaches_per_creator_subfolders(self):
+        scratch_root = self.folder / "root2"
+        scratch_root.mkdir()
+        sub = self.folder / "nested_creator"
+        sub.mkdir()
+        orphan = sub / "TK_gone.scrub-v2.mp4"
+        orphan.write_bytes(b"x" * 100)
+        legacy = sub / "TK_gone.scrub.mp4"
+        legacy.write_bytes(b"x" * 100)
+        with patch.object(state_mod, "ROOT", scratch_root):
+            removed = server_mod.STATE.prune_scrub_proxies()
+        self.assertGreaterEqual(removed, 2)
+        self.assertFalse(orphan.exists())
+        self.assertFalse(legacy.exists())
 
 
 class ErrorLeakTests(_ServerTestCase):
@@ -451,34 +528,42 @@ class MediaSessionTests(unittest.TestCase):
     def tearDown(self):
         stream_mod.close_sessions()
 
-    def test_one_session_per_thread_and_config(self):
-        sessions = {}
+    def test_checked_out_sessions_are_distinct_and_reused_after_release(self):
+        first = stream_mod._session({"sessionid": "abc"}, device_id="device")
+        held = {}
 
         def worker():
-            sessions[threading.get_ident()] = stream_mod._session(
+            held["session"] = stream_mod._session(
                 {"sessionid": "abc"}, device_id="device"
             )
 
-        threads = [threading.Thread(target=worker) for _ in range(3)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-        self.assertEqual(len(sessions), 3)
-        self.assertEqual(len({id(session) for session in sessions.values()}), 3)
-        main = stream_mod._session({"sessionid": "abc"}, device_id="device")
-        self.assertIs(main, stream_mod._session({"sessionid": "abc"}, device_id="device"))
-        self.assertNotIn(id(main), {id(s) for s in sessions.values()})
+        thread = threading.Thread(target=worker)
+        thread.start()
+        thread.join()
+        # A second concurrent checkout must never share the first session.
+        self.assertIsNot(held["session"], first)
+        stream_mod._release_session(first)
+        reused = stream_mod._session({"sessionid": "abc"}, device_id="device")
+        self.assertIs(reused, first)
+        stream_mod._release_session(reused)
+        stream_mod._release_session(held["session"])
 
-    def test_session_cache_is_bounded_and_closes_evicted_sessions(self):
+    def test_session_pool_is_bounded_and_temp_sessions_close_on_release(self):
         with patch.object(stream_mod.requests.Session, "close", autospec=True) as close:
-            stream_mod._session({"sessionid": "base"})
+            held = []
             for index in range(stream_mod._MAX_MEDIA_SESSIONS + 6):
-                stream_mod._session({"sessionid": f"s-{index}"}, device_id=str(index))
-            self.assertLessEqual(
-                len(stream_mod._MEDIA_SESSIONS), stream_mod._MAX_MEDIA_SESSIONS
-            )
-            self.assertGreaterEqual(close.call_count, 1)
+                held.append(
+                    stream_mod._session(
+                        {"sessionid": f"s-{index}"}, device_id=str(index)
+                    )
+                )
+            pooled = sum(len(v) for v in stream_mod._MEDIA_SESSIONS.values())
+            self.assertLessEqual(pooled, stream_mod._MAX_MEDIA_SESSIONS)
+            for session in held:
+                stream_mod._release_session(session)
+            # Demand beyond the pool cap used temporary sessions, which are
+            # closed on release instead of being pooled.
+            self.assertGreaterEqual(close.call_count, 6)
 
     def test_close_sessions_clears_cache(self):
         stream_mod._session({"sessionid": "one"})
@@ -883,6 +968,31 @@ class MediaGuardTests(_ServerTestCase):
         self.assertEqual(status, 409)
         check.assert_not_called()
         self.assertNotIn(b"secret", body)
+
+    def test_hls_variant_playlist_is_recursively_rewritten(self):
+        variant = "https://pull.tiktokcdn.com/live/variant.m3u8"
+        account = {
+            "username": "creator",
+            "streams": [{"url": "https://pull.tiktokcdn.com/live/index.m3u8", "format": "hls"}],
+        }
+        rewritten = "#EXTM3U\n#EXTINF:1,\n/proxied-segment.ts\n"
+        with patch.object(server_mod.STATE, "accounts", {"creator": account}), \
+                patch.object(server_mod.STATE, "settings", {**server_mod.STATE.settings, "proxy": ""}), \
+                patch.object(server_mod, "_cookie_profile", return_value={
+                    "cookies": {}, "device_id": "d"
+                }), \
+                patch.object(stream_mod, "_allowed", return_value=True), \
+                patch.object(stream_mod, "fetch_playlist", return_value=rewritten) as fetch, \
+                patch.object(stream_mod, "pipe_asset") as pipe:
+            target = quote(variant, safe="")
+            status, headers, body = _request(
+                self.port, "GET", f"/hls/creator/asset?q=0&u={target}"
+            )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body.decode("utf-8"), rewritten)
+        self.assertIn("mpegurl", headers.get("content-type", ""))
+        self.assertEqual(fetch.call_args.args[0], variant)
+        pipe.assert_not_called()
 
     def test_hls_asset_passes_should_stop_callback(self):
         account = {

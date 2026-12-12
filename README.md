@@ -48,10 +48,10 @@ It opens in its own window like any other app. No browser tab.
 You need Windows 10/11 and the WebView2 Runtime (most machines already have it because Edge ships with it).
 
 1. Grab `TikTokLiveRecorder-vX.Y.Z-win64.zip` from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
-2. Unzip it somewhere, e.g. `C:\Tools\TikTokLiveRecorder`. No Python needed.
+2. Unzip it. You get one `TikTokLiveRecorder-vX.Y.Z-win64` folder; move or keep it anywhere, e.g. `C:\Tools\TikTokLiveRecorder`. No Python needed.
 3. Run `TikTokLiveRecorder.exe`.
 
-Keep the `_internal` folder next to the exe, it needs it. To uninstall, delete the folder.
+Keep the folder together: the exe needs `_internal`, and `licenses` holds the app, FFmpeg and third-party notices. `README.txt` inside the folder is a compact quick start. To uninstall, delete the folder.
 
 FFmpeg is bundled in the release zips. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself or point to it in **Settings → ffmpeg_path** (spaces in the path are fine).
 
@@ -294,13 +294,13 @@ python -m venv .venv
 .venv\Scripts\python.exe gui.py
 ```
 
-Tests (653 tests):
+Tests (from the repo root):
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
-**Building:** `scripts\build.bat` makes `dist\TikTokLiveRecorder-vX.Y.Z-win64\`, a matching zip and a `.zip.sha256`. It's a one-folder PyInstaller build, so ship the whole folder. A build gains the test-build marker only from the `testing` branch or an explicit `TLR_TEST_BUILD=1`, and between staging the bundle the script verifies the marker agrees with the build kind, so an official release can never pick the notice up by accident.
+**Building:** `scripts\build.bat` makes `dist\TikTokLiveRecorder-vX.Y.Z-win64\`, a matching zip and a `.zip.sha256`. The folder is deliberately minimal: `TikTokLiveRecorder.exe`, `README.txt`, `licenses\` and `_internal\`. The zip contains that folder itself, so extracting it never scatters files. It's a one-folder PyInstaller build, so ship the whole folder. A build gains the test-build marker only from the `testing` branch or an explicit `TLR_TEST_BUILD=1`, and between staging the bundle the script verifies the marker agrees with the build kind, so an official release can never pick the notice up by accident.
 
 **Test builds:** builds made from the `testing` branch, and anything built with `TLR_TEST_BUILD=1`, say so explicitly inside the app: the window title, the boot screen, a sidebar badge and a persistent banner all read **TEST BUILD**. They are staged under `dist\TikTokLiveRecorder-TESTING-vX.Y.Z-win64\` and CI ships `testing`-branch output as download artifacts only; those builds never reach Releases. Set `TLR_TEST_BUILD=0` to keep the notice off a `testing`-branch build.
 
@@ -318,11 +318,19 @@ Tests (653 tests):
 
 ## Changelog
 
-**7.8.1** (current)
+**7.8.1**
 - **Build reliability.** Explicitly selected encoders no longer make health checks fail on machines without runnable FFmpeg, and Telegram session copying/cleanup handles real on-disk sources and partial artifacts reliably. Read the full [v7.8.1 release notes](docs/releases/v7.8.1.md).
 
 **7.8.0**
 - **The Lockdown.** Massive security + recording-certainty campaign: exclusive output-path reservations (no more same-second overwrites), partial captures can no longer masquerade as finished MP4s, resilient transient-failure handling with live URL refresh, HLS/RTMP rejection in FLV pipelines, a hospital-grade request-body / keep-alive / Host validation suite, RFC-strict range handling, strict numerical validation (no silent truncation), single-source tray integration, OAuth-friendly Telegram session/config management, and multiview preview-cap discipline. Read the full [v7.8.0 release notes](docs/releases/v7.8.0.md). (703 tests passing, up from ~655.)
+
+**7.7.12** (testing build)
+- HLS previews now rewrite master and variant playlists through the local proxy, so streams that return a nested `.m3u8` play instead of exposing raw relative URLs.
+- Relative segment URLs resolve against the final redirected playlist URL.
+- Preview media requests retry without the configured proxy when it fails at the transport layer, matching account discovery's fallback.
+- Added `realcrius.com` to the allowed TikTok CDN hosts.
+- The hero player rejects malformed preview responses, handles unsupported modes, cleans up partial players after errors, and filters invalid quality entries.
+- Non-test builds restore the normal window title, and the TEST BUILD badge hides correctly when inactive.
 
 **7.7.11**
 - Cookie import now assigns the profile the importer actually filled, so imports stop "succeeding" while every account keeps its old cookies.

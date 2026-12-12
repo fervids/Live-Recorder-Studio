@@ -68,9 +68,14 @@ _REDIRECT_STATUSES = frozenset({300, 301, 302, 303, 307, 308})
 # Bounded recovery for TLS/transport failures in the streaming download. A
 # retry is only attempted before the first byte is yielded: a live CDN stream
 # restarted mid-file would duplicate bytes already sent to the recorder.
+# Delays stay tiny because a live edge does not wait: backing off for seconds
+# before the first frame only widens the missing gap at recording start.
 _DOWNLOAD_TLS_RETRIES = 2
-_DOWNLOAD_RETRY_BASE_S = 0.25
-_DOWNLOAD_RETRY_MAX_S = 1.0
+_DOWNLOAD_RETRY_BASE_S = 0.1
+_DOWNLOAD_RETRY_MAX_S = 0.5
+# 16 KiB reads keep delivery latency in the low milliseconds at live bitrates
+# while avoiding the per-4-KiB Python overhead of the old chunk size.
+_DOWNLOAD_CHUNK_SIZE = 16 * 1024
 
 # A redirect is only a country/login gate when it actually points at one of
 # these path/host segments. Bare URL normalisation (``/live`` -> ``/live/`` via
@@ -969,12 +974,18 @@ class TikTokAPI:
         out.sort(key=lambda s: (s["format"] != "flv", -_safe_level(s.get("level"))))
         return out
 
-    def _room_info_payload(self, room_id: str) -> dict:
-        """Fetch the room/info payload once (the single source of live state)."""
+    def _room_info_payload(self, room_id: str, referer: str | None = None) -> dict:
+        """Fetch the room/info payload once (the single source of live state).
+
+        ``referer`` is the page a browser would be on when firing this XHR
+        (the creator's live page when known), so the fetch metadata matches
+        the navigation that precedes it instead of always claiming the root.
+        """
         bump("room_info")
         response = self._get_browser(
             f"{self.WEBCAST_URL}/webcast/room/info/?aid=1988&room_id={room_id}",
             KIND_XHR,
+            referer=referer,
         )
         try:
             return response.json()
@@ -1042,7 +1053,10 @@ class TikTokAPI:
         # A persistent WAF/rate-limit refusal is *not* a "not live" answer and
         # must not be reported as one.
         try:
-            payload = self._room_info_payload(room_id)
+            payload = self._room_info_payload(
+                room_id,
+                referer=f"{self.BASE_URL}/@{user}/live" if user else None,
+            )
         except RateLimitedError:
             raise
         except Exception as exc:
@@ -1361,7 +1375,10 @@ class TikTokAPI:
         for endpoint, params in endpoints:
             response = None
             try:
-                response = self._get_browser(endpoint, KIND_XHR, params=params)
+                response = self._get_browser(
+                    endpoint, KIND_XHR, params=params,
+                    referer=f"{self.BASE_URL}/@{user}",
+                )
                 if response.status_code != StatusCode.OK:
                     continue
                 data = response.json()
@@ -1637,7 +1654,10 @@ class TikTokAPI:
         falls back to scraping the live page directly.
         """
         try:
-            data = self._room_info_payload(room_id)
+            data = self._room_info_payload(
+                room_id,
+                referer=f"{self.BASE_URL}/@{user}/live" if user else None,
+            )
         except Exception:
             data = {}
         if not isinstance(data, dict):
@@ -1701,7 +1721,7 @@ class TikTokAPI:
                     timeout=timeout,
                 )
                 stream.raise_for_status()
-                for chunk in stream.iter_content(chunk_size=4096):
+                for chunk in stream.iter_content(chunk_size=_DOWNLOAD_CHUNK_SIZE):
                     if chunk:
                         yielded = True
                         yield chunk

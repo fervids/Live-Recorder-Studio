@@ -44,12 +44,28 @@ class AutoMonitorTests(unittest.TestCase):
     def test_auto_detect_interval_is_60_seconds(self):
         self.assertEqual(state_mod._AUTO_DETECT_INTERVAL_S, 60.0)
 
-    def test_paced_delay_caps_auto_accounts_at_60s(self):
+    def test_paced_delay_jitters_auto_accounts_within_detect_cap(self):
         acc = {"auto_record": True}
+
+        class StubPacer:
+            def __init__(self, value):
+                self.value = value
+
+            def next_delay(self, base, kind="api"):
+                return self.value
+
+        with patch.object(self.app, "_pacer", return_value=StubPacer(10.0)):
+            low = self.app._paced_delay(65, acc)
+        with patch.object(self.app, "_pacer", return_value=StubPacer(20.0)):
+            high = self.app._paced_delay(65, acc)
+        # Jittered cadence inside [60s floor, max-detect cap], never a
+        # metronomic exactly-60.0s poll and never above the detect cap.
+        self.assertGreaterEqual(low, 60.0)
+        self.assertLessEqual(high, 120.0)
+        self.assertGreater(high, low)
         with patch.object(self.app, "_pacer", return_value=None):
-            delay = self.app._paced_delay(900, acc)
-        self.assertGreaterEqual(delay, 60.0)
-        self.assertLessEqual(delay, 61.0)
+            capped = self.app._paced_delay(900, acc)
+        self.assertTrue(60.0 <= capped <= 120.0, capped)
 
     def test_manual_accounts_keep_normal_backoff(self):
         acc = {"auto_record": False}

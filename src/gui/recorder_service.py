@@ -102,6 +102,22 @@ _MAX_TAG_DATA_SIZE = 8 * 1024 * 1024
 # next candidate. A successful chunk resets the counter.
 _MAX_NETWORK_RETRIES = 5
 
+# First reconnect after a transport blip should be almost immediate: a live
+# CDN has already moved on, so waiting seconds only widens the missing gap.
+# Later attempts back off exponentially and remain jittered by the caller.
+_RECONNECT_BASE_DELAY_S = 0.1
+_RECONNECT_MAX_DELAY_S = 2.0
+
+# Flush capture bytes to disk in small blocks. Holding back 512 KiB meant a
+# crash/kill during a network blip could lose a noticeable slice of frames.
+_RECORD_FLUSH_BYTES = 128 * 1024
+
+
+def _reconnect_delay(failures: int) -> float:
+    """Exponential reconnect backoff: 0.1s, 0.2s, 0.4s ... capped at 2s."""
+    exponent = max(0, int(failures) - 1)
+    return min(_RECONNECT_BASE_DELAY_S * (2 ** exponent), _RECONNECT_MAX_DELAY_S)
+
 # Text carried by wrapped TLS failures whose original exception type is often
 # lost by the time it reaches the recorder (e.g. urllib3 ProtocolError).
 _TLS_TEXT_MARKERS = (
@@ -584,6 +600,23 @@ class RecordingJob:
         except Exception:
             pass
 
+    def _reset_session_stats(self, status: str, message: str = "") -> None:
+        """Clear per-session counters before a new attempt or a watch-idle wait.
+
+        The stats object is reused for the job's whole life (automatic mode
+        watches/rechecks indefinitely). Without a reset, a finished session's
+        elapsed/bytes/output_file leak into the next attempt: the UI then
+        shows a phantom session stuck at STARTING with the old recording's
+        numbers long after the live stream actually ended.
+        """
+        self.stats.status = status
+        self.stats.message = message
+        self.stats.elapsed = 0
+        self.stats.bytes_written = 0
+        self.stats.started_at = 0.0
+        self.stats.output_file = ""
+        self._push_stats()
+
     def _wait_jittered(self, seconds: float, spread: float = 0.25, low: float | None = None) -> bool:
         """Cooperative jittered wait; True means a stop was requested."""
         try:
@@ -693,6 +726,9 @@ class RecordingJob:
         stamp = time.strftime('%Y.%m.%d_%H-%M-%S', time.localtime())
         root = Path(self.output_dir) if self.output_dir else Path(".")
         if self.output_dir:
+            # One folder per creator keeps the output tree browsable instead
+            # of one flat pile of TK_<user>_<date> files from every account.
+            root = Path(self.output_dir) / user
             root.mkdir(parents=True, exist_ok=True)
         base = f"TK_{user}_{stamp}"
         suffix = 0
@@ -840,18 +876,23 @@ class RecordingJob:
                 self._run_once()
                 if self.stop_event.is_set():
                     break
-                # _run_once returns after a recording finished; keep watching
+                # _run_once returns after a recording finished; keep watching.
+                # Clear the finished session's counters/status first so the UI
+                # does not keep showing a phantom STARTING session (with the
+                # old elapsed/bytes) while we wait for the next live.
+                self._reset_session_stats("idle", "Waiting for next live…")
                 self._emit("log", message=f"Waiting ~{self.automatic_interval} min before recheck…")
                 if self._wait_jittered(self.automatic_interval * 60, spread=0.25, low=0.8):
                     break
             except (UserLiveError, LiveNotFound) as ex:
-                self.stats.status = "starting"
-                self.stats.message = str(ex)
+                # Watching, not starting: no session is in progress, and any
+                # previous session's counters must not linger in the UI.
+                self._reset_session_stats("idle", str(ex))
                 self._emit("log", message=f"{ex} — retry in ~{self.automatic_interval} min")
-                self._push_stats()
                 if self._wait_jittered(self.automatic_interval * 60, spread=0.25, low=0.8):
                     break
             except Exception as ex:
+                self._reset_session_stats("idle", str(ex))
                 self._emit("log", message=f"Automatic loop error: {ex}")
                 if self._wait_jittered(60, spread=0.25, low=0.8):
                     break
@@ -868,6 +909,9 @@ class RecordingJob:
 
         if self.stop_event.is_set():
             return
+        # Every attempt starts from clean counters: STARTING must mean "this
+        # attempt is resolving right now", never a previous session's numbers.
+        self._reset_session_stats("starting", "Resolving stream…")
         api = None
         # Each automatic iteration owns a complete API session. Release any
         # prior client before constructing its replacement.
@@ -994,23 +1038,32 @@ class RecordingJob:
         self.stats.bytes_written = 0
         self._push_stats()
         last_disk_check = 0.0
-        # A duration/disk limit ends the whole job; a stall only rotates CDNs.
+        # A duration/disk limit ends the whole job; a stall only rotates CDNs
+        # unless the room check confirms the creator actually ended the live.
         abort_job = False
+        stream_dead = False
         # Accumulated across CDN retries and rotations: any changed AVC config
         # forces a full re-encode at conversion time.
         avc_config_changed = False
         splice_count = 0
         reconnect_count = 0
+        # One normalizer (and one output file) for the whole session. Rotating
+        # to another CDN appends the next segment onto this timeline instead
+        # of truncating everything already captured.
+        normalizer = FlvTimestampNormalizer()
+        session_bytes_written = 0
 
         for index, live_url in enumerate(live_urls, start=1):
             if self.stop_event.is_set():
                 break
             self.stats.live_url_index = index
             self._emit("log", message=f"Trying stream {index}/{len(live_urls)}…")
-            buffer_size = 512 * 1024
+            buffer_size = _RECORD_FLUSH_BYTES
             buffer = bytearray()
-            normalizer = FlvTimestampNormalizer()
-            bytes_written = 0
+            cdn_bytes_written = 0
+            splices_before = normalizer.splices
+            reconnects_before = normalizer.reconnects
+            avc_changed_before = normalizer.avc_config_changed
             # Per-CDN timer, used only for stall detection.
             last_chunk_ts = time.time()
             # Bounded transport retry budget for this CDN. A CDN that yields a
@@ -1025,14 +1078,17 @@ class RecordingJob:
             io_error = None
             stream_error = None
             try:
-                with open(output, "wb") as out_file:
+                # First CDN creates/truncates the capture; later CDNs append so
+                # a rotation never erases frames already recorded.
+                with open(output, "wb" if index == 1 else "ab") as out_file:
                     try:
-                        # The stream itself is the liveness signal: while bytes
-                        # arrive the room is live, so we never poll the API
-                        # mid-recording. Both limits must be re-evaluated for
-                        # every chunk: a live generator keeps control inside the
-                        # ``for`` loop indefinitely, so checks placed outside it
-                        # run only once per CDN.
+                        # While bytes arrive the stream itself is the liveness
+                        # signal, so we never poll the API mid-recording; only
+                        # a stall longer than stall_timeout triggers one
+                        # liveness check (see _mark_stalled). Both limits must
+                        # be re-evaluated for every chunk: a live generator
+                        # keeps control inside the ``for`` loop indefinitely, so
+                        # checks placed outside it run only once per CDN.
                         def _disk_limit_reached() -> bool:
                             nonlocal last_disk_check
                             if self.min_free_gb <= 0:
@@ -1052,6 +1108,34 @@ class RecordingJob:
                             self.stop_event.set()
                             return True
 
+                        def _room_still_live() -> bool:
+                            """Best-effort liveness check used only after a stall.
+
+                            While bytes flow the stream itself is the liveness
+                            signal and the API is never polled. Once data has
+                            stopped for ``stall_timeout``, one room check
+                            distinguishes "creator ended the live" (finish now)
+                            from "this CDN is wedged" (rotate). Any failure to
+                            answer means unknown: keep trying the other CDNs.
+                            """
+                            resolve = getattr(api, "resolve_stream", None)
+                            if not callable(resolve):
+                                return True
+                            try:
+                                alive = resolve(room_id, user=user)[0]
+                            except Exception:
+                                return True
+                            return bool(alive)
+
+                        def _mark_stalled() -> bool:
+                            """True when the stall means the live actually ended."""
+                            nonlocal stream_dead
+                            if not _room_still_live():
+                                stream_dead = True
+                                self._emit("log", message="Live stream ended — saving the recording…")
+                                return True
+                            return False
+
                         def _handle_network_error(ex) -> None:
                             """Retry a transient transport/TLS failure in place.
 
@@ -1068,6 +1152,17 @@ class RecordingJob:
                                 "debug",
                                 message=f"{type(ex).__name__}: {str(ex)[:160]}",
                             )
+                            if _is_ssl_error(ex):
+                                # A bad-record-MAC / TLS alert can poison the
+                                # pooled connection. Rebuild the API sessions
+                                # (same identity/cookies/proxy) before retrying
+                                # or rotating so the next attempt starts clean.
+                                refresh = getattr(api, "_refresh_http_sessions", None)
+                                if callable(refresh):
+                                    try:
+                                        refresh()
+                                    except Exception:
+                                        pass
                             if network_retries >= _MAX_NETWORK_RETRIES:
                                 self._emit(
                                     "log",
@@ -1079,7 +1174,8 @@ class RecordingJob:
                                 # Accumulated retries can exceed min_stream_bytes
                                 # even though the CDN never delivered a healthy
                                 # stream. Mark the cap so the outer loop rotates
-                                # instead of finalizing this partial capture.
+                                # to the next CDN; already-captured frames stay
+                                # in the file and the next segment is appended.
                                 retry_cap_hit = True
                                 stop_this = True
                                 return
@@ -1091,10 +1187,13 @@ class RecordingJob:
                                 ),
                             )
                             if time.time() - last_chunk_ts >= self.stall_timeout:
-                                self._emit("log", message="Stream stalled — trying next stream…")
+                                if not _mark_stalled():
+                                    self._emit("log", message="Stream stalled — trying next stream…")
                                 stop_this = True
                                 return
-                            if self._wait_jittered(2.0, spread=0.5, low=0.75):
+                            if self._wait_jittered(
+                                _reconnect_delay(network_retries), spread=0.5, low=0.75
+                            ):
                                 stop_this = True
 
                         while not self.stop_event.is_set() and not stop_this:
@@ -1114,14 +1213,16 @@ class RecordingJob:
                                     # the timer: a trickling stream must not be
                                     # able to avoid CDN rotation.
                                     if time.time() - last_chunk_ts >= self.stall_timeout:
-                                        self._emit("log", message=f"No data for {int(self.stall_timeout)}s — trying next stream…")
+                                        if not _mark_stalled():
+                                            self._emit("log", message=f"No data for {int(self.stall_timeout)}s — trying next stream…")
                                         stop_this = True
                                         break
                                     if chunk:
                                         fixed = normalizer.feed(chunk)
                                         if fixed:
                                             buffer.extend(fixed)
-                                            bytes_written += len(fixed)
+                                            cdn_bytes_written += len(fixed)
+                                            session_bytes_written += len(fixed)
                                         last_chunk_ts = time.time()
                                     if len(buffer) >= buffer_size:
                                         # Clear first so a failed write cannot
@@ -1131,7 +1232,7 @@ class RecordingJob:
                                         buffer.clear()
                                         out_file.write(pending)
                                     self.stats.elapsed = time.time() - session_start
-                                    self.stats.bytes_written = bytes_written
+                                    self.stats.bytes_written = session_bytes_written
                                     # throttle UI updates: push every ~0.5s
                                     self._push_stats_throttled()
                                     if self.duration and (time.time() - session_start) >= self.duration:
@@ -1147,7 +1248,8 @@ class RecordingJob:
                                     and not stream_ended
                                     and time.time() - last_chunk_ts >= self.stall_timeout
                                 ):
-                                    self._emit("log", message=f"No data for {int(self.stall_timeout)}s — trying next stream…")
+                                    if not _mark_stalled():
+                                        self._emit("log", message=f"No data for {int(self.stall_timeout)}s — trying next stream…")
                                     stop_this = True
                                 if stream_ended or stop_this:
                                     break
@@ -1165,8 +1267,8 @@ class RecordingJob:
                                 _handle_network_error(ex)
                     finally:
                         # Always persist buffered bytes, including when the loop
-                        # exits via an exception. Skipping this used to lose up
-                        # to 512 KiB and the next CDN's "wb" truncated the file.
+                        # exits via an exception. Later CDNs append to this same
+                        # file, so buffered frames must reach disk here.
                         try:
                             tail = normalizer.finish()
                             if tail:
@@ -1229,9 +1331,11 @@ class RecordingJob:
                 return
 
             avc_config_changed = avc_config_changed or normalizer.avc_config_changed
-            splice_count += normalizer.splices
-            reconnect_count += normalizer.reconnects
-            if normalizer.avc_config_changed:
+            splice_count = normalizer.splices
+            reconnect_count = normalizer.reconnects
+            splices_delta = normalizer.splices - splices_before
+            reconnects_delta = normalizer.reconnects - reconnects_before
+            if normalizer.avc_config_changed and not avc_changed_before:
                 self._emit(
                     "log",
                     message=(
@@ -1239,12 +1343,12 @@ class RecordingJob:
                         "re-encoding so the clip stays playable."
                     ),
                 )
-            if normalizer.splices or normalizer.reconnects:
+            if splices_delta or reconnects_delta:
                 parts = []
-                if normalizer.reconnects:
-                    parts.append(f"{normalizer.reconnects} CDN reconnect(s)")
-                if normalizer.splices:
-                    parts.append(f"{normalizer.splices} timestamp jump(s)")
+                if reconnects_delta:
+                    parts.append(f"{reconnects_delta} CDN reconnect(s)")
+                if splices_delta:
+                    parts.append(f"{splices_delta} timestamp jump(s)")
                 self._emit(
                     "log",
                     message=(
@@ -1252,7 +1356,7 @@ class RecordingJob:
                         "playback will stay continuous."
                     ),
                 )
-            self.stats.bytes_written = bytes_written
+            self.stats.bytes_written = session_bytes_written
             self.stats.elapsed = time.time() - session_start
             self._push_stats()
 
@@ -1270,14 +1374,20 @@ class RecordingJob:
                 self._emit("log", message=f"Recording stopped: {Path(output).name}")
                 break
 
-            if retry_cap_hit:
-                # A CDN that exhausted its transport retry budget is not a
-                # successful capture, regardless of how many bytes its failed
-                # reconnects accumulated. Never convert/finalize it here.
-                continue
-            if bytes_written >= min_stream_bytes:
+            if stream_dead:
+                # The creator ended the live (confirmed by the stall-time room
+                # check): finish with what was captured instead of rotating
+                # through the remaining dead CDN candidates.
                 break
-            self._emit("log", message=f"Stream {index} returned only {bytes_written} bytes — trying next…")
+
+            if retry_cap_hit:
+                # This CDN exhausted its transport retry budget. Rotate to the
+                # next candidate; its segment is appended to the same capture
+                # (and spliced onto one timeline) instead of replacing it.
+                continue
+            if cdn_bytes_written >= min_stream_bytes:
+                break
+            self._emit("log", message=f"Stream {index} returned only {cdn_bytes_written} bytes — trying next…")
         else:
             if self.stop_event.is_set():
                 # All CDNs were exhausted at the same moment a stop arrived;
@@ -1286,11 +1396,24 @@ class RecordingJob:
                 self.stats.message = "Stopped by user"
                 self._push_stats()
                 return
+            # Every CDN was interrupted, but the spliced capture on disk may
+            # still hold a long, usable recording. Preserve and convert it
+            # rather than deleting frames the user already waited for.
             try:
-                Path(output).unlink(missing_ok=True)
-            except Exception:
-                pass
-            raise LiveNotFound("Unable to retrieve live stream URL (all CDNs failed).")
+                captured_bytes = Path(output).stat().st_size if Path(output).exists() else 0
+            except OSError:
+                captured_bytes = 0
+            if captured_bytes >= min_stream_bytes:
+                self._emit(
+                    "log",
+                    message="All streams were interrupted — saving the footage captured so far.",
+                )
+            else:
+                try:
+                    Path(output).unlink(missing_ok=True)
+                except Exception:
+                    pass
+                raise LiveNotFound("Unable to retrieve live stream URL (all CDNs failed).")
 
         # Convert + optional telegram upload
         if Path(output).exists() and Path(output).stat().st_size >= min_stream_bytes:

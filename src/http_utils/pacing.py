@@ -80,6 +80,15 @@ class PacingPolicy:
     jitter_cv: float = 0.35
     jitter_min_s: float = 3.0
     jitter_max_s: float = 25.0
+    # Related requests fired together by one user action (room lookup, then
+    # room info) cluster like a page load: follow-ups inside this window use
+    # the short burst gap instead of the full between-actions gap. Cold gaps
+    # are lognormal around the configured mean, with an occasional longer
+    # reading/thinking pause.
+    burst_window_s: float = 1.5
+    burst_gap_ms: int = 180
+    reading_pause_probability: float = 0.04
+    reading_pause_max_s: float = 8.0
     respect_retry_after: bool = True
     adaptive_enabled: bool = True
     retry_after_cap_s: float = 1800.0
@@ -253,14 +262,66 @@ class RequestPacer:
             return float(default)
         return number if math.isfinite(number) else float(default)
 
-    def _gap_duration_locked(self) -> float:
-        """Jittered, adaptive base gap in seconds (caller holds the lock)."""
+    def _lognormal_locked(self, mean_s: float, cv: float, lo: float, hi: float) -> float:
+        """Lognormal sample with the given mean, clamped to [lo, hi] (lock held)."""
+        mean = max(0.0, self._finite(mean_s, 0.0))
+        lo = max(0.0, self._finite(lo, 0.0))
+        hi = max(lo, self._finite(hi, lo))
+        if mean <= 0:
+            return lo
+        cv = min(max(0.0, self._finite(cv, 0.35)), 10.0)
+        try:
+            sigma = math.sqrt(math.log1p(cv * cv))
+            mu = math.log(max(mean, 1e-9)) - (sigma * sigma) / 2.0
+            sample = math.exp(mu + sigma * self._rng.gauss(0.0, 1.0))
+        except (OverflowError, ValueError):
+            sample = mean
+        return min(hi, max(lo, sample))
+
+    def _gap_duration_locked(self, context: str = "api") -> float:
+        """Jittered, adaptive base gap in seconds (caller holds the lock).
+
+        Two regimes, mirroring how a person actually drives a page:
+
+        * **Burst** — a follow-up request arriving shortly after the previous
+          one (one user action firing its related calls) waits only a short,
+          tightly-jittered gap.
+        * **Cold** — the first request after a lull waits a lognormal gap
+          around the configured mean (most waits near it, a natural long
+          tail), occasionally stretched by a reading/thinking pause.
+        """
         policy = self.policy
-        gap = (
-            self._finite(policy.min_gap_ms, 500)
-            + self._rng.uniform(0.0, max(0.0, self._finite(policy.gap_jitter_ms, 700)))
-        ) / 1000.0
-        return max(0.0, gap * self._adaptive)
+        min_gap_ms = max(0.0, self._finite(policy.min_gap_ms, 500))
+        jitter_ms = max(0.0, self._finite(policy.gap_jitter_ms, 700))
+        if jitter_ms <= 0:
+            # Explicitly configured fixed spacing: no jitter, no burst or
+            # reading-pause variation (deterministic slot arithmetic).
+            return min((min_gap_ms / 1000.0) * self._adaptive, 30.0)
+        now = self._clock()
+        last = self._last_call.get(context)
+        burst_window = max(0.0, self._finite(policy.burst_window_s, 1.5))
+        burst_mean_s = max(0.0, self._finite(policy.burst_gap_ms, 180)) / 1000.0
+        if (
+            burst_window > 0
+            and burst_mean_s > 0
+            and last is not None
+            and 0.0 <= (now - last) < burst_window
+        ):
+            gap = self._lognormal_locked(burst_mean_s, 0.6, 0.05, 0.6)
+            return min(gap * self._adaptive, 10.0)
+        mean_s = (min_gap_ms + jitter_ms / 2.0) / 1000.0
+        lo = (min_gap_ms * 0.8) / 1000.0
+        hi = mean_s * 5.0 + jitter_ms / 1000.0
+        gap = self._lognormal_locked(
+            mean_s, self._finite(policy.jitter_cv, 0.35), lo, hi
+        )
+        probability = min(
+            max(0.0, self._finite(policy.reading_pause_probability, 0.04)), 1.0
+        )
+        if probability > 0 and self._rng.random() < probability:
+            gap *= self._rng.uniform(1.8, 3.5)
+            gap = min(gap, max(hi, self._finite(policy.reading_pause_max_s, 8.0)))
+        return min(max(0.0, gap * self._adaptive), 30.0)
 
     def _claim_slot_locked(self, context: str, gap: float) -> float:
         """Claim a unique slot and return the delay until it (lock held).
@@ -331,8 +392,10 @@ class RequestPacer:
             now = self._clock()
             last = self._last_call.get(context)
             previous_delay = self._last_returned.get(context, 0.0)
+            # Measure the gap (burst vs cold) against the *previous* call
+            # before stamping this decision as the new last-call time.
+            gap = self._gap_duration_locked(context)
             self._last_call[context] = now
-            gap = self._gap_duration_locked()
             cooldown = self._cooldown_locked() if self.policy.respect_retry_after else 0.0
 
         if last is None:
@@ -358,7 +421,7 @@ class RequestPacer:
         if not self.policy.enabled:
             return self.cooldown_remaining() if self.policy.respect_retry_after else 0.0
         with self._lock:
-            gap = self._gap_duration_locked()
+            gap = self._gap_duration_locked(context)
             cooldown = self._cooldown_locked() if self.policy.respect_retry_after else 0.0
             if context not in self._next_allowed:
                 # First call has no predecessor to space from.

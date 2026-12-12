@@ -20,7 +20,7 @@ import random
 from collections import deque
 from dataclasses import asdict
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from gui.live_info import LiveInfoFetcher
 from utils.no_window import kwargs as _no_window_kwargs
@@ -61,9 +61,13 @@ class StateLoadProtectionError(RuntimeError):
 _AUTO_DETECT_INTERVAL_S = 60.0
 _MIGRATION_MARKER = "legacy_json_migrated"
 
-# Cached avatar images refresh at most once a day per account (and whenever
-# the resolved avatar URL changes), so the accounts section can render the
-# last known picture before the first TikTok check of a session finishes.
+# Cached avatar images refresh at most once a day per account, so the
+# accounts section can render the last known picture straight away — after a
+# restart, before the first check, and offline. TikTok re-signs avatar URLs
+# (expiry/signature query params, host aliases) on every response, so neither
+# the download gate nor the disk cache may key on the full URL: checks
+# compare URL paths, and the disk cache is keyed by username. Keying on the
+# raw URL re-downloaded the same picture on every check cycle.
 _AVATAR_CACHE_MAX_AGE_S = 86_400
 # A failed avatar download is retried no more than once an hour per account:
 # the check cadence must not turn into a failing avatar fetch every cycle.
@@ -134,42 +138,83 @@ def _download_avatar_bytes(url: str, *, proxy: str | None) -> str | None:
     return base64.b64encode(data).decode("ascii")
 
 
-def _avatar_cache_key(username: str, url: str) -> str:
-    import hashlib
+def _avatar_identity(url: str) -> str:
+    """Stable identity of an avatar URL, ignoring rotating signature params.
 
+    TikTok signs CDN URLs afresh on every API response (expiry/signature in
+    the query, sometimes a different CDN host alias), so comparing full URLs
+    made every check look like the picture had changed and re-downloaded it.
+    The path carries the image object identity; a genuinely new profile
+    picture gets a new path.
+    """
+    text = str(url or "").strip()
+    if not text:
+        return ""
+    try:
+        path = urlsplit(text).path
+    except Exception:
+        path = text
+    return path or text
+
+
+def _avatar_cache_key(username: str, url: str | None = None) -> str:
+    # Keyed by username only: the account's picture is adopted from disk at
+    # startup/render time, before any check runs and no fresh URL is known.
+    # ``url`` is accepted for call-site compatibility and ignored.
     return hashlib.sha256(
-        (str(username or "") + "\\x00" + str(url or "")).encode("utf-8")
+        (str(username or "").strip().lower() + "\x00avatar").encode("utf-8")
     ).hexdigest()
 
 
-def _avatar_cache_path(username: str, url: str):
+def _avatar_cache_path(username: str, url: str | None = None):
     return avatar_cache_dir() / (_avatar_cache_key(username, url) + ".b64")
 
 
-def _load_cached_avatar(username: str, url: str) -> str | None:
-    """Return a previously cached avatar (base64) from disk, if fresh."""
-    if not url:
-        return None
-    path = _avatar_cache_path(username, url)
+def _prune_avatar_cache() -> None:
+    """Drop expired cached avatars (best-effort; runs on each store)."""
+    try:
+        cutoff = time.time() - _AVATAR_CACHE_MAX_AGE_S
+        for path in avatar_cache_dir().glob("*.b64"):
+            try:
+                if path.stat().st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+            except OSError:
+                continue
+    except Exception:
+        pass
+
+
+def _load_cached_avatar_entry(username: str) -> tuple[str, float] | None:
+    """Return ``(base64, cached_at)`` for an account's disk avatar, if fresh."""
+    path = _avatar_cache_path(username)
     try:
         if not path.is_file():
             return None
-        if time.time() - path.stat().st_mtime > _AVATAR_CACHE_MAX_AGE_S:
+        stat = path.stat()
+        if time.time() - stat.st_mtime > _AVATAR_CACHE_MAX_AGE_S:
             return None
         data = path.read_text(encoding="ascii").strip()
-        return data or None
+        return (data, stat.st_mtime) if data else None
     except Exception:
         return None
 
 
-def _store_cached_avatar(username: str, url: str, blob: str | None) -> None:
+def _load_cached_avatar(username: str, url: str | None = None) -> str | None:
+    """Return a previously cached avatar (base64) from disk, if fresh."""
+    entry = _load_cached_avatar_entry(username)
+    return entry[0] if entry else None
+
+
+def _store_cached_avatar(username: str, url: str | None, blob: str | None) -> None:
     """Persist a downloaded avatar (base64) to the cache folder."""
-    if not url or not blob:
+    if not username or not blob:
         return
     try:
-        _avatar_cache_path(username, url).write_text(blob, encoding="ascii")
+        _avatar_cache_path(username).write_text(blob, encoding="ascii")
     except Exception as exc:
         _LOG.debug("Could not store avatar cache for %s: %s", username, exc)
+        return
+    _prune_avatar_cache()
 
 # Politeness helpers are optional during staged rollout: keep the app working
 # (and old settings files loadable) even if a helper module is not present.
@@ -180,9 +225,125 @@ except ImportError:
     RequestPacer = None
 
 try:
-    from http_utils.fingerprint import BrowserProfile
+    from http_utils.fingerprint import KIND_NAV, BrowserProfile
 except ImportError:
+    KIND_NAV = "web_navigation"
     BrowserProfile = None
+
+
+# --- pooled live-info API clients -------------------------------------------
+# A browser keeps one tab/session alive across checks: same TLS connections,
+# same cookie jar (including server-rotated msToken), same device identity.
+# Creating a fresh TikTokAPI (new HttpClient, new TLS handshake, reseeded
+# cookies) for every check is the opposite of that. Live-info fetchers check
+# a client out of this small pool for one fetch and return it afterwards, so
+# sequential checks reuse a warm session while concurrent checks still never
+# share one client. The pool is keyed by proxy/device/cookies/settings, so a
+# cookie or pacer/settings change naturally checks out a different client.
+_LIVE_API_MAX_POOLED = 4
+_LIVE_API_FREE: dict[tuple, list] = {}
+_LIVE_API_INUSE: dict[int, tuple] = {}
+_LIVE_API_TEMP: dict[int, tuple] = {}
+_LIVE_API_COUNT = 0
+_LIVE_API_LOCK = threading.Lock()
+
+
+def _cookie_fingerprint(cookies) -> tuple:
+    if not cookies:
+        return ()
+    try:
+        return tuple(sorted((str(k), str(v)) for k, v in dict(cookies).items()))
+    except Exception:
+        pass
+    try:
+        return tuple(sorted((str(c.name), str(c.value)) for c in cookies))
+    except Exception:
+        return ()
+
+
+def _close_live_api(api) -> None:
+    close = getattr(api, "close", None)
+    if callable(close):
+        try:
+            close()
+            return
+        except Exception:
+            pass
+    shutdown = getattr(api, "shutdown", None)
+    if callable(shutdown):
+        try:
+            shutdown()
+        except Exception:
+            pass
+
+
+def _live_api_checkout(key, factory):
+    """Check out a pooled live-info API client for ``key`` (pair with release)."""
+    global _LIVE_API_COUNT
+    with _LIVE_API_LOCK:
+        free = _LIVE_API_FREE.get(key)
+        if free:
+            api = free.pop()
+            if not free:
+                del _LIVE_API_FREE[key]
+            _LIVE_API_INUSE[id(api)] = (key, api)
+            return api
+    # Build outside the lock: client construction may probe a proxy (slow),
+    # and only the registration needs to be atomic.
+    api = factory()
+    with _LIVE_API_LOCK:
+        if _LIVE_API_COUNT < _LIVE_API_MAX_POOLED:
+            _LIVE_API_COUNT += 1
+            _LIVE_API_INUSE[id(api)] = (key, api)
+        else:
+            _LIVE_API_TEMP[id(api)] = (key, api)
+    return api
+
+
+def _live_api_release(api, discard: bool = False) -> None:
+    """Return a checked-out live-info API client to the pool (or close it)."""
+    global _LIVE_API_COUNT
+    if api is None:
+        return
+    close_it = False
+    with _LIVE_API_LOCK:
+        entry = _LIVE_API_INUSE.pop(id(api), None)
+        if entry is not None:
+            key, pooled = entry
+            if pooled is not api:
+                return
+            if discard:
+                _LIVE_API_COUNT = max(0, _LIVE_API_COUNT - 1)
+                close_it = True
+            else:
+                _LIVE_API_FREE.setdefault(key, []).append(api)
+        else:
+            temp = _LIVE_API_TEMP.pop(id(api), None)
+            if temp is None:
+                return
+            _key, temp_api = temp
+            if temp_api is not api:
+                return
+            close_it = True
+    if close_it:
+        _close_live_api(api)
+
+
+def close_live_api_pool() -> None:
+    """Close every pooled/temporary live-info API client (app shutdown)."""
+    global _LIVE_API_COUNT
+    with _LIVE_API_LOCK:
+        apis = []
+        for pooled in _LIVE_API_FREE.values():
+            apis.extend(pooled)
+        apis.extend(api for _key, api in _LIVE_API_INUSE.values())
+        apis.extend(api for _key, api in _LIVE_API_TEMP.values())
+        _LIVE_API_FREE.clear()
+        _LIVE_API_INUSE.clear()
+        _LIVE_API_TEMP.clear()
+        _LIVE_API_COUNT = 0
+    for api in apis:
+        _close_live_api(api)
 
 
 class _PacedLiveInfoFetcher(LiveInfoFetcher):
@@ -194,7 +355,18 @@ class _PacedLiveInfoFetcher(LiveInfoFetcher):
         self._shared_pacing = pacing
         self._default_timeout = default_timeout
 
-    def _api(self):
+    def _pool_key(self) -> tuple:
+        return (
+            self.proxy or "",
+            str(self.device_id or ""),
+            _cookie_fingerprint(self.cookies),
+            bool(self.use_tikrec),
+            id(self._shared_profile),
+            id(self._shared_pacing),
+            self._default_timeout,
+        )
+
+    def _create_api(self):
         from core.tiktok_api import TikTokAPI
 
         kwargs = dict(
@@ -211,9 +383,31 @@ class _PacedLiveInfoFetcher(LiveInfoFetcher):
         if self._default_timeout is not None:
             extras["default_timeout"] = self._default_timeout
         try:
-            return TikTokAPI(**kwargs, **extras)
+            api = TikTokAPI(**kwargs, **extras)
         except TypeError:
-            return TikTokAPI(**kwargs)
+            api = TikTokAPI(**kwargs)
+        # Warm the fresh session like a browser landing on TikTok: one
+        # navigation first (seeds scoped cookies/msToken coherently), then the
+        # XHRs that follow look like they belong to that visit. Pooled reuse
+        # means this costs one paced request per session, not per check.
+        warm = getattr(api, "_get_browser", None)
+        if callable(warm):
+            try:
+                # retry=False: a challenged landing page must never stall the
+                # real check behind a backoff sleep; best-effort only.
+                response = warm(f"{api.BASE_URL}/foryou", KIND_NAV, retry=False)
+                close = getattr(response, "close", None)
+                if callable(close):
+                    close()
+            except Exception:
+                pass
+        return api
+
+    def _api(self):
+        return _live_api_checkout(self._pool_key(), self._create_api)
+
+    def _release_api(self, api) -> None:
+        _live_api_release(api)
 
 
 ROOT = _ROOT
@@ -323,25 +517,75 @@ def _atomic_write_json(path: Path, data) -> None:
             pass
 
 
+SCRUB_PROXY_SUFFIX = ".scrub-v2.mp4"
+# The pre-v2 360p proxies are superseded: never served again, and pruned (or
+# removed with their recording) so they cannot be mistaken for current ones.
+LEGACY_SCRUB_PROXY_SUFFIX = ".scrub.mp4"
+
+
 def unlink_recording_sidecars(path: Path, sidecar: dict | None = None) -> None:
-    """Remove metadata/thumbnail files belonging to a deleted video.
+    """Remove metadata/thumbnail/scrub-proxy files belonging to a deleted video.
 
     Callers that already validated ownership may omit ``sidecar`` (legacy
-    behaviour).  When a sidecar dict is supplied, files are removed only if it
-    actually describes this video, so unrelated ``.json``/``.jpg`` files that
-    happen to share the stem are preserved.
+    behaviour).  When a sidecar dict is supplied, ``.json``/``.jpg`` files are
+    removed only if it actually describes this video, so unrelated files that
+    happen to share the stem are preserved.  The scrub proxies are derived
+    caches with a reserved name, so they always go with their recording even
+    when the metadata file is missing or stale.
     """
-    if sidecar is not None:
-        validated = isinstance(sidecar, dict) and (
-            str(sidecar.get("file") or "") == path.name
-        )
-        if not validated:
-            return
-    for suffix in (".json", ".jpg"):
+    validated = sidecar is None or (
+        isinstance(sidecar, dict)
+        and str(sidecar.get("file") or "") == path.name
+    )
+    if validated:
+        for suffix in (".json", ".jpg"):
+            try:
+                path.with_suffix(suffix).unlink(missing_ok=True)
+            except OSError:
+                pass
+    for suffix in (SCRUB_PROXY_SUFFIX, LEGACY_SCRUB_PROXY_SUFFIX, ".scrub.tmp.mp4"):
         try:
             path.with_suffix(suffix).unlink(missing_ok=True)
         except OSError:
             pass
+
+
+def scrub_proxy_path(path: Path) -> Path:
+    """Return the cached all-intra scrub proxy beside a recording."""
+    return path.with_name(path.stem + SCRUB_PROXY_SUFFIX)
+
+
+def scrub_proxy_source(proxy: Path) -> Path | None:
+    """Return the recording a scrub proxy belongs to, if the name fits."""
+    if not proxy.name.endswith(SCRUB_PROXY_SUFFIX):
+        return None
+    return proxy.with_name(proxy.name[: -len(SCRUB_PROXY_SUFFIX)] + ".mp4")
+
+
+def scrub_proxy_ready(recording: Path, proxy: Path | None = None) -> bool:
+    """True when a non-empty scrub proxy is at least as new as the recording."""
+    proxy = proxy or scrub_proxy_path(recording)
+    try:
+        proxy_stat = proxy.stat()
+        recording_stat = recording.stat()
+    except OSError:
+        return False
+    return proxy_stat.st_size > 1024 and proxy_stat.st_mtime >= recording_stat.st_mtime
+
+
+# Near-native all-intra scrub proxy. Every frame is a keyframe so a seek never
+# decodes a GOP, which is what makes frame-by-frame scrubbing responsive; the
+# old 360px/CRF33 proxy was fast but far too soft to read when zoomed in. Cap
+# the long edge at 1280 and the short edge at 720 (native for typical 720p and
+# 1080p portrait/landscape recordings), encode CRF 24 veryfast, and bound the
+# disposable cache: clearer previews are several times larger, so the oldest
+# are pruned first and a multi-hour recording can never fill the disk.
+SCRUB_PROXY_PORTRAIT_WIDTH = 720
+SCRUB_PROXY_LANDSCAPE_WIDTH = 1280
+SCRUB_PROXY_CRF = 24
+SCRUB_PROXY_PRESET = "veryfast"
+SCRUB_PROXY_CACHE_MAX_BYTES = 2 * 1024 * 1024 * 1024
+SCRUB_PROXY_TIMEOUT_S = 4 * 60 * 60
 
 
 # Only these keys take part in the cached pacer/profile identity, so ordinary
@@ -858,13 +1102,12 @@ class AppState:
             delay = base + random.uniform(0, 10)
         delay = max(65.0, delay)
         if auto:
-            # Auto-record accounts must be checked often enough to catch a
-            # go-live promptly. Offline backoff still applies up to the cap,
-            # but the cap is the detection interval, never the longer
-            # poll_interval. This is independent of the manual poll setting.
-            cap = min(_AUTO_DETECT_INTERVAL_S, self._max_detect_delay())
-            delay = min(delay, cap)
-            delay = max(_AUTO_DETECT_INTERVAL_S, delay)
+            # Auto-record accounts still poll on a jittered cadence inside
+            # [60s floor, max_detect_delay cap]: forcing exactly 60.0s made
+            # every auto account check on a metronome. The cap keeps go-live
+            # detection bounded; the jitter makes the cadence human.
+            cap = max(_AUTO_DETECT_INTERVAL_S, self._max_detect_delay())
+            delay = min(max(delay, _AUTO_DETECT_INTERVAL_S), cap)
         return delay
 
     # ------------------------------------------------------------- persistence
@@ -1186,6 +1429,10 @@ class AppState:
         for index, name in enumerate(self.order):
             if self.accounts[name].get("cookie_profile") is None:
                 self.accounts[name]["cookie_profile"] = index % max(1, profile_count)
+        # Restore cached profile pictures from disk so the panel renders them
+        # before (and without) any TikTok check in this session.
+        for acc in self.accounts.values():
+            self._adopt_cached_avatar(acc)
 
         stats_raw = raw.get("stats")
         self.stats = {} if not isinstance(stats_raw, dict) else {}
@@ -1553,6 +1800,25 @@ class AppState:
         )
 
     # ----------------------------------------------------------------- accounts
+    def _adopt_cached_avatar(self, acc: dict) -> bool:
+        """Populate an account's in-memory avatar from the disk cache, if any.
+
+        Runs at load and on render (``public_account``), so the panel shows
+        the last known picture even before the first check of a session
+        finishes — with zero network fetches. The disk timestamp is preserved
+        so the daily refresh cadence is measured from when the picture was
+        actually downloaded, not from when it was adopted.
+        """
+        if acc.get("_avatar_cache"):
+            return True
+        entry = _load_cached_avatar_entry(acc.get("username"))
+        if not entry:
+            return False
+        blob, cached_at = entry
+        acc["_avatar_cache"] = blob
+        acc["_avatar_cache_at"] = cached_at
+        return True
+
     def public_account(self, name: str, *, include_streams: bool = True) -> dict | None:
         key = str(name).lower()
         a = self.accounts.get(key)
@@ -1564,6 +1830,9 @@ class AppState:
         if not running and status in ("starting", "recording", "stopping", "converting"):
             # the worker is gone — never keep reporting a live status
             status = "stopped"
+        # Serve the disk-cached picture instantly; the next check only
+        # downloads when it is missing, genuinely changed, or expired.
+        self._adopt_cached_avatar(a)
         return {
             "username": a["username"],
             "auto_record": a["auto_record"],
@@ -1915,32 +2184,30 @@ class AppState:
             # Stream URLs came from the same payload as the live state; no
             # extra room/info request is needed here.
             streams = list(info.streams) if info.is_live else []
-            # Refresh the cached avatar image only when the resolved URL changed
-            # or the cache is stale, so checks stay cheap and the failed path
-            # cools down instead of fetching on every cycle.
+            # Refresh the cached avatar image only when the resolved URL's
+            # path changed or the cache is stale. Full URLs rotate signature
+            # query params on every TikTok response, so comparing them would
+            # re-download the same picture on every check.
             fetch_avatar_blob = None
             avatar_gate_hit = False
             if info.avatar_url and time.time() >= _integer(
                 acc.get("_avatar_cache_retry_at"), 0
             ):
                 # Recover a previously persisted avatar from the cache folder
-                # before deciding whether a download is needed.
-                if not acc.get("_avatar_cache"):
-                    disk_cached = _load_cached_avatar(
-                        acc.get("username"), info.avatar_url
-                    )
-                    if disk_cached:
-                        acc["_avatar_cache"] = disk_cached
-                        acc["_avatar_cache_source"] = info.avatar_url
-                        acc["_avatar_cache_at"] = time.time()
-                blob_missing_or_stale = not acc.get("_avatar_cache")
-                url_changed = acc.get("_avatar_cache_source") != info.avatar_url
+                # before deciding whether a download is needed. Adoption keeps
+                # the file's real timestamp (and an unknown source URL), so a
+                # fresh disk picture is trusted until it actually expires
+                # instead of being re-pulled on the first check.
+                self._adopt_cached_avatar(acc)
+                blob_missing = not acc.get("_avatar_cache")
+                cached_source = acc.get("_avatar_cache_source") or ""
+                url_changed = bool(cached_source) and (
+                    _avatar_identity(cached_source) != _avatar_identity(info.avatar_url)
+                )
                 cache_stale = time.time() - _integer(
                     acc.get("_avatar_cache_at"), 0
                 ) > _AVATAR_CACHE_MAX_AGE_S
-                avatar_gate_hit = (
-                    blob_missing_or_stale or url_changed or cache_stale
-                )
+                avatar_gate_hit = blob_missing or url_changed or cache_stale
                 if avatar_gate_hit:
                     fetch_avatar_blob = _download_avatar_bytes(
                         info.avatar_url,
@@ -2826,6 +3093,145 @@ class AppState:
                 pass
             return False
 
+    def prune_scrub_proxies(self, keep: Path | None = None) -> int:
+        """Bound the disposable scrub-proxy cache.
+
+        Proxies whose recording no longer exists are always removed, as are
+        superseded legacy (pre-v2) proxies.  When the rest exceed
+        ``SCRUB_PROXY_CACHE_MAX_BYTES``, the oldest are discarded first; they
+        simply regenerate the next time that recording is opened.
+        """
+        bases = {self.output_folder(), ROOT}
+        entries: list[tuple[float, Path, int]] = []
+        removed = 0
+        total = 0
+        for base in bases:
+            # Proxies sit beside their recordings: per-creator subfolders in
+            # the output tree, flat next to legacy app-root recordings.
+            recursive = base == self.output_folder() and base != ROOT
+            try:
+                proxies = list(
+                    base.rglob(f"*{SCRUB_PROXY_SUFFIX}")
+                    if recursive
+                    else base.glob(f"*{SCRUB_PROXY_SUFFIX}")
+                )
+            except OSError:
+                continue
+            # Superseded 360p proxies are never served again; reclaim their
+            # space instead of leaving indefinite stale cache files behind.
+            try:
+                legacy_proxies = list(
+                    base.rglob(f"*{LEGACY_SCRUB_PROXY_SUFFIX}")
+                    if recursive
+                    else base.glob(f"*{LEGACY_SCRUB_PROXY_SUFFIX}")
+                )
+            except OSError:
+                legacy_proxies = []
+            for legacy in legacy_proxies:
+                if legacy.is_symlink():
+                    continue
+                try:
+                    legacy.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+            for proxy in proxies:
+                if proxy.is_symlink():
+                    continue
+                source = scrub_proxy_source(proxy)
+                try:
+                    st = proxy.stat()
+                except OSError:
+                    continue
+                if not source or not source.is_file():
+                    try:
+                        proxy.unlink()
+                        removed += 1
+                    except OSError:
+                        pass
+                    continue
+                entries.append((st.st_mtime, proxy, st.st_size))
+                total += st.st_size
+        if total > SCRUB_PROXY_CACHE_MAX_BYTES:
+            for mtime, proxy, size in sorted(entries, key=lambda item: item[0]):
+                if total <= SCRUB_PROXY_CACHE_MAX_BYTES:
+                    break
+                # Never race a proxy another tab just finished generating.
+                if time.time() - mtime < 10:
+                    continue
+                if keep is not None:
+                    try:
+                        if proxy.samefile(keep):
+                            continue
+                    except OSError:
+                        pass
+                try:
+                    proxy.unlink()
+                except OSError:
+                    continue
+                total -= size
+                removed += 1
+        if removed:
+            self.log("info", f"Cleared {removed} cached scrub preview(s) to save disk space.")
+        return removed
+
+    def build_scrub_proxy(self, value: str) -> bool:
+        """Create the cached all-intra proxy used for frame-by-frame scrubbing.
+
+        The proxy is near-native resolution and silent; it is only shown while
+        the user drags/step-seeks, then the full-quality recording is restored.
+        """
+        path = self.safe_recording_path(value, must_exist=True)
+        if not path or path.suffix.lower() != ".mp4":
+            return False
+        proxy = scrub_proxy_path(path)
+        if proxy.is_symlink():
+            try:
+                proxy.unlink()
+            except OSError:
+                return False
+        if scrub_proxy_ready(path, proxy):
+            return True
+        self.prune_scrub_proxies(keep=proxy)
+        tmp = path.with_name(path.stem + ".scrub.tmp.mp4")
+        try:
+            ffmpeg = str(self.settings.get("ffmpeg_path") or "ffmpeg")
+            cmd = [
+                ffmpeg, "-y", "-loglevel", "error", "-nostdin", "-i", str(path),
+                "-map", "0:v:0", "-an", "-sn", "-dn",
+                # Every frame is a keyframe, so a seek never decodes a GOP.
+                # Fit within a 1280 long edge / 720 short edge (native for
+                # typical recordings in either orientation), never upscale.
+                "-vf", f"scale=w='if(gt(iw,ih),min({SCRUB_PROXY_LANDSCAPE_WIDTH},iw),min({SCRUB_PROXY_PORTRAIT_WIDTH},iw))':h=-2:flags=lanczos",
+                "-c:v", "libx264", "-preset", SCRUB_PROXY_PRESET,
+                "-crf", str(SCRUB_PROXY_CRF),
+                "-g", "1", "-keyint_min", "1", "-sc_threshold", "0",
+                "-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
+                # Leave headroom for playback/recording on the same machine.
+                "-threads", "2", "-movflags", "+faststart", str(tmp),
+            ]
+            self.log("info", f"Preparing smooth scrubbing for {path.name}…")
+            proc = subprocess.run(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=SCRUB_PROXY_TIMEOUT_S,
+                **_no_window_kwargs(),
+            )
+            if proc.returncode != 0 or not tmp.exists() or tmp.stat().st_size < 1024:
+                detail = (proc.stderr or b"").decode("utf-8", "replace")[-400:]
+                raise RuntimeError(detail or "ffmpeg failed")
+            tmp.replace(proxy)
+            self.log("success", f"Smooth scrubbing ready for {path.name}.")
+            return True
+        except Exception as e:
+            self.log("warn", f"Could not prepare smooth scrubbing for {path.name}: {e}")
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return False
+
     def repair_timestamps(self, value: str) -> bool:
         """Re-encode an existing recording onto a continuous timeline.
 
@@ -2878,16 +3284,24 @@ class AppState:
     def recordings(self) -> list[dict]:
         # Match output_folder()/safe_recording_path() so a "~" path resolves the
         # same way everywhere and recordings don't vanish from the UI.
+        # Recordings live in per-creator subfolders of the output folder, so
+        # discovery recurses there; the app-root legacy location stays flat.
         folder = self.output_folder()
         files: dict[str, dict] = {}
         for base in {folder, ROOT}:
             try:
                 if not base.exists():
                     continue
-                for p in base.glob("*.mp4"):
-                    # Intermediates created by optimize/repair are not
-                    # user recordings and must never be listed or deleted.
-                    if p.name.endswith(".tmp.mp4"):
+                candidates = (
+                    base.rglob("*.mp4")
+                    if base == folder and base != ROOT
+                    else base.glob("*.mp4")
+                )
+                for p in candidates:
+                    # Intermediates created by optimize/repair and the cached
+                    # scrub proxy are not user recordings and must never be
+                    # listed or deleted as such.
+                    if p.name.endswith((".tmp.mp4", SCRUB_PROXY_SUFFIX, LEGACY_SCRUB_PROXY_SUFFIX)):
                         continue
                     try:
                         st = p.stat()
@@ -3184,6 +3598,10 @@ class AppState:
             from gui.webapp.stream import close_sessions as _close_media_sessions
 
             _close_media_sessions()
+        except Exception:
+            pass
+        try:
+            close_live_api_pool()
         except Exception:
             pass
         try:
