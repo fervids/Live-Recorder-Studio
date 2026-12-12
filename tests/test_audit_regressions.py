@@ -626,6 +626,25 @@ class FrontendAuditTests(unittest.TestCase):
         self.assertIn("p.key_count", js)
         self.assertIn("Array.isArray(p.accounts)", js)
 
+    def test_recording_delete_releases_thumbnail_streams_first(self):
+        # Regression: in-flight thumbnail <video> loads hold range streams
+        # (and the file handle) open server-side, so unlink() failed with
+        # WinError 32 — single deletes needed manual retries and bulk
+        # delete failed outright, then cleared the selection and claimed
+        # success anyway. Deletes must abort thumbnails first, stalled
+        # thumbnail loads must time out, and bulk failures stay selected.
+        js = _asset("app.js")
+        self.assertIn("state.thumbnailVideos.set(rec.path, video)", js)
+        self.assertIn("function abortRecordingThumbnail(path)", js)
+        self.assertIn("abortRecordingThumbnail(rec.path)", js)
+        self.assertIn("setTimeout(cleanup, 15000)", js)
+        start = js.index('$("#recBulkDelete").addEventListener')
+        bulk = js[start:js.index('$("#playbackSpeed")', start)]
+        self.assertIn("paths.forEach((path) => abortRecordingThumbnail(path))", bulk)
+        self.assertIn("failed.push(path)", bulk)
+        self.assertNotIn("state.selectedRecordings.clear()", bulk)
+        self.assertNotIn("Selected recordings deleted", bulk)
+
     def test_queued_trim_token_is_polled_and_stale_token_rejected(self):
         js = _asset("app.js")
         for hook in (

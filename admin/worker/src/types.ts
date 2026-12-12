@@ -47,6 +47,7 @@ export interface ValidEvent {
   account_count: number | null;
   error_kind: string | null;
   error_stage: string | null;
+  error_detail: string | null;
   cdn_index: number | null;
   cdn_count: number | null;
   username: string | null;
@@ -110,6 +111,7 @@ export interface SeriesRow {
 export interface ErrorGroupRow {
   error_kind: string;
   error_stage: string;
+  error_detail: string | null;
   count: number;
   last_seen_at: number | null;
 }
@@ -123,6 +125,7 @@ export interface FeedRow {
   app_version: string | null;
   os: string | null;
   error_kind: string | null;
+  error_detail: string | null;
   recording_seconds: number | null;
 }
 

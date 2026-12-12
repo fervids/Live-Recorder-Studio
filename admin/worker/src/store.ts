@@ -97,15 +97,15 @@ export class D1Store implements Store {
                app_version, os, arch, session_id, duration_sec,
                recording_seconds, file_size_mb, automatic,
                concurrent_recordings, account_count, error_kind, error_stage,
-               cdn_index, cdn_count, snapshot_json, username)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               error_detail, cdn_index, cdn_count, snapshot_json, username)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
           .bind(
             e.event_id, e.install_id, e.type, e.occurred_at, e.received_at,
             e.app_version, e.os, e.arch, e.session_id, e.duration_sec,
             e.recording_seconds, e.file_size_mb, e.automatic,
             e.concurrent_recordings, e.account_count, e.error_kind, e.error_stage,
-            e.cdn_index, e.cdn_count,
+            e.error_detail, e.cdn_index, e.cdn_count,
             e.snapshot ? JSON.stringify(e.snapshot) : null,
             e.username,
           ),
@@ -286,16 +286,18 @@ export class D1Store implements Store {
       .prepare(
         `SELECT COALESCE(error_kind, 'other') AS error_kind,
                 COALESCE(error_stage, 'app') AS error_stage,
+                NULLIF(error_detail, '') AS error_detail,
                 COUNT(*) AS count, MAX(occurred_at) AS last_seen_at
          FROM events
          WHERE occurred_at >= ? AND event_type IN ('app_error', 'recording_failed')
-         GROUP BY error_kind, error_stage ORDER BY count DESC LIMIT ?`,
+         GROUP BY error_kind, error_detail, error_stage ORDER BY count DESC LIMIT ?`,
       )
       .bind(since, limit)
       .all<Record<string, unknown>>();
     return results.map((r) => ({
       error_kind: String(r.error_kind),
       error_stage: String(r.error_stage),
+      error_detail: (r.error_detail as string | null) ?? null,
       count: num(r, "count"),
       last_seen_at: typeof r.last_seen_at === "number" ? r.last_seen_at : null,
     }));
@@ -305,7 +307,7 @@ export class D1Store implements Store {
     const { results } = await this.db
       .prepare(
         `SELECT id, substr(install_id, 1, 8) AS install_short, event_type,
-                occurred_at, received_at, app_version, os, error_kind, recording_seconds
+                occurred_at, received_at, app_version, os, error_kind, error_detail, recording_seconds
          FROM events ORDER BY id DESC LIMIT ?`,
       )
       .bind(limit)
@@ -319,6 +321,7 @@ export class D1Store implements Store {
       app_version: (r.app_version as string | null) ?? null,
       os: (r.os as string | null) ?? null,
       error_kind: (r.error_kind as string | null) ?? null,
+      error_detail: (r.error_detail as string | null) ?? null,
       recording_seconds: typeof r.recording_seconds === "number" ? r.recording_seconds : null,
     }));
   }

@@ -251,6 +251,29 @@ def _is_active(path: Path) -> bool:
     return resolved in _active_recording_paths()
 
 
+def _unlink_with_retry(path: Path, timeout: float = 3.0) -> None:
+    """Unlink a recording, riding out transient Windows sharing violations.
+
+    A range stream that is still draining (e.g. a paused thumbnail <video>
+    load) keeps the file open in this process and makes unlink() fail with
+    WinError 32 until the client aborts it — which releases the handle
+    within milliseconds. Retry briefly instead of failing the delete on
+    the first transient lock. Other OSErrors, and a file still locked at
+    the deadline, propagate to the caller unchanged.
+    """
+    deadline = time.monotonic() + timeout
+    delay = 0.05
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 1.5, 0.25)
+
+
 def _valid_ffmpeg_path(value) -> bool:
     """Accept a PATH name (incl. ``ffmpeg.exe``) or an app-local binary only.
 
@@ -1616,7 +1639,7 @@ class Handler(BaseHTTPRequestHandler):
                 if _is_active(p):
                     return self._error("Recording is currently in progress", 409)
                 try:
-                    p.unlink()
+                    _unlink_with_retry(p)
                 except OSError as exc:
                     raise _RequestError("Could not delete recording", 503) from exc
                 # Remove same-stem metadata/thumbnail only when a valid sidecar

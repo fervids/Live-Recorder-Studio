@@ -229,6 +229,25 @@ def _non_transient_request_errors() -> tuple[type[BaseException], ...]:
     )
 
 
+def _http_error_status(ex) -> int | None:
+    """HTTP status carried by an exception chain, if any (404, 429, 503…)."""
+    import re
+
+    for item in _exception_chain(ex):
+        response = getattr(item, "response", None)
+        status = getattr(response, "status_code", None)
+        if isinstance(status, int) and 100 <= status <= 599:
+            return status
+        text = str(item)
+        match = re.search(r"\b([1-5]\d\d)\s+(?:client error|server error)\b", text, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+        match = re.search(r"\bhttp error[:\s]*([1-5]\d\d)\b", text, re.IGNORECASE)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 def _is_retryable_network_error(ex) -> bool:
     """True for transient transport/TLS failures that warrant a reconnect.
 
@@ -1136,6 +1155,38 @@ class RecordingJob:
                                 return True
                             return False
 
+                        def _handle_http_status(ex) -> bool:
+                            """Classify HTTP failures from the CDN stream.
+
+                            404/410 means the live is gone (creator ended it
+                            or the signed URL died with it): finish now and
+                            convert what was captured, exactly like a
+                            confirmed dead room. 403 (expired signature),
+                            429 and 5xx are per-CDN problems: rotate to the
+                            next candidate, whose buffered-capture handling
+                            still converts everything already recorded if
+                            every CDN fails. Other statuses stay fatal.
+                            """
+                            nonlocal stream_dead, stop_this
+                            status = _http_error_status(ex)
+                            if status in (404, 410):
+                                if session_bytes_written < min_stream_bytes and index < len(live_urls):
+                                    # Nothing captured from this candidate yet:
+                                    # its URL may simply be stale while the
+                                    # live continues on the next CDN.
+                                    self._emit("log", message=f"Stream returned HTTP {status} — trying next stream…")
+                                    stop_this = True
+                                    return True
+                                stream_dead = True
+                                stop_this = True
+                                self._emit("log", message=f"Live stream ended (HTTP {status}) — saving the recording…")
+                                return True
+                            if status in (403, 429) or (status is not None and 500 <= status <= 599):
+                                self._emit("log", message=f"Stream returned HTTP {status} — trying next stream…")
+                                stop_this = True
+                                return True
+                            return False
+
                         def _handle_network_error(ex) -> None:
                             """Retry a transient transport/TLS failure in place.
 
@@ -1254,10 +1305,14 @@ class RecordingJob:
                                 if stream_ended or stop_this:
                                     break
                             except ConnectionError as ex:
+                                if _handle_http_status(ex):
+                                    continue
                                 if not _is_retryable_network_error(ex):
                                     raise
                                 _handle_network_error(ex)
                             except Exception as ex:
+                                if _handle_http_status(ex):
+                                    continue
                                 # TLS/SSL, urllib3 and http.client failures are
                                 # transient transport errors, not recording
                                 # bugs. Only genuinely non-network errors stay
@@ -1290,6 +1345,17 @@ class RecordingJob:
                 if self.stop_event.is_set():
                     # Teardown errors after a stop request are expected.
                     self._emit("log", message=f"Stream {index} ended while stopping: {error}")
+                    break
+                gone_status = _http_error_status(error) if io_error is None else None
+                if gone_status in (404, 410):
+                    # The live ended (or its URL died with it) after capture
+                    # started. Finishing via the conversion block below
+                    # saves the footage already recorded instead of leaving
+                    # it as an easily-missed raw .flv next to the MP4s.
+                    stream_dead = True
+                    self.stats.bytes_written = session_bytes_written
+                    self.stats.elapsed = time.time() - session_start
+                    self._emit("log", message=f"Live stream ended (HTTP {gone_status}) — saving the recording…")
                     break
                 kind = "Write/disk error" if io_error is not None else "Recording error"
                 self.stats.status = "error"

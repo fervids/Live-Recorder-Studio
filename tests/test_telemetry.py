@@ -121,14 +121,66 @@ class TelemetryClientTests(unittest.TestCase):
         self.assertEqual(HEARTBEAT_INTERVAL_S, 300.0)
 
     def test_error_classification_returns_coarse_kind_only(self):
-        kind, stage = classify_error(
+        kind, stage, _detail = classify_error(
             "ffmpeg was not found while saving alice-2024-01-01.mp4", "recording"
         )
         self.assertEqual((kind, stage), ("ffmpeg_missing", "recording"))
-        kind, _stage = classify_error("Connection reset by peer for @alice", "app")
+        kind, _stage, _detail = classify_error("Connection reset by peer for @alice", "app")
         self.assertEqual(kind, "network")
-        kind, _stage = classify_error("something entirely unexpected", "app")
+        kind, _stage, _detail = classify_error("something entirely unexpected", "app")
         self.assertEqual(kind, "other")
+
+    def test_error_classification_carries_a_safe_detail_code(self):
+        # The dashboard used to show only "other · app/recording" for all of
+        # these. Each must now classify to a specific kind + code detail —
+        # and the detail must never contain message fragments (names/paths).
+        from gui.webapp.telemetry import ERROR_DETAIL_RE
+
+        cases = [
+            ("Stream ended with no data.", "recording", "stream_stalled", "stream_ended_no_data"),
+            (
+                "Write/disk error: [WinError 32] The process cannot access the file "
+                "TK_secret_2024.mp4 because it is being used by another process",
+                "recording", "file_in_use", "winerror_32",
+            ),
+            ("403 Client Error: Forbidden for url: https://example.test/@alice_secret", "app", "blocked_or_challenge", "http_403"),
+            ("429 Client Error: Too Many Requests for url: https://example.test/x", "app", "rate_limited", "http_429"),
+            ("[Errno 13] Permission denied: '/home/alice/secret/state.json'", "storage", "permission_denied", "errno_13"),
+            ("Could not optimize TK_secret_2024.mp4: ffmpeg failed with returncode: 1", "app", "conversion_failed", "exit_1"),
+            ("Failed to perform, curl: (28) Connection timed out after 30s for @alice_secret", "recording", "timeout", "curl_28"),
+            ("curl: (6) Could not resolve hostname: stream.example.test", "app", "live_detection_failed", "curl_6"),
+            ("Connection reset by peer for @alice_secret", "app", "network", "connection_reset"),
+            ("Timed out after 30s waiting for @alice_secret", "recording", "timeout", "timed_out"),
+            ("UnexpectedTokenXYZError: boom for @alice_secret", "app", "other", "unexpectedtokenxyzerror"),
+        ]
+        for message, stage, want_kind, want_detail in cases:
+            with self.subTest(message=message):
+                kind, got_stage, detail = classify_error(message, stage)
+                self.assertEqual(kind, want_kind)
+                self.assertEqual(got_stage, stage)
+                self.assertEqual(detail, want_detail)
+                self.assertRegex(detail, ERROR_DETAIL_RE)
+                self.assertNotIn("alice", detail)
+                self.assertNotIn("secret", detail)
+                self.assertNotIn("/", detail)
+
+    def test_error_detail_flows_into_events_and_bad_details_are_dropped(self):
+        transport = FakeTransport()
+        client = make_client(self.tmp.name, transport)
+        self.assertTrue(client.recording_failed(
+            error_kind="file_in_use", error_stage="recording", error_detail="winerror_32",
+        ))
+        self.assertTrue(client.app_error(
+            error_kind="network", error_stage="app", error_detail="Alice Secret Path",
+        ))
+        self.assertEqual(client.flush_sync(), 2)
+        by_type = {e["type"]: e for e in transport.events}
+        self.assertEqual(by_type["recording_failed"]["error_detail"], "winerror_32")
+        self.assertEqual(by_type["recording_failed"]["error_kind"], "file_in_use")
+        # A detail that is not a bare slug (raw message fragments) is dropped,
+        # never transmitted.
+        self.assertNotIn("error_detail", by_type["app_error"])
+        self.assertNotIn("Alice", json.dumps(by_type["app_error"]))
 
     def test_offline_queue_persists_and_retries_later(self):
         failing = FakeTransport(ok=False)
@@ -292,6 +344,7 @@ class TelemetryStateIntegrationTests(unittest.TestCase):
         event = transport.events[0]
         self.assertEqual(event["type"], "app_error")
         self.assertEqual(event["error_kind"], "ffmpeg_missing")
+        self.assertEqual(event["error_detail"], "ffmpeg_missing")
         self.assertNotIn("alice_secret", json.dumps(event))
 
     def test_disabling_via_settings_clears_queue(self):

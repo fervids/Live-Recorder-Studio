@@ -44,6 +44,7 @@ export interface RecordingStats {
 export interface ErrorGroup {
   error_kind: string;
   error_stage: string;
+  error_detail: string | null;
   count: number;
   last_seen_at: number | null;
 }
@@ -57,6 +58,7 @@ export interface FeedItem {
   app_version: string | null;
   os: string | null;
   error_kind: string | null;
+  error_detail: string | null;
   recording_seconds: number | null;
 }
 

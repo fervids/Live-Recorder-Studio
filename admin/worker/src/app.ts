@@ -307,7 +307,7 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
         case "/api/admin/errors": {
           const range = parseRange(url);
           return jsonResponse(
-            { range, groups: await store.errorsGrouped(nowS - RANGES[range], 20) },
+            { range, groups: await store.errorsGrouped(nowS - RANGES[range], 30) },
             200,
             cors,
           );

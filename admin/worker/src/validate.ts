@@ -23,12 +23,24 @@ export const ERROR_KINDS: ReadonlySet<string> = new Set([
   "timeout",
   "disk_full",
   "stream_unavailable",
+  "stream_stalled",
   "conversion_failed",
   "live_detection_failed",
   "storage_failed",
   "blocked_or_challenge",
+  "rate_limited",
+  "http_error",
+  "file_in_use",
+  "permission_denied",
+  "cookie_failed",
+  "invalid_response",
+  "telegram_failed",
   "other",
 ]);
+
+// Detail slugs are codes (exception class, HTTP/OS/curl error number, fixed
+// phrase) — never message text. Same bound as the desktop client.
+export const ERROR_DETAIL_RE = /^[a-z0-9_-]{1,48}$/;
 
 export const ERROR_STAGES: ReadonlySet<string> = new Set([
   "startup",
@@ -57,6 +69,7 @@ export const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "account_count",
   "error_kind",
   "error_stage",
+  "error_detail",
   "cdn_index",
   "cdn_count",
   "snapshot",
@@ -281,6 +294,13 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
     }
     errorStage = obj.error_stage;
   }
+  let errorDetail: string | null = null;
+  if (obj.error_detail !== undefined && obj.error_detail !== null) {
+    if (typeof obj.error_detail !== "string" || !ERROR_DETAIL_RE.test(obj.error_detail)) {
+      return { ok: false, error: "error_detail is malformed" };
+    }
+    errorDetail = obj.error_detail;
+  }
   if (obj.type === "app_error" || obj.type === "recording_failed") {
     errorKind = errorKind ?? "other";
     errorStage = errorStage ?? (obj.type === "recording_failed" ? "recording" : "app");
@@ -315,6 +335,7 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
       account_count: numbers.account_count ?? null,
       error_kind: errorKind,
       error_stage: errorStage,
+      error_detail: errorDetail,
       cdn_index: numbers.cdn_index ?? null,
       cdn_count: numbers.cdn_count ?? null,
       username,

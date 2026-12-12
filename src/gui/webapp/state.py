@@ -1775,8 +1775,8 @@ class AppState:
             try:
                 from gui.webapp.telemetry import classify_error
 
-                kind, stage = classify_error(text, "app")
-                self._track_telemetry("app_error", error_kind=kind, error_stage=stage)
+                kind, stage, detail = classify_error(text, "app")
+                self._track_telemetry("app_error", error_kind=kind, error_stage=stage, error_detail=detail)
             except Exception:
                 pass
         entry = {
@@ -2861,9 +2861,9 @@ class AppState:
                 try:
                     from gui.webapp.telemetry import classify_error
 
-                    _kind, _stage = classify_error(getattr(stats, "message", ""), "recording")
+                    _kind, _stage, _detail = classify_error(getattr(stats, "message", ""), "recording")
                 except Exception:
-                    _kind, _stage = "other", "recording"
+                    _kind, _stage, _detail = "other", "recording", "unclassified"
                 try:
                     self._telemetry_session["failed"] = self._telemetry_session.get("failed", 0) + 1
                 except Exception:
@@ -2873,6 +2873,7 @@ class AppState:
                     duration_sec=elapsed,
                     error_kind=_kind,
                     error_stage=_stage,
+                    error_detail=_detail,
                     cdn_index=getattr(stats, "live_url_index", 0),
                     cdn_count=getattr(stats, "live_url_total", 0),
                     username=acc.get("username", key),

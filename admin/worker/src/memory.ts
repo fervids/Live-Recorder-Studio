@@ -221,8 +221,9 @@ export class MemoryStore implements Store {
       if (e.type !== "app_error" && e.type !== "recording_failed") continue;
       const kind = e.error_kind ?? "other";
       const stage = e.error_stage ?? "app";
-      const key = `${kind}|${stage}`;
-      const row = groups.get(key) ?? { error_kind: kind, error_stage: stage, count: 0, last_seen_at: null };
+      const detail = e.error_detail ?? null;
+      const key = `${kind}|${detail ?? ""}|${stage}`;
+      const row = groups.get(key) ?? { error_kind: kind, error_stage: stage, error_detail: detail, count: 0, last_seen_at: null };
       row.count++;
       row.last_seen_at = Math.max(row.last_seen_at ?? 0, e.occurred_at);
       groups.set(key, row);
@@ -243,6 +244,7 @@ export class MemoryStore implements Store {
         app_version: e.app_version,
         os: e.os,
         error_kind: e.error_kind,
+        error_detail: e.error_detail,
         recording_seconds: e.recording_seconds,
       }));
   }

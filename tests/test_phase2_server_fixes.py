@@ -485,6 +485,45 @@ class ActiveRecordingSafetyTests(_ServerTestCase):
         self.assertIn(status, (409, 503), body)
         self.assertIn("error", json.loads(body))
 
+    def test_delete_retries_transient_unlink_lock(self):
+        # Regression: a still-draining range stream (paused thumbnail load)
+        # holds the file open and unlink() fails with WinError 32; the
+        # delete used to 503 until the user retried manually a few times.
+        video = self.folder / "TK_transient_lock.mp4"
+        video.write_bytes(b"video")
+        real_unlink = Path.unlink
+        calls = {"n": 0}
+
+        def flaky_lock(self_path, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] <= 2:
+                raise PermissionError(32, "file in use by another process")
+            return real_unlink(self_path, *args, **kwargs)
+
+        with patch.object(server_mod, "_is_active", return_value=False), \
+                patch.object(Path, "unlink", flaky_lock):
+            status, _, body = _request(
+                self.port, "POST", "/api/recordings/delete",
+                body=json.dumps({"path": str(video)}), headers=_json_headers(),
+            )
+        self.assertEqual(status, 200, body)
+        self.assertFalse(video.exists())
+        self.assertGreaterEqual(calls["n"], 3)
+
+    def test_delete_unlink_lock_eventually_gives_up_503(self):
+        video = self.folder / "TK_permanent_lock.mp4"
+        video.write_bytes(b"video")
+        with patch.object(server_mod, "_is_active", return_value=False), \
+                patch.object(Path, "unlink",
+                             side_effect=PermissionError(32, "still in use")):
+            status, _, body = _request(
+                self.port, "POST", "/api/recordings/delete",
+                body=json.dumps({"path": str(video)}), headers=_json_headers(),
+            )
+        self.assertEqual(status, 503, body)
+        self.assertIn("error", json.loads(body))
+        self.assertTrue(video.exists())
+
     def test_delete_removes_only_owned_sidecars(self):
         def make_video(name, sidecar_text=None, *, thumb=True):
             video = self.folder / name

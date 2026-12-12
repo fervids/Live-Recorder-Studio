@@ -177,7 +177,7 @@ describe("admin auth and endpoints", () => {
         events: [
           event({ type: "app_started", ts: iso(NOW - 7200), app_version: "7.8.1" }),
           event({ install_id: INSTALL_B, type: "app_started", ts: iso(NOW - 60), app_version: "7.8.0" }),
-          event({ type: "app_error", error_kind: "ffmpeg_missing", error_stage: "recording", ts: iso(NOW - 30) }),
+          event({ type: "app_error", error_kind: "ffmpeg_missing", error_stage: "recording", error_detail: "winerror_2", ts: iso(NOW - 30) }),
           event({ type: "recording_completed", recording_seconds: 120, duration_sec: 120, ts: iso(NOW - 20) }),
         ],
       }),
@@ -200,9 +200,11 @@ describe("admin auth and endpoints", () => {
     expect(activity.series.reduce((s, r) => s + r.total, 0)).toBe(4);
 
     const errors = await (await handleRequest(adminGet("/api/admin/errors"), env, deps)).json() as {
-      groups: { error_kind: string; count: number }[];
+      groups: { error_kind: string; error_detail: string | null; count: number }[];
     };
-    expect(errors.groups).toEqual([expect.objectContaining({ error_kind: "ffmpeg_missing", count: 1 })]);
+    expect(errors.groups).toEqual([
+      expect.objectContaining({ error_kind: "ffmpeg_missing", error_detail: "winerror_2", count: 1 }),
+    ]);
 
     const feed = await (await handleRequest(adminGet("/api/admin/feed?limit=2"), env, deps)).json() as {
       feed: { event_type: string; install_short: string }[];

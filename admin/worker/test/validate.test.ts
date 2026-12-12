@@ -80,6 +80,32 @@ describe("validateEvent", () => {
     expect(bad.ok).toBe(false);
   });
 
+  it("accepts finer error kinds and detail codes, rejects raw message text as detail", () => {
+    const detailed = validateEvent(
+      rawEvent({ type: "recording_failed", error_kind: "file_in_use", error_stage: "recording", error_detail: "winerror_32" }),
+      NOW,
+      NOW,
+    );
+    expect(detailed.ok).toBe(true);
+    if (detailed.ok) {
+      expect(detailed.event.error_kind).toBe("file_in_use");
+      expect(detailed.event.error_detail).toBe("winerror_32");
+    }
+    for (const detail of ["http_403", "curl_28", "exit_1", "stream_ended_no_data", "permission_error"]) {
+      const ok = validateEvent(rawEvent({ type: "app_error", error_kind: "other", error_detail: detail }), NOW, NOW);
+      expect(ok.ok).toBe(true);
+    }
+    // Anything that looks like a copied message fragment is rejected whole.
+    for (const detail of ["403 for @alice in C:\\Users\\alice\\file.mp4", "WinError 32", "a".repeat(49), ""]) {
+      const bad = validateEvent(rawEvent({ type: "app_error", error_kind: "other", error_detail: detail }), NOW, NOW);
+      expect(bad.ok).toBe(false);
+    }
+    for (const kind of ["stream_stalled", "rate_limited", "http_error", "file_in_use", "permission_denied", "cookie_failed", "invalid_response", "telegram_failed"]) {
+      const ok = validateEvent(rawEvent({ type: "app_error", error_kind: kind }), NOW, NOW);
+      expect(ok.ok).toBe(true);
+    }
+  });
+
   it("accepts and normalises creator usernames", () => {
     const result = validateEvent(rawEvent({ username: "@Alice_1" }), NOW, NOW);
     expect(result.ok).toBe(true);

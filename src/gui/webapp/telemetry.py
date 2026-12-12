@@ -7,15 +7,17 @@ Each event is built field-by-field from an allowlist in this module:
     event_id, install_id, session_id, type, ts, app_version, os, arch
     duration_sec, recording_seconds, file_size_mb, automatic (0/1),
     concurrent_recordings, account_count, error_kind, error_stage,
-    cdn_index/cdn_count, plus an optional snapshot of aggregate counters
+    error_detail, cdn_index/cdn_count, plus an optional snapshot of aggregate counters
     and categorical settings (see SNAPSHOT_* allowlists below) on
     heartbeats — still numbers/enums only, never free text or paths
 
 ``install_id`` is a random UUID generated once and stored in
 ``telemetry_state.json`` next to the other per-user app data. ``session_id``
-is a fresh random UUID per launch. Error events carry only a coarse
-``error_kind`` category derived from keywords plus an ``error_stage`` — never
-the raw message, because messages can contain usernames, URLs or file paths.
+is a fresh random UUID per launch. Error events carry a coarse
+``error_kind`` category derived from keywords, an ``error_stage``, and a
+short ``error_detail`` slug built only from codes (exception class name,
+HTTP/OS/curl error numbers, fixed phrase codes) — never the raw message,
+because messages can contain usernames, URLs or file paths.
 
 Collected: TikTok usernames of tracked creators (public handles only, sent
 so the dashboard can show per-creator recording activity) — clear from the
@@ -94,19 +96,32 @@ EVENT_TYPES = {
 }
 
 # Coarse error categories. Free-text messages are never sent: they can embed
-# usernames, URLs and paths. classify_error() maps keywords to one of these.
+# usernames, URLs and paths. classify_error() maps keywords to one of these
+# plus a short machine-generated detail slug (exception class name, HTTP /
+# OS / curl error code, or a fixed phrase code — see _error_detail()).
 ERROR_KINDS = {
     "ffmpeg_missing",
     "network",
     "timeout",
     "disk_full",
     "stream_unavailable",
+    "stream_stalled",
     "conversion_failed",
     "live_detection_failed",
     "storage_failed",
     "blocked_or_challenge",
+    "rate_limited",
+    "http_error",
+    "file_in_use",
+    "permission_denied",
+    "cookie_failed",
+    "invalid_response",
+    "telegram_failed",
     "other",
 }
+
+# Detail slugs are codes, never message text: lowercase token characters only.
+ERROR_DETAIL_RE = re.compile(r"^[a-z0-9_-]{1,48}$")
 
 ERROR_STAGES = {"startup", "recording", "conversion", "preview", "storage", "app"}
 
@@ -171,17 +186,117 @@ _SNAPSHOT_LOCALE_RE = re.compile(r"^[a-z]{2,3}$")
 
 _FALSEY = {"0", "false", "no", "off", ""}
 
+# Keyword priority matters: classify_error() returns the FIRST kind whose
+# needles match, so specific subsystems come before generic network/timeout.
 _ERROR_KEYWORDS = (
     ("ffmpeg_missing", ("ffmpeg was not found", "ffmpeg not found", "no such file or directory", "filenotfounderror", "winerror 2")),
-    ("disk_full", ("no space left", "disk full", "not enough free", "only ", " gb free")),
+    ("disk_full", ("no space left", "disk full", "gb free", "not enough free", "low disk space", "out of disk")),
+    ("file_in_use", ("winerror 32", "being used by another process", "in use by another", "sharing violation", "file is locked", "locked by another")),
+    ("permission_denied", ("permission denied", "access is denied", "winerror 5", "winerror 13", "errno 13")),
+    ("rate_limited", ("429", "rate limit", "rate-limit", "rate_limit", "too many requests")),
     ("blocked_or_challenge", ("captcha", "blocked", "challenge", "403", "waf", "country")),
-    ("conversion_failed", ("conversion", "convert", "ffmpeg failed", "returncode", "invalid data found")),
-    ("stream_unavailable", ("stream unavailable", "not live", "offline", "no stream", "live url", "room")),
-    ("live_detection_failed", ("live check", "check failed", "resolve", "could not resolve")),
-    ("storage_failed", ("could not persist", "state load failed", "database", "sqlite", "permission")),
-    ("timeout", ("timed out", "timeout")),
-    ("network", ("connection", "network", "ssl", "tls", "reset by peer", "name or service", "unreachable", "dns")),
+    ("cookie_failed", ("cookie expired", "cookies expired", "invalid cookie", "cookie invalid", "cookie profile not found", "no cookie profile", "session expired", "sessionid", "cookies are needed")),
+    ("telegram_failed", ("telegram upload failed", "telegram failed", "telegram upload timed out")),
+    ("conversion_failed", ("conversion failed", "could not optimize", "could not repair", "ffmpeg failed", "returncode", "exit code", "invalid data found", "conversion", "convert")),
+    ("stream_stalled", ("stream ended with no data", "ended with no data", "no data for", "returned only", "no bytes received", "stream stalled", "stalled")),
+    ("storage_failed", ("could not persist", "could not be saved", "saved to disk", "backup failed", "state load failed", "database", "sqlite", "check storage")),
+    ("stream_unavailable", ("stream unavailable", "not live", "offline", "no stream", "no live stream", "live url", "room not found", "user not found", "account not found", "stream not found", "room")),
+    ("live_detection_failed", ("live check", "check failed", "could not check", "resolve", "could not resolve")),
+    ("invalid_response", ("invalid json", "jsondecode", "malformed", "decode error", "parse error", "invalid response", "unexpected response", "empty response", "no html")),
+    ("timeout", ("timed out", "timeout", "timedout")),
+    ("network", ("curlerror", "curl error", "failed to connect", "connection refused", "connection aborted", "connection", "network", "ssl", "tls", "reset by peer", "name or service", "unreachable", "dns", "eof occurred", "broken pipe")),
+    ("http_error", ("http error", "client error", "server error")),
 )
+
+_HTTP_STATUS_RE = re.compile(
+    r"\bhttp(?: error)?[:\s]*([1-5]\d\d)\b"
+    r"|\bstatus(?: code)?[:\s]*([1-5]\d\d)\b"
+    r"|\b([1-5]\d\d)\s+(?:client error|server error|forbidden|not found|too many requests|bad gateway|service unavailable|gateway timeout|unauthorized)\b"
+)
+_WINERROR_RE = re.compile(r"winerror\s*(\d+)")
+_ERRNO_RE = re.compile(r"errno\s*(\d+)")
+_CURL_CODE_RE = re.compile(r"curl[:\s]*\((\d+)\)")
+_EXIT_CODE_RE = re.compile(r"(?:returncode|exit code|exited with code)[:\s]*(-?\d+)")
+_EXCEPTION_SLUGS = {
+    "permissionerror": "permission_error",
+    "filenotfounderror": "file_not_found",
+    "timeouterror": "timeout",
+    "connectionerror": "connection_error",
+    "connectionreseterror": "connection_reset",
+    "brokenpipeerror": "broken_pipe",
+    "httperror": "http_error",
+    "curlerror": "curl_error",
+    "requestserror": "requests_error",
+    "jsondecodeerror": "json_decode_error",
+    "calledprocesserror": "process_failed",
+    "socketerror": "socket_error",
+    "sslerror": "ssl_error",
+    "gaierror": "dns_error",
+    "oserror": "os_error",
+    "runtimeerror": "runtime_error",
+    "valueerror": "value_error",
+    "keyerror": "key_error",
+    "websocketerror": "websocket_error",
+    "connecttimeout": "connect_timeout",
+    "readtimeout": "read_timeout",
+}
+_GENERIC_EXCEPTION_RE = re.compile(r"\b([a-z]{4,24}(?:error|exception))\b")
+_DETAIL_PHRASES = (
+    ("stream ended with no data", "stream_ended_no_data"),
+    ("ended with no data", "stream_ended_no_data"),
+    ("no data for", "no_data_stall"),
+    ("returned only", "short_stream"),
+    ("could not optimize", "optimize_failed"),
+    ("could not repair", "repair_failed"),
+    ("backup failed", "backup_failed"),
+    ("could not be saved", "save_failed"),
+    ("telegram upload failed", "telegram_upload_failed"),
+    ("conversion failed", "conversion_failed"),
+    ("reset by peer", "connection_reset"),
+    ("connection refused", "connection_refused"),
+    ("name or service not known", "dns_lookup_failed"),
+    ("could not resolve", "dns_lookup_failed"),
+    ("no space left", "no_space_left"),
+    ("timed out", "timed_out"),
+    ("check failed", "live_check_failed"),
+    ("live check", "live_check_failed"),
+)
+
+
+def _error_detail(text: str, kind: str) -> str:
+    """Derive a short detail slug from lowered message text.
+
+    Only codes and fixed vocabulary are extracted (OS/HTTP/curl error
+    numbers, exception class names, curated phrases) — never substrings of
+    the raw message beyond those patterns, so usernames, URLs, and paths
+    cannot leak into the slug.
+    """
+    match = _WINERROR_RE.search(text)
+    if match:
+        return f"winerror_{match.group(1)}"
+    match = _HTTP_STATUS_RE.search(text)
+    if match:
+        return f"http_{next(g for g in match.groups() if g)}"
+    match = _CURL_CODE_RE.search(text)
+    if match:
+        return f"curl_{match.group(1)}"
+    match = _EXIT_CODE_RE.search(text)
+    if match:
+        code = match.group(1)
+        return f"exit_neg{code[1:]}" if code.startswith("-") else f"exit_{code}"
+    for name, slug in _EXCEPTION_SLUGS.items():
+        if re.search(rf"\b{name}\b", text):
+            return slug
+    match = _ERRNO_RE.search(text)
+    if match:
+        return f"errno_{match.group(1)}"
+    match = _GENERIC_EXCEPTION_RE.search(text)
+    if match:
+        return match.group(1)
+    for needle, slug in _DETAIL_PHRASES:
+        if needle in text:
+            return slug
+    return kind if kind != "other" else "unclassified"
 
 
 def env_disabled() -> bool:
@@ -208,15 +323,22 @@ def default_endpoint() -> str:
     return (os.environ.get(ENDPOINT_ENV) or DEFAULT_ENDPOINT).strip()
 
 
-def classify_error(message, stage: str = "app") -> tuple[str, str]:
-    """Map free text to a coarse (kind, stage) pair; never returns raw text."""
+def classify_error(message, stage: str = "app") -> tuple[str, str, str]:
+    """Map free text to a (kind, stage, detail) triple; never returns raw text.
+
+    ``detail`` is a short slug (see _error_detail) that says *which* error
+    it was — an HTTP/OS/curl code, an exception class, or a fixed phrase —
+    so an otherwise-coarse kind like "other" stays debuggable without ever
+    transmitting the message itself.
+    """
     if stage not in ERROR_STAGES:
         stage = "app"
     text = str(message or "").lower()
     for kind, needles in _ERROR_KEYWORDS:
         if any(needle in text for needle in needles):
-            return kind, stage
-    return "other", stage
+            return kind, stage, _error_detail(text, kind)
+    kind = "http_error" if _HTTP_STATUS_RE.search(text) else "other"
+    return kind, stage, _error_detail(text, kind)
 
 
 _VERSION_RE = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$")
@@ -558,6 +680,9 @@ class TelemetryClient:
             clean["error_kind"] = fields["error_kind"]
         if fields.get("error_stage") in ERROR_STAGES:
             clean["error_stage"] = fields["error_stage"]
+        detail = fields.get("error_detail")
+        if isinstance(detail, str) and ERROR_DETAIL_RE.match(detail):
+            clean["error_detail"] = detail
         event = self._event(event_type, clean)
         with self._lock:
             self._queue.append(event)
@@ -606,36 +731,41 @@ class TelemetryClient:
             username=username,
         )
 
-    def recording_failed(self, *, duration_sec=0.0, error_kind="other", error_stage="recording", cdn_index=0, cdn_count=0, username=None) -> bool:
+    def recording_failed(self, *, duration_sec=0.0, error_kind="other", error_stage="recording", error_detail=None, cdn_index=0, cdn_count=0, username=None) -> bool:
         if error_kind not in ERROR_KINDS:
             error_kind = "other"
         if error_stage not in ERROR_STAGES:
             error_stage = "recording"
+        if not (isinstance(error_detail, str) and ERROR_DETAIL_RE.match(error_detail)):
+            error_detail = None
         return self.track(
             "recording_failed",
             duration_sec=duration_sec,
             recording_seconds=duration_sec,
             error_kind=error_kind,
             error_stage=error_stage,
+            error_detail=error_detail,
             cdn_index=cdn_index,
             cdn_count=cdn_count,
             username=username,
         )
 
-    def app_error(self, *, error_kind="other", error_stage="app") -> bool:
-        """Track a coarse error, deduped to one per (kind, stage) per minute."""
+    def app_error(self, *, error_kind="other", error_stage="app", error_detail=None) -> bool:
+        """Track a coarse error, deduped to one per (kind, stage, detail) per minute."""
         if error_kind not in ERROR_KINDS:
             error_kind = "other"
         if error_stage not in ERROR_STAGES:
             error_stage = "app"
+        if not (isinstance(error_detail, str) and ERROR_DETAIL_RE.match(error_detail)):
+            error_detail = None
         now = float(self._clock())
-        key = (error_kind, error_stage)
+        key = (error_kind, error_stage, error_detail)
         with self._lock:
             last = self._error_seen.get(key, 0.0)
             if now - last < ERROR_DEDUPE_S:
                 return False
             self._error_seen[key] = now
-        return self.track("app_error", error_kind=error_kind, error_stage=error_stage)
+        return self.track("app_error", error_kind=error_kind, error_stage=error_stage, error_detail=error_detail)
 
     # --------------------------------------------------------------- sending
     def _take_batch_locked(self, size: int) -> list[dict]:

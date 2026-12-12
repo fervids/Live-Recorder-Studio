@@ -46,6 +46,10 @@ const state = {
   recordingsToken: 0,
   thumbnailCache: new Map(),
   thumbnailPending: new Set(),
+  // In-flight thumbnail <video> elements by recording path. A loading
+  // thumbnail holds a range stream open on the server, which blocks
+  // deleting the file on Windows — deletes abort these first.
+  thumbnailVideos: new Map(),
   playerMeta: null,
   playerRec: null,
   // Recording-player seeks are coalesced: rapid pointer moves and held arrow
@@ -2004,10 +2008,12 @@ function renderRecordings() {
     });
     row.querySelector("[data-del]").addEventListener("click", async () => {
       if (!confirm(`Delete ${rec.name}?`)) return;
+      abortRecordingThumbnail(rec.path);  // release the file before deleting it
       try {
         await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path: rec.path }) });
       } catch (e) { toast(e.message, "error"); return; }
       state.selectedRecordings.delete(rec.path);  // don't keep a deleted path selected
+      state.thumbnailCache.delete(rec.path);
       toast("Deleted", "success");
       loadRecordings();
     });
@@ -2028,15 +2034,22 @@ function createRecordingThumbnail(rec) {
   video.preload = "metadata";
   video.muted = true;
   video.src = recordingUrl(rec);
+  state.thumbnailVideos.set(rec.path, video);
   let done = false;
+  let stallTimer = 0;
   const cleanup = () => {
     if (done) return;
     done = true;
+    clearTimeout(stallTimer);
+    if (state.thumbnailVideos.get(rec.path) === video) state.thumbnailVideos.delete(rec.path);
     state.thumbnailPending.delete(rec.path);
     try { video.pause(); } catch (_) {}
     try { video.removeAttribute("src"); video.load(); } catch (_) {}
     try { video.remove(); } catch (_) {}
   };
+  // A stalled load (slow seek, missing moov atom) must not hold its range
+  // stream — and with it the file, against deletion — forever.
+  stallTimer = setTimeout(cleanup, 15000);
   video.addEventListener("loadeddata", () => {
     try { video.currentTime = Math.min(1, Math.max(0, (video.duration || 2) / 10)); }
     catch (_) { cleanup(); }
@@ -2076,6 +2089,18 @@ function createRecordingThumbnail(rec) {
   }, { once: true });
   video.addEventListener("error", cleanup, { once: true });
   try { video.load(); } catch (_) { cleanup(); }
+}
+
+// Abort a recording's in-flight thumbnail load, closing its range stream
+// so the server releases the file handle and the delete can proceed.
+function abortRecordingThumbnail(path) {
+  const video = state.thumbnailVideos.get(path);
+  state.thumbnailVideos.delete(path);
+  state.thumbnailPending.delete(path);
+  if (!video) return;
+  try { video.pause(); } catch (_) {}
+  try { video.removeAttribute("src"); video.load(); } catch (_) {}
+  try { video.remove(); } catch (_) {}
 }
 
 function updateRecordingBulkActions() {
@@ -4123,7 +4148,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.1";
+    $("#version").textContent = data.version || "7.9.2";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {
@@ -4575,12 +4600,26 @@ $("#recBulkReveal").addEventListener("click", async () => {
 $("#recBulkDelete").addEventListener("click", async () => {
   const paths = [...state.selectedRecordings];
   if (!paths.length || !confirm(`Delete ${paths.length} selected recording${paths.length === 1 ? "" : "s"}?`)) return;
+  const btn = $("#recBulkDelete");
+  btn.disabled = true;
+  // Abort in-flight thumbnail loads first: each holds its file open on
+  // the server (a stalled range stream), which blocks unlink() on Windows.
+  paths.forEach((path) => abortRecordingThumbnail(path));
+  const failed = [];
   for (const path of paths) {
-    try { await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path }) }); }
-    catch (e) { toast(e.message, "error"); }
+    try {
+      await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path }) });
+      state.selectedRecordings.delete(path);
+      state.thumbnailCache.delete(path);
+    } catch (_) { failed.push(path); }  // keep failures selected for a retry
   }
-  state.selectedRecordings.clear();
-  toast("Selected recordings deleted", "success");
+  btn.disabled = false;
+  updateRecordingBulkActions();
+  if (failed.length) {
+    toast(`Could not delete ${failed.length} of ${paths.length} recording${paths.length === 1 ? "" : "s"} — still selected, try again`, "error");
+  } else {
+    toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"}`, "success");
+  }
   loadRecordings();
 });
 $("#playbackSpeed").addEventListener("change", (e) => {

@@ -164,7 +164,107 @@ class ConversionCleanupTests(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("-movflags") + 1], "+faststart")
 
 
+class _FakeHttpError(Exception):
+    """Mimics requests' HTTPError carrying a response status code."""
+
+    def __init__(self, status):
+        super().__init__(
+            f"{status} Client Error: Not Found for url: "
+            "https://cdn.example/stream-hd.flv?sign=secret"
+        )
+        self.response = type("R", (), {"status_code": status})()
+
+
 class FatalErrorNamingTests(unittest.TestCase):
+    def test_404_after_capture_converts_instead_of_renaming(self):
+        # Regression: creator ends the live abruptly; the reconnecting
+        # download gets HTTP 404 and the captured footage was renamed to
+        # .flv and never converted (invisible in the MP4-only library).
+        with tempfile.TemporaryDirectory() as folder:
+            out = str(Path(folder) / "capture_flv.mp4")
+
+            class Api:
+                def download_live_stream(self, url):
+                    yield b"x" * 5000
+                    raise _FakeHttpError(404)
+
+            job = RecordingJob(username="creator", stall_timeout=600)
+            final = str(Path(folder) / "capture.mp4")
+            with patch.object(job, "_convert", return_value=(final, True)) as convert:
+                job._record_stream(Api(), "creator", "123", ["https://cdn/a.flv"], out)
+
+            convert.assert_called_once()
+            self.assertEqual(job.stats.status, "done")
+            self.assertEqual(job.stats.output_file, final)
+            self.assertFalse((Path(folder) / "capture.flv").exists())
+
+    def test_404_before_any_data_reports_ended_with_no_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = str(Path(folder) / "capture_flv.mp4")
+
+            class Api:
+                def download_live_stream(self, url):
+                    raise _FakeHttpError(404)
+                    yield b""  # pragma: no cover - makes this a generator
+
+            job = RecordingJob(username="creator", stall_timeout=600)
+            with patch.object(job, "_convert") as convert:
+                job._record_stream(Api(), "creator", "123", ["https://cdn/a.flv"], out)
+
+            convert.assert_not_called()
+            self.assertEqual(job.stats.status, "error")
+            self.assertEqual(job.stats.message, "Stream ended with no data.")
+
+    def test_404_on_first_cdn_rotates_when_nothing_captured_yet(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = str(Path(folder) / "capture_flv.mp4")
+            tried = []
+
+            class Api:
+                def download_live_stream(self, url):
+                    tried.append(url)
+                    if url.endswith("a.flv"):
+                        raise _FakeHttpError(404)
+                        yield b""  # pragma: no cover
+                    yield b"x" * 5000
+
+            job = RecordingJob(username="creator", stall_timeout=600)
+            final = str(Path(folder) / "capture.mp4")
+            with patch.object(job, "_convert", return_value=(final, True)) as convert:
+                job._record_stream(
+                    Api(), "creator", "123",
+                    ["https://cdn/a.flv", "https://cdn/b.flv"], out,
+                )
+
+            self.assertEqual(tried, ["https://cdn/a.flv", "https://cdn/b.flv"])
+            convert.assert_called_once()
+            self.assertEqual(job.stats.status, "done")
+
+    def test_transient_5xx_rotates_and_still_converts_capture(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = str(Path(folder) / "capture_flv.mp4")
+            tried = []
+
+            class Api:
+                def download_live_stream(self, url):
+                    tried.append(url)
+                    if url.endswith("a.flv"):
+                        raise _FakeHttpError(503)
+                        yield b""  # pragma: no cover
+                    yield b"x" * 5000
+
+            job = RecordingJob(username="creator", stall_timeout=600)
+            final = str(Path(folder) / "capture.mp4")
+            with patch.object(job, "_convert", return_value=(final, True)) as convert:
+                job._record_stream(
+                    Api(), "creator", "123",
+                    ["https://cdn/a.flv", "https://cdn/b.flv"], out,
+                )
+
+            self.assertEqual(tried, ["https://cdn/a.flv", "https://cdn/b.flv"])
+            convert.assert_called_once()
+            self.assertEqual(job.stats.status, "done")
+
     def test_fatal_stream_error_renames_partial_capture(self):
         with tempfile.TemporaryDirectory() as folder:
             out = str(Path(folder) / "capture_flv.mp4")

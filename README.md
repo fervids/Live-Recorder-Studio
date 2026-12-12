@@ -181,7 +181,7 @@ Also on that page:
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
 | Theme | Dark | Dark or light |
 | Update check on startup | On | |
-| Anonymous telemetry | On | App version, launches/heartbeats, tracked creator usernames, recording counts & durations, coarse error types. Never stream URLs, filenames, cookies or content. Turn off in Settings or with `TLR_TELEMETRY=0` |
+| Anonymous telemetry | On | App version, launches/heartbeats, tracked creator usernames, recording counts & durations, coarse error types with a short error code (never the error text). Never stream URLs, filenames, cookies or content. Turn off in Settings or with `TLR_TELEMETRY=0` |
 
 **Settings → Backup** exports your settings as JSON. Be careful sharing it, it can contain proxy or webhook URLs.
 
@@ -201,7 +201,7 @@ Your recordings, accounts and cookies stay on your PC. The local server only bin
 
 The app sends a small amount of anonymous usage telemetry to the maintainer's monitoring service (Cloudflare Worker + D1; the admin dashboard lives in [`admin/`](admin/README.md)) so crashes, broken updates and recording failures are visible without waiting for bug reports. **Settings → Send anonymous telemetry** (on by default) or `TLR_TELEMETRY=0` turns it off at any time; turning it off also deletes the queued events on this PC and asks the server to erase this installation's data.
 
-Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, the TikTok usernames (public handles) of tracked creators plus which creator each recording belongs to, aggregate heartbeat snapshots (settings mix, account/library/disk totals, request metrics), and coarse error categories (e.g. "ffmpeg missing during conversion" — never the error text).
+Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, the TikTok usernames (public handles) of tracked creators plus which creator each recording belongs to, aggregate heartbeat snapshots (settings mix, account/library/disk totals, request metrics), and coarse error categories with a short detail code (e.g. "ffmpeg missing during conversion · winerror 2" — exception type and HTTP/OS error numbers only, never the error text).
 
 **Never sent:** stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, IP addresses (the server keeps only a salted hash transiently for rate limiting), or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
 
@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.1** (current)
+**7.9.2** (current)
+- **Abrupt-end recordings and delete fixes.** When a creator ends their live abruptly, the CDN drops the stream URL (HTTP 404 on reconnect) — those recordings now finish and convert to MP4 instead of being stranded as unlisted `.flv` files; HTTP 403/429/5xx rotate CDNs and still convert whatever was captured if every candidate fails. Recording delete is reliable: transient Windows file locks (stalled thumbnail streams) are retried server-side, thumbnails are aborted before deleting, and bulk delete reports honest per-file results instead of clearing your selection and claiming success when nothing was deleted. Telemetry errors now carry a short detail code (exception type, HTTP/OS/curl error numbers — never raw message text), so the admin dashboard shows e.g. "file in use · winerror 32" instead of "other". The admin dashboard itself was restyled flatter and quieter. Read the full [v7.9.2 release notes](docs/releases/v7.9.2.md).
+
+**7.9.1**
 - **Cookie profiles crash fixed.** Opening the Cookies page with a profile saved crashed the list with "Cannot read properties of undefined (reading 'length')" — the v7.8.0 security hardening stopped sending cookie names to the UI, but the page still counted them. The profile list now reports a server-provided cookie count instead, with cookie names and values still never leaving the machine. Read the full [v7.9.1 release notes](docs/releases/v7.9.1.md).
 
 **7.9.0**

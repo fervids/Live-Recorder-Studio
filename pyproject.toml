@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tiktok-live-recorder"
-version = "7.9.1"
+version = "7.9.2"
 description = "Local web UI for previewing and recording TikTok live streams"
 readme = "README.md"
 license = "MIT"

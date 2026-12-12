@@ -26,7 +26,7 @@ side, re-validated in `worker/src/validate.ts`):
 | durations: session, recording seconds, file size (MB) | cookie values, credentials, tokens |
 | counts: tracked-account count, concurrent recordings, auto/manual | account notes/tags, messages, video content |
 | tracked creator usernames (handles) + per-recording creator | stream URLs, room IDs, filenames, cookies (see below) |
-| coarse error kind + stage (e.g. `ffmpeg_missing` / `recording`) | raw error text, raw IP addresses |
+| coarse error kind + stage + detail code (e.g. `ffmpeg_missing` / `recording` / `winerror_2` — exception class, HTTP/OS/curl error numbers only) | raw error text, raw IP addresses |
 
 Raw IPs are never stored. For rate limiting the Worker stores
 `sha256(ip + pepper)` with a server-side pepper (`RATE_LIMIT_SALT` or the
@@ -178,7 +178,7 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 | GET | `/api/admin/versions` — version adoption counts + share |
 | GET | `/api/admin/activity?range=24h\|7d\|30d` — zero-filled time series |
 | GET | `/api/admin/recording?range=…` — recording analytics |
-| GET | `/api/admin/errors?range=…` — grouped coarse error kinds |
+| GET | `/api/admin/errors?range=…` — grouped coarse error kinds with detail codes |
 | GET | `/api/admin/feed?limit=` — recent events (install shown as 8-char prefix) |
 | GET | `/api/admin/installations?limit=&offset=` — paginated installs |
 | GET | `/api/admin/health` — ingestion + error-rate diagnostics |
