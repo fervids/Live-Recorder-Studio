@@ -1532,6 +1532,21 @@ class AppState:
         try:
             import platform as _platform
 
+            # Local coercion helpers (not the module-level _finite_number /
+            # _safe_nonnegative_* — older branches may not have those).
+            def _num(value, default=0.0):
+                try:
+                    number = float(value or 0)
+                except (TypeError, ValueError, OverflowError):
+                    return float(default)
+                return number if number == number and abs(number) != float("inf") else float(default)
+
+            def _nonneg_int(value):
+                return max(0, int(_num(value)))
+
+            def _nonneg_float(value):
+                return max(0.0, _num(value))
+
             settings = dict(self.settings)
             with self.lock:
                 accounts = [dict(a) for a in self.accounts.values()]
@@ -1544,7 +1559,7 @@ class AppState:
                     "check_concurrency_setting": _integer(settings.get("check_concurrency"), 3),
                     "grid_max_tiles_setting": _integer(settings.get("grid_max_tiles"), 4),
                     "retention_days_setting": _integer(settings.get("retention_days"), 0),
-                    "min_free_gb_setting": _finite_number(settings.get("min_free_gb"), 5),
+                    "min_free_gb_setting": _num(settings.get("min_free_gb"), 5),
                     "auto_record_enabled": 1 if settings.get("auto_record") else 0,
                     "rate_saver_enabled": 1 if settings.get("rate_saver", True) else 0,
                     "update_check_enabled": 1 if settings.get("update_check_enabled", True) else 0,
@@ -1559,11 +1574,11 @@ class AppState:
                     "accounts_live_now": sum(1 for a in accounts if a.get("live")),
                     "accounts_recording_now": sum(1 for a in accounts if a.get("recording")),
                     "accounts_auto_record": sum(1 for a in accounts if a.get("auto_record")),
-                    "local_total_sessions": sum(_safe_nonnegative_int(s.get("sessions")) for s in stats),
-                    "local_total_recording_seconds": sum(_safe_nonnegative_float(s.get("seconds")) for s in stats),
-                    "session_recordings_completed": _safe_nonnegative_int(session_counts.get("completed")),
-                    "session_recordings_failed": _safe_nonnegative_int(session_counts.get("failed")),
-                    "session_errors": _safe_nonnegative_int(session_counts.get("errors")),
+                    "local_total_sessions": sum(_nonneg_int(s.get("sessions")) for s in stats),
+                    "local_total_recording_seconds": sum(_nonneg_float(s.get("seconds")) for s in stats),
+                    "session_recordings_completed": _nonneg_int(session_counts.get("completed")),
+                    "session_recordings_failed": _nonneg_int(session_counts.get("failed")),
+                    "session_errors": _nonneg_int(session_counts.get("errors")),
                     "python_version": _platform.python_version(),
                 }
             )
