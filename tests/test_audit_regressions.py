@@ -234,6 +234,33 @@ class CookieSecretExposureTests(_HttpCase):
         self.assertTrue(profile["has_session"])
         self.assertEqual(profile["name"], "audit-profile")
 
+    def test_list_reports_key_count_without_names_or_values(self):
+        # Regression: the UI read p.keys.length from the public payload, but
+        # SEC-1 removed "keys" — opening Cookies crashed with
+        # "Cannot read properties of undefined (reading 'length')".
+        # The list payload may carry the count, never the names.
+        cookie_file = Path(self.tmp.name) / "cookies.json"
+        cookie_file.write_text(json.dumps({
+            "name": "audit-profile",
+            "device_id": "DEVICE-SECRET",
+            "cookies": {"sessionid": "SESSION-SECRET", "msToken": "TOKEN-SECRET"},
+        }), encoding="utf-8")
+        with patch.object(state_mod, "COOKIES_PATH", cookie_file):
+            state_mod.invalidate_cookie_cache()
+            self.addCleanup(state_mod.invalidate_cookie_cache)
+            status, _, body = self._request("GET", "/api/cookie-profiles")
+
+        self.assertEqual(status, 200)
+        for secret in (
+            b"SESSION-SECRET", b"TOKEN-SECRET", b"DEVICE-SECRET",
+            b"sessionid", b"msToken", b'"keys"',
+        ):
+            self.assertNotIn(secret, body, secret)
+        profiles = json.loads(body)["profiles"]
+        self.assertEqual(len(profiles), 1)
+        self.assertEqual(profiles[0]["key_count"], 2)
+        self.assertNotIn("keys", profiles[0])
+
     def test_reveal_rejects_spoofed_host_before_reading_secrets(self):
         secrets = {"cookies": {"sessionid": "SESSION-SECRET"}, "device_id": "DEV"}
         with patch.object(
@@ -586,6 +613,18 @@ class FrontendAuditTests(unittest.TestCase):
         snippet = js[js.index(needle):js.index(needle) + 200]
         self.assertIn('method: "POST"', snippet)
         self.assertIn("revealed.cookies", js)
+
+    def test_cookie_profiles_never_read_length_off_missing_keys(self):
+        # Regression: renderCookieProfiles crashed on p.keys.length because
+        # the public payload has no "keys" (SEC-1). The count comes from
+        # key_count (Array.isArray fallback for legacy payloads only).
+        js = _asset("app.js")
+        # The crash site interpolated ${p.keys.length} directly; any remaining
+        # p.keys.length read must sit behind the Array.isArray guard.
+        self.assertNotIn("${p.keys.length}", js)
+        self.assertIn("Array.isArray(p.keys) ? p.keys.length", js)
+        self.assertIn("p.key_count", js)
+        self.assertIn("Array.isArray(p.accounts)", js)
 
     def test_queued_trim_token_is_polled_and_stale_token_rejected(self):
         js = _asset("app.js")

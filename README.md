@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.0** (current)
+**7.9.1** (current)
+- **Cookie profiles crash fixed.** Opening the Cookies page with a profile saved crashed the list with "Cannot read properties of undefined (reading 'length')" — the v7.8.0 security hardening stopped sending cookie names to the UI, but the page still counted them. The profile list now reports a server-provided cookie count instead, with cookie names and values still never leaving the machine. Read the full [v7.9.1 release notes](docs/releases/v7.9.1.md).
+
+**7.9.0**
 - **The Watchtower release.** Live Recorder Studio grows eyes: opted-in installs send anonymous telemetry (5-minute heartbeat snapshots, recording outcomes, tracked creator handles — allowlisted fields only, never URLs, filenames, cookies or content) to a private Cloudflare dashboard, so crashes, failed recordings and broken updates show up in minutes instead of waiting for bug reports. Plus the merged testing-branch haul: proxy-backed frame-by-frame scrubbing at near-native quality, per-creator recording folders, stream-blip resilience with exponential reconnect backoff and CDN refresh, phantom-STARTING fixes, cached account avatars, HLS playlist rewriting with proxy fallback, one-coherent-human-session outbound requests, and a tidier portable layout. Includes everything from 7.8.1. Read the full [v7.9.0 release notes](docs/releases/v7.9.0.md).
 
 **7.8.1**

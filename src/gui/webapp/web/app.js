@@ -1813,22 +1813,27 @@ async function loadCookieProfiles() {
 
 function renderCookieProfiles(profiles) {
   const wrap = $("#cookieList");
-  $("#navCookies").textContent = String(profiles.length);
+  const list = Array.isArray(profiles) ? profiles : [];
+  $("#navCookies").textContent = String(list.length);
   wrap.innerHTML = "";
-  if (!profiles.length) {
+  if (!list.length) {
     wrap.innerHTML = '<div class="empty-mini">No cookie profiles yet. Add one below to get started.</div>';
     return;
   }
-  profiles.forEach((p) => {
+  list.forEach((p) => {
     const row = document.createElement("div");
     row.className = "cookie-row";
+    // The public payload carries a key *count*, never cookie names (SEC-1),
+    // and older payloads may carry neither — never read .length blindly.
+    const keyCount = p.key_count ?? (Array.isArray(p.keys) ? p.keys.length : null);
+    const accounts = Array.isArray(p.accounts) ? p.accounts : [];
     row.innerHTML = `
       <div>
         <div class="cookie-name">${esc(p.name)}</div>
         <div class="cookie-meta">${esc(p.source)}</div>
       </div>
-      <div class="cookie-meta">${p.keys.length} keys ${p.has_session ? "· session ✓" : '· <b class="warn-text">no session</b>'}</div>
-      <div class="cookie-meta">${p.accounts.length ? esc(p.accounts.join(", ")) : "unassigned"}</div>
+      <div class="cookie-meta">${keyCount != null ? `${keyCount} keys · ` : ""}${p.has_session ? "session ✓" : '<b class="warn-text">no session</b>'}</div>
+      <div class="cookie-meta">${accounts.length ? esc(accounts.join(", ")) : "unassigned"}</div>
       <div class="row gap-8">
         <button class="mini-btn" data-edit>Edit</button>
         <button class="mini-btn danger" data-del>Delete</button>
@@ -4118,7 +4123,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.0";
+    $("#version").textContent = data.version || "7.9.1";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {

@@ -834,6 +834,9 @@ def cookie_profiles_public() -> list[dict]:
                     profile["cookies"].get("sessionid")
                     or profile["cookies"].get("sessionid_ss")
                 ),
+                # Count only: cookie *names* stay secret (SEC-1), but the UI
+                # reports how many cookies a profile holds.
+                "key_count": len(profile["cookies"]),
                 "accounts": [
                     a["username"]
                     for a in accounts.values()
