@@ -1172,7 +1172,9 @@ class RestartTests(unittest.TestCase):
         cmd = popen.call_args.args[0]
         self.assertEqual(cmd[:2], ["cmd", "/c"])
         self.assertTrue(cmd[2].endswith("apply-update.bat"))
-        self.assertIn(str(target), batch)
+        # request_restart resolves sys.executable, which canonicalizes 8.3
+        # short names (e.g. RUNNER~1 -> runneradmin on CI runners).
+        self.assertIn(str(target.resolve()), batch)
         self.assertIn(str(package), batch)
         self.assertIn(f"PID={os.getpid()}", batch)
         timer_cls.assert_called_once()
