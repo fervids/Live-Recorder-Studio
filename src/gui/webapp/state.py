@@ -11,7 +11,9 @@ import os
 import queue
 import re
 import shutil
+import stat
 import subprocess
+import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 import threading
@@ -532,29 +534,146 @@ SCRUB_PROXY_SUFFIX = ".scrub-v2.mp4"
 LEGACY_SCRUB_PROXY_SUFFIX = ".scrub.mp4"
 
 
-def unlink_recording_sidecars(path: Path, sidecar: dict | None = None) -> None:
-    """Remove metadata/thumbnail/scrub-proxy files belonging to a deleted video.
+# A recording whose unlink is blocked by a Windows file lock gets this
+# sibling marker (``<name>.mp4.deleting``).  Its presence hides the recording
+# from listings and from every serving endpoint, and lets a background reaper
+# (plus a sweep on the next launch) finish the delete once the locking
+# program lets go — instead of failing the user's delete with an error.
+PENDING_DELETE_MARKER_SUFFIX = ".deleting"
+
+
+def pending_delete_marker(path: Path) -> Path:
+    """Return the marker path that records a queued (deferred) delete."""
+    path = Path(path)
+    return path.with_name(path.name + PENDING_DELETE_MARKER_SUFFIX)
+
+
+def is_pending_delete_path(path: Path) -> bool:
+    """True when a deferred-delete marker exists beside ``path``."""
+    try:
+        return os.path.lexists(pending_delete_marker(path))
+    except (OSError, ValueError):
+        return False
+
+
+def recording_sidecar_paths(path: Path, sidecar: dict | None = None) -> list[Path]:
+    """Files removed together with a deleted recording.
 
     Callers that already validated ownership may omit ``sidecar`` (legacy
     behaviour).  When a sidecar dict is supplied, ``.json``/``.jpg`` files are
-    removed only if it actually describes this video, so unrelated files that
-    happen to share the stem are preserved.  The scrub proxies are derived
-    caches with a reserved name, so they always go with their recording even
-    when the metadata file is missing or stale.
+    included only if it actually describes this video, so unrelated files
+    that happen to share the stem are preserved.  The scrub proxies are
+    derived caches with a reserved name, so they always go with their
+    recording even when the metadata file is missing or stale.
     """
+    path = Path(path)
     validated = sidecar is None or (
         isinstance(sidecar, dict)
         and str(sidecar.get("file") or "") == path.name
     )
+    paths: list[Path] = []
     if validated:
-        for suffix in (".json", ".jpg"):
-            try:
-                path.with_suffix(suffix).unlink(missing_ok=True)
-            except OSError:
-                pass
-    for suffix in (SCRUB_PROXY_SUFFIX, LEGACY_SCRUB_PROXY_SUFFIX, ".scrub.tmp.mp4"):
+        paths.extend(path.with_suffix(suffix) for suffix in (".json", ".jpg"))
+    paths.extend(
+        path.with_suffix(suffix)
+        for suffix in (SCRUB_PROXY_SUFFIX, LEGACY_SCRUB_PROXY_SUFFIX, ".scrub.tmp.mp4")
+    )
+    return paths
+
+
+def _clear_readonly(path: Path) -> None:
+    """Drop the Windows read-only attribute so unlink() is allowed to work."""
+    try:
+        mode = Path(path).stat().st_mode
+    except OSError:
+        return
+    if mode & stat.S_IWRITE:
+        return
+    try:
+        os.chmod(path, mode | stat.S_IWRITE)
+    except OSError:
+        pass
+
+
+def unlink_with_retry(path: Path, timeout: float = 3.0) -> None:
+    """Unlink ``path``, riding out transient Windows sharing violations.
+
+    A file still draining through a range stream (or briefly scanned by
+    antivirus/indexing) fails unlink() with WinError 32/5 until the holder
+    lets go — which is usually milliseconds.  Retry with backoff until the
+    deadline instead of failing on the first transient lock.  A missing
+    file counts as success; anything still locked at the deadline raises.
+    """
+    path = Path(path)
+    try:
+        budget = max(0.0, float(timeout or 0.0))
+    except (TypeError, ValueError):
+        budget = 0.0
+    deadline = time.monotonic() + budget
+    delay = 0.05
+    while True:
+        _clear_readonly(path)
         try:
-            path.with_suffix(suffix).unlink(missing_ok=True)
+            path.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 1.6, 0.3)
+
+
+def open_read_share_delete(path: Path):
+    """Open ``path`` for reading in a way that never blocks its deletion.
+
+    On Windows, Python's plain ``open()`` does not share delete access, so a
+    recording held open by this very process (a streaming playback thread
+    blocked on a paused client, say) cannot be unlinked — WinError 32 — even
+    though we own both ends.  Opening with ``FILE_SHARE_DELETE`` lets the
+    unlink succeed while the stream finishes; Windows then serves the rest
+    of the stream from the delete-pending file and frees the space on close.
+    Every other opener (ffmpeg, external players) keeps the plain semantics,
+    which the deferred-delete queue in :class:`AppState` covers.
+    """
+    path = Path(path)
+    if sys.platform.startswith("win"):
+        try:
+            import ctypes
+            import msvcrt
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.CreateFileW.restype = ctypes.c_void_p
+            kernel32.CreateFileW.argtypes = [
+                ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32,
+                ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32,
+                ctypes.c_void_p,
+            ]
+            # GENERIC_READ + share read/write/delete + OPEN_EXISTING +
+            # FILE_FLAG_SEQUENTIAL_SCAN (large streaming reads ahead).
+            handle = kernel32.CreateFileW(
+                str(path), 0x80000000, 0x0001 | 0x0002 | 0x0004, None, 3,
+                0x08000000, None,
+            )
+            if not handle or ctypes.c_void_p(handle).value == ctypes.c_void_p(-1).value:
+                raise OSError(ctypes.get_last_error(), "CreateFileW failed", str(path))
+            try:
+                fd = msvcrt.open_osfhandle(handle, os.O_BINARY)
+            except Exception:
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+                raise
+            return os.fdopen(fd, "rb")
+        except Exception:
+            pass  # portable fallback below reports any real error (e.g. ENOENT)
+    return path.open("rb")
+
+
+def unlink_recording_sidecars(path: Path, sidecar: dict | None = None) -> None:
+    """Remove metadata/thumbnail/scrub-proxy files belonging to a deleted video."""
+    for target in recording_sidecar_paths(path, sidecar):
+        try:
+            unlink_with_retry(target, timeout=0.4)
         except OSError:
             pass
 
@@ -1018,6 +1137,16 @@ class AppState:
         self._recovered_from_backup = False
         self._last_load_error = None
         self._load_failed = False
+        # Deferred deletes for recordings Windows will not unlink yet (held
+        # open by another program).  Keyed by resolved path; see
+        # delete_recording_file() / retry_pending_deletes_once().
+        self._pending_deletes: dict[str, dict] = {}
+        self._pending_delete_lock = threading.Lock()
+        self._pending_delete_wake = threading.Event()
+        self._pending_delete_thread: threading.Thread | None = None
+        # Callable(Path) set by the HTTP layer so a delete can first release
+        # this process's own in-flight streams for the file.
+        self.before_unlink_hook = None
         # No watcher thread here: importing state/server must not spawn work.
         # The launcher (or an explicit test) calls start() once the app runs.
         self._load()
@@ -3048,6 +3177,8 @@ class AppState:
             "width": 0,
             "height": 0,
         }
+        if is_pending_delete_path(path):
+            return result  # being deleted; do not spawn ffprobe against it
         app = globals().get("STATE")
         ffmpeg = str(app.settings.get("ffmpeg_path") or "ffmpeg") if app is not None else "ffmpeg"
         probe = ffmpeg if "ffprobe" in Path(ffmpeg).name.lower() else "ffprobe"
@@ -3106,6 +3237,8 @@ class AppState:
                 return
             if not self.safe_recording_path(str(path), must_exist=True):
                 return
+            if self.is_pending_delete(path):
+                return  # deleted while converting; never resurrect sidecars
             data = {
                 "username": acc.get("username") or stats.get("username") or "",
                 "title": acc.get("title") or "",
@@ -3151,7 +3284,7 @@ class AppState:
         """
         try:
             size = path.stat().st_size
-            with path.open("rb") as fh:
+            with open_read_share_delete(path) as fh:
                 off = 0
                 while off + 8 <= size and off < 8 * 1024 * 1024:
                     fh.seek(off)
@@ -3181,6 +3314,8 @@ class AppState:
         path = self.safe_recording_path(value, must_exist=True)
         if not path or path.suffix.lower() != ".mp4":
             return False
+        if self.is_pending_delete(path):
+            return False
         if self._is_faststart(path):
             return True
         tmp = path.with_name(path.stem + ".faststart.tmp.mp4")
@@ -3198,6 +3333,8 @@ class AppState:
                 detail = (proc.stderr or b"").decode("utf-8", "replace")[-400:]
                 raise RuntimeError(detail or "ffmpeg failed")
             tmp.replace(path)
+            if self._discard_if_pending_delete(path):
+                return False
             self.log("success", f"Optimized {path.name} for seeking.")
             self.broadcast("recordings", {})
             return True
@@ -3300,6 +3437,8 @@ class AppState:
         path = self.safe_recording_path(value, must_exist=True)
         if not path or path.suffix.lower() != ".mp4":
             return False
+        if self.is_pending_delete(path):
+            return False
         proxy = scrub_proxy_path(path)
         if proxy.is_symlink():
             try:
@@ -3338,6 +3477,14 @@ class AppState:
                 detail = (proc.stderr or b"").decode("utf-8", "replace")[-400:]
                 raise RuntimeError(detail or "ffmpeg failed")
             tmp.replace(proxy)
+            if self.is_pending_delete(path) or not path.is_file():
+                # The recording was deleted while its proxy was building;
+                # don't leave the freshly published cache behind.
+                try:
+                    unlink_with_retry(proxy, timeout=0.4)
+                except OSError:
+                    pass
+                return False
             self.log("success", f"Smooth scrubbing ready for {path.name}.")
             return True
         except Exception as e:
@@ -3356,6 +3503,8 @@ class AppState:
         """
         path = self.safe_recording_path(value, must_exist=True)
         if not path or path.suffix.lower() != ".mp4":
+            return False
+        if self.is_pending_delete(path):
             return False
         tmp = path.with_name(path.stem + ".repair.tmp.mp4")
         try:
@@ -3376,6 +3525,8 @@ class AppState:
                 detail = (proc.stderr or b"").decode("utf-8", "replace")[-500:]
                 raise RuntimeError(detail or "ffmpeg failed")
             tmp.replace(path)
+            if self._discard_if_pending_delete(path):
+                return False
             self.log("success", f"Repaired timestamps in {path.name}.")
             self.broadcast("recordings", {})
             return True
@@ -3403,6 +3554,9 @@ class AppState:
         # Recordings live in per-creator subfolders of the output folder, so
         # discovery recurses there; the app-root legacy location stays flat.
         folder = self.output_folder()
+        # Recordings with a queued (deferred) delete are already gone from
+        # the user's point of view, even if Windows still has the file.
+        pending = self._pending_delete_paths()
         files: dict[str, dict] = {}
         for base in {folder, ROOT}:
             try:
@@ -3419,6 +3573,11 @@ class AppState:
                     # listed or deleted as such.
                     if p.name.endswith((".tmp.mp4", SCRUB_PROXY_SUFFIX, LEGACY_SCRUB_PROXY_SUFFIX)):
                         continue
+                    try:
+                        if str(p.resolve()) in pending:
+                            continue
+                    except Exception:
+                        pass
                     try:
                         st = p.stat()
                         files[str(p)] = {
@@ -3540,6 +3699,304 @@ class AppState:
                 continue
         return paths
 
+    # -------------------------------------------------------- pending deletes
+    # Windows refuses to unlink a file another program holds open without
+    # delete sharing (VLC, Explorer preview, ffmpeg, a second browser tab's
+    # player...).  Our own streams no longer block thanks to
+    # open_read_share_delete() plus the HTTP layer's before-unlink hook, but
+    # a foreign holder can block for as long as it likes.  The delete then
+    # succeeds from the user's point of view immediately: a marker file
+    # hides the recording everywhere, and a background reaper (swept again
+    # on startup) keeps retrying until the lock clears.
+    @staticmethod
+    def _pending_delete_key(path: Path) -> str:
+        try:
+            return str(Path(path).expanduser().resolve())
+        except Exception:
+            return str(path)
+
+    def is_pending_delete(self, path) -> bool:
+        """True when ``path`` is queued for a deferred (background) delete."""
+        try:
+            if is_pending_delete_path(Path(path)):
+                return True
+            key = self._pending_delete_key(Path(path))
+            with self._pending_delete_lock:
+                return key in self._pending_deletes
+        except Exception:
+            return False
+
+    def _call_before_unlink_hook(self, path: Path) -> None:
+        hook = getattr(self, "before_unlink_hook", None)
+        if callable(hook):
+            try:
+                hook(Path(path))
+            except Exception:
+                pass
+
+    def _discover_pending_markers(self) -> dict[str, Path]:
+        """Map resolved recording path -> recording for every marker on disk."""
+        found: dict[str, Path] = {}
+        bases: list[tuple[Path, bool]] = []
+        try:
+            bases.append((self.output_folder(), True))
+        except Exception:
+            pass
+        bases.append((Path(ROOT), False))
+        seen: set[str] = set()
+        for base, recursive in bases:
+            try:
+                base_key = str(Path(base).expanduser().resolve())
+            except Exception:
+                continue
+            if base_key in seen:
+                continue
+            seen.add(base_key)
+            try:
+                if not Path(base).is_dir():
+                    continue
+                markers = (
+                    Path(base).rglob(f"*.mp4{PENDING_DELETE_MARKER_SUFFIX}")
+                    if recursive
+                    else Path(base).glob(f"*.mp4{PENDING_DELETE_MARKER_SUFFIX}")
+                )
+                for marker in markers:
+                    recording = marker.with_name(
+                        marker.name[: -len(PENDING_DELETE_MARKER_SUFFIX)]
+                    )
+                    found[self._pending_delete_key(recording)] = recording
+            except OSError:
+                continue
+        return found
+
+    def _pending_delete_paths(self) -> set[str]:
+        """Resolved paths hidden by a marker or an in-memory queued delete."""
+        keys = set(self._discover_pending_markers())
+        with self._pending_delete_lock:
+            keys.update(self._pending_deletes)
+        return keys
+
+    def _queue_pending_delete(
+        self, path: Path, targets: list[Path] | None = None
+    ) -> bool:
+        """Queue ``path`` (and its sidecars) for background deletion."""
+        path = Path(path)
+        key = self._pending_delete_key(path)
+        marker = pending_delete_marker(path)
+        try:
+            if not marker.is_symlink():
+                marker.write_text(f"{time.time():.0f}\n", encoding="utf-8")
+        except OSError:
+            pass  # the in-memory entry below still hides it this session
+        with self._pending_delete_lock:
+            entry = self._pending_deletes.get(key)
+            is_new = entry is None
+            if entry is None:
+                entry = {"path": path, "targets": []}
+                self._pending_deletes[key] = entry
+            known = {str(target) for target in entry["targets"]}
+            for target in targets or []:
+                target = Path(target)
+                if str(target) not in known:
+                    entry["targets"].append(target)
+                    known.add(str(target))
+        if is_new:
+            self.log(
+                "warn",
+                f"{path.name} is still in use by another program — "
+                "it will finish deleting automatically.",
+            )
+        self._pending_delete_wake.set()
+        self._ensure_pending_delete_thread()
+        return is_new
+
+    def _ensure_pending_delete_thread(self) -> threading.Thread:
+        thread = getattr(self, "_pending_delete_thread", None)
+        if thread is not None and thread.is_alive():
+            return thread
+        with self._pending_delete_lock:
+            thread = self._pending_delete_thread
+            if thread is not None and thread.is_alive():
+                return thread
+            thread = threading.Thread(
+                target=self._pending_delete_loop,
+                name="pending-delete",
+                daemon=True,
+            )
+            self._pending_delete_thread = thread
+        thread.start()
+        return thread
+
+    def _pending_delete_loop(self) -> None:
+        delay = 1.0
+        while True:
+            try:
+                self._discover_and_queue_pending_markers()
+                self.retry_pending_deletes_once()
+            except Exception as exc:  # never let the reaper die
+                _LOG.debug("Pending-delete sweep failed: %s", exc)
+            with self._pending_delete_lock:
+                has_pending = bool(self._pending_deletes)
+            if has_pending:
+                woke = self._pending_delete_wake.wait(delay)
+                delay = 1.0 if woke else min(delay * 1.5, 30.0)
+            else:
+                delay = 1.0
+                self._pending_delete_wake.wait()
+            self._pending_delete_wake.clear()
+
+    def _discover_and_queue_pending_markers(self) -> int:
+        added = 0
+        for key, recording in self._discover_pending_markers().items():
+            with self._pending_delete_lock:
+                queued = key in self._pending_deletes
+            if queued:
+                continue
+            sidecar: dict = {}
+            try:
+                sidecar_path = recording.with_suffix(".json")
+                if sidecar_path.is_file():
+                    sidecar = self._read_sidecar(sidecar_path)
+            except Exception:
+                sidecar = {}
+            self._queue_pending_delete(
+                recording, recording_sidecar_paths(recording, sidecar)
+            )
+            added += 1
+        return added
+
+    def retry_pending_deletes_once(self) -> int:
+        """One pass over the deferred-delete queue; returns completions."""
+        with self._pending_delete_lock:
+            keys = list(self._pending_deletes)
+        removed = 0
+        for key in keys:
+            with self._pending_delete_lock:
+                entry = self._pending_deletes.get(key)
+            if not entry:
+                continue
+            path = Path(entry["path"])
+            targets = [Path(target) for target in entry.get("targets") or []]
+            self._call_before_unlink_hook(path)
+            for target in targets:
+                self._call_before_unlink_hook(target)
+            remaining: list[Path] = []
+            for target in targets:
+                _clear_readonly(target)
+                try:
+                    target.unlink()
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    remaining.append(target)
+            main_gone = not os.path.lexists(path)
+            if not main_gone:
+                _clear_readonly(path)
+                try:
+                    path.unlink()
+                    main_gone = True
+                except FileNotFoundError:
+                    main_gone = True
+                except OSError:
+                    main_gone = False
+            if not main_gone:
+                with self._pending_delete_lock:
+                    current = self._pending_deletes.get(key)
+                    if current is not None:
+                        current["targets"] = remaining
+                continue
+            if remaining:
+                with self._pending_delete_lock:
+                    current = self._pending_deletes.get(key)
+                    if current is not None:
+                        current["targets"] = remaining
+                continue
+            marker = pending_delete_marker(path)
+            try:
+                marker.unlink(missing_ok=True)
+            except OSError:
+                with self._pending_delete_lock:
+                    current = self._pending_deletes.get(key)
+                    if current is not None:
+                        current["targets"] = [marker]
+                continue
+            with self._pending_delete_lock:
+                self._pending_deletes.pop(key, None)
+            removed += 1
+            self.log("info", f"Finished deleting {path.name} (was still in use).")
+            try:
+                self.broadcast("recordings", {})
+            except Exception:
+                pass
+        return removed
+
+    def delete_recording_file(
+        self, path: Path, sidecar: dict | None = None, *, sync_timeout: float = 3.0
+    ) -> str:
+        """Delete a recording now, or queue the delete if Windows locks it.
+
+        Returns ``"deleted"`` when the recording is gone, ``"pending"`` when
+        another program still holds it open: the recording is then hidden
+        everywhere (marker + queue) and the background reaper finishes the
+        unlink — sidecars included — as soon as the lock clears.  Either
+        way the user-visible delete has happened.
+        """
+        path = Path(path)
+        targets = recording_sidecar_paths(path, sidecar)
+        self._call_before_unlink_hook(path)
+        for target in targets:
+            self._call_before_unlink_hook(target)
+        try:
+            unlink_with_retry(path, timeout=sync_timeout)
+        except FileNotFoundError:
+            pass
+        except OSError:
+            self._queue_pending_delete(path, targets)
+            return "pending"
+        key = self._pending_delete_key(path)
+        with self._pending_delete_lock:
+            self._pending_deletes.pop(key, None)
+        remaining: list[Path] = []
+        for target in targets:
+            try:
+                unlink_with_retry(target, timeout=0.4)
+            except OSError:
+                remaining.append(target)
+        marker = pending_delete_marker(path)
+        try:
+            marker.unlink(missing_ok=True)
+        except OSError:
+            remaining.append(marker)
+        if remaining:
+            self._queue_pending_delete(path, remaining)
+        return "deleted"
+
+    def _discard_if_pending_delete(self, path: Path) -> bool:
+        """Honour a queued delete after a job republishes ``path`` in place.
+
+        Optimize/repair end with ``tmp.replace(path)``: if the user deleted
+        the recording while ffmpeg was working, that replace would resurrect
+        it.  Re-queueing the delete (the marker is still on disk) makes the
+        reaper remove the freshly published file instead.
+        """
+        if not self.is_pending_delete(path):
+            return False
+        sidecar: dict = {}
+        try:
+            sidecar_path = Path(path).with_suffix(".json")
+            if sidecar_path.is_file():
+                sidecar = self._read_sidecar(sidecar_path)
+        except Exception:
+            sidecar = {}
+        self._queue_pending_delete(
+            Path(path), recording_sidecar_paths(Path(path), sidecar)
+        )
+        try:
+            self.retry_pending_deletes_once()
+        except Exception:
+            pass
+        return True
+
     @staticmethod
     def _recording_age(path: Path, recording: dict, sidecar) -> float:
         """Prefer a plausible sidecar ``recorded_at``; fall back to file mtime."""
@@ -3612,11 +4069,12 @@ class AppState:
             if str(path) in self.active_recording_paths():
                 continue
             try:
-                path.unlink(missing_ok=True)
                 # Only remove sidecars that provably belong to this recording.
-                unlink_recording_sidecars(path, sidecar)
+                # A still-locked file queues for the background reaper
+                # instead of being silently skipped forever.
+                self.delete_recording_file(path, sidecar, sync_timeout=0.75)
                 deleted += 1
-            except OSError as exc:
+            except Exception as exc:
                 _LOG.warning("Could not remove expired recording %s: %s", path, exc)
         if deleted:
             self.log("info", f"Retention cleanup removed {deleted} recording(s).")
@@ -3631,6 +4089,12 @@ class AppState:
                 return False
             self._stop_watcher.clear()
             self._start_watcher()
+        # Finish any deletes a previous session left queued (marker files),
+        # then keep the reaper armed for locks released while we run.
+        try:
+            self._ensure_pending_delete_thread()
+        except Exception:
+            pass
         # Telemetry is best-effort only: a failure here must never stop the app.
         try:
             if self._telemetry() is None:

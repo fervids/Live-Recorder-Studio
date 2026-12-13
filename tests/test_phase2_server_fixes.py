@@ -473,17 +473,26 @@ class ActiveRecordingSafetyTests(_ServerTestCase):
         self.assertTrue(video.exists())
         self.assertEqual(checks.call_count, 2)
 
-    def test_delete_unlink_oserror_is_request_error(self):
+    def test_delete_unlink_oserror_queues_pending_delete(self):
+        # A permanently failing unlink no longer surfaces as an opaque 503:
+        # the delete is queued, the recording is hidden via its marker, and
+        # the background reaper finishes it once the lock clears.
+        from gui.webapp import state as state_mod
+
         video = self.folder / "TK_unlink_error.mp4"
         video.write_bytes(b"video")
         with patch.object(server_mod, "_is_active", return_value=False), \
+                patch.object(server_mod, "_DELETE_SYNC_TIMEOUT_S", 0.3), \
                 patch.object(Path, "unlink", side_effect=OSError("locked")):
             status, _, body = _request(
                 self.port, "POST", "/api/recordings/delete",
                 body=json.dumps({"path": str(video)}), headers=_json_headers(),
             )
-        self.assertIn(status, (409, 503), body)
-        self.assertIn("error", json.loads(body))
+            self.assertEqual(status, 200, body)
+            payload = json.loads(body)
+            self.assertTrue(payload.get("pending"), payload)
+            self.assertTrue(video.exists())
+            self.assertTrue(state_mod.pending_delete_marker(video).exists())
 
     def test_delete_retries_transient_unlink_lock(self):
         # Regression: a still-draining range stream (paused thumbnail load)
@@ -510,19 +519,27 @@ class ActiveRecordingSafetyTests(_ServerTestCase):
         self.assertFalse(video.exists())
         self.assertGreaterEqual(calls["n"], 3)
 
-    def test_delete_unlink_lock_eventually_gives_up_503(self):
+    def test_delete_unlink_lock_queues_pending_instead_of_503(self):
+        # After the sync budget the delete queues as pending (200) instead
+        # of failing: the file stays until the lock clears, and the marker
+        # hides it from listings meanwhile.
+        from gui.webapp import state as state_mod
+
         video = self.folder / "TK_permanent_lock.mp4"
         video.write_bytes(b"video")
         with patch.object(server_mod, "_is_active", return_value=False), \
+                patch.object(server_mod, "_DELETE_SYNC_TIMEOUT_S", 0.3), \
                 patch.object(Path, "unlink",
                              side_effect=PermissionError(32, "still in use")):
             status, _, body = _request(
                 self.port, "POST", "/api/recordings/delete",
                 body=json.dumps({"path": str(video)}), headers=_json_headers(),
             )
-        self.assertEqual(status, 503, body)
-        self.assertIn("error", json.loads(body))
-        self.assertTrue(video.exists())
+            self.assertEqual(status, 200, body)
+            payload = json.loads(body)
+            self.assertTrue(payload.get("pending"), payload)
+            self.assertTrue(video.exists())
+            self.assertTrue(state_mod.pending_delete_marker(video).exists())
 
     def test_delete_removes_only_owned_sidecars(self):
         def make_video(name, sidecar_text=None, *, thumb=True):

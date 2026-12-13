@@ -2012,13 +2012,20 @@ function renderRecordings() {
     });
     row.querySelector("[data-del]").addEventListener("click", async () => {
       if (!confirm(`Delete ${rec.name}?`)) return;
-      abortRecordingThumbnail(rec.path);  // release the file before deleting it
+      const hadMedia = releaseRecordingMedia(rec.path);  // release the file before deleting it
+      if (hadMedia) await new Promise((r) => setTimeout(r, 250));
+      let data;
       try {
-        await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path: rec.path }) });
+        data = await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path: rec.path }) });
       } catch (e) { toast(e.message, "error"); return; }
       state.selectedRecordings.delete(rec.path);  // don't keep a deleted path selected
       state.thumbnailCache.delete(rec.path);
-      toast("Deleted", "success");
+      state.filmstripCache.delete(filmstripKey(rec));
+      // "pending": another program still holds the file open.  It is gone
+      // from the list; the server finishes removing it automatically.
+      toast(data?.pending
+        ? "Deleted — file was in use; removal will finish automatically"
+        : "Deleted", data?.pending ? "info" : "success");
       loadRecordings();
     });
     table.appendChild(row);
@@ -2105,6 +2112,26 @@ function abortRecordingThumbnail(path) {
   try { video.pause(); } catch (_) {}
   try { video.removeAttribute("src"); video.load(); } catch (_) {}
   try { video.remove(); } catch (_) {}
+}
+
+// Release every media element this UI holds against a recording before
+// deleting it: thumbnail loaders, and — when the deleted recording is the
+// one in an open player/editor (possible from a second window) — those
+// modals too.  The server also force-releases its own streams on delete,
+// so this is belt and braces that lets the unlink land immediately.
+// Returns true when a modal had to be closed.
+function releaseRecordingMedia(path) {
+  abortRecordingThumbnail(path);
+  let released = false;
+  if (state.playerRec?.path === path && $("#playerModal")?.classList.contains("open")) {
+    closeRecordingPlayer();
+    released = true;
+  }
+  if (state.editRec?.path === path && $("#editorModal")?.classList.contains("open")) {
+    closeRecordingEditor();
+    released = true;
+  }
+  return released;
 }
 
 function updateRecordingBulkActions() {
@@ -4216,7 +4243,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.8";
+    $("#version").textContent = data.version || "7.9.9";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {
@@ -4670,13 +4697,17 @@ $("#recBulkDelete").addEventListener("click", async () => {
   if (!paths.length || !confirm(`Delete ${paths.length} selected recording${paths.length === 1 ? "" : "s"}?`)) return;
   const btn = $("#recBulkDelete");
   btn.disabled = true;
-  // Abort in-flight thumbnail loads first: each holds its file open on
-  // the server (a stalled range stream), which blocks unlink() on Windows.
-  paths.forEach((path) => abortRecordingThumbnail(path));
+  // Release in-flight media first: thumbnail loads (and any open
+  // player/editor showing a selected file) hold files open on the server,
+  // which blocks unlink() on Windows.
+  const hadMedia = paths.map((path) => releaseRecordingMedia(path)).some(Boolean);
+  if (hadMedia) await new Promise((r) => setTimeout(r, 250));
   const failed = [];
+  let pending = 0;
   for (const path of paths) {
     try {
-      await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path }) });
+      const data = await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path }) });
+      if (data?.pending) pending++;  // held by another program; server finishes it
       state.selectedRecordings.delete(path);
       state.thumbnailCache.delete(path);
     } catch (_) { failed.push(path); }  // keep failures selected for a retry
@@ -4685,6 +4716,8 @@ $("#recBulkDelete").addEventListener("click", async () => {
   updateRecordingBulkActions();
   if (failed.length) {
     toast(`Could not delete ${failed.length} of ${paths.length} recording${paths.length === 1 ? "" : "s"} — still selected, try again`, "error");
+  } else if (pending) {
+    toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"} — ${pending} file${pending === 1 ? "" : "s"} in use elsewhere will finish removing automatically`, "info");
   } else {
     toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"}`, "success");
   }

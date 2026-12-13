@@ -321,7 +321,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.8** (current)
+**7.9.9** (current)
+- Recording delete no longer fails with "Could not delete recording" when the file is still in use. Playback, scrub and thumbnail streams are opened with delete sharing and shut down by the server before a delete, read-only files are handled, and a file held open by another program (an external player, an ffmpeg job) leaves the library at once and is removed by a background cleanup as soon as the lock clears. Read the full [v7.9.9 release notes](docs/releases/v7.9.9.md).
+
+**7.9.8**
 - The admin dashboard's Installations list now shows each install's last public IP and country, CPU model and cores, RAM, and GPU, with a Details view covering disk space, tracked accounts, settings, and session counters. Desktop heartbeats include coarse hardware info now (CPU/GPU model, core counts, RAM total and available, OS version, uptime, timezone offset). The app never sends an IP address itself; the server stores the public IP from the connection on the installation record only, and turning telemetry off erases it. Recordings also end sooner when a live has ended but TikTok stops answering room checks, instead of trying every remaining CDN candidate at about 30 seconds each. Session rows update their status label past "starting" now, and the engine bars settle back to idle as soon as nothing is recording or live. Read the full [v7.9.8 release notes](docs/releases/v7.9.8.md).
 
 **7.9.7**

@@ -32,7 +32,8 @@ from gui.webapp.state import (
     add_cookie_profile,
     update_cookie_profile,
     delete_cookie_profile,
-    unlink_recording_sidecars,
+    open_read_share_delete,
+    unlink_with_retry,
     scrub_proxy_path,
     scrub_proxy_ready,
 )
@@ -251,27 +252,77 @@ def _is_active(path: Path) -> bool:
     return resolved in _active_recording_paths()
 
 
-def _unlink_with_retry(path: Path, timeout: float = 3.0) -> None:
-    """Unlink a recording, riding out transient Windows sharing violations.
+# How long a foreground delete rides out a still-locked file (own streams
+# released first) before the delete is queued for the background reaper in
+# state.py and reported as pending instead of failing.
+_DELETE_SYNC_TIMEOUT_S = 3.0
 
-    A range stream that is still draining (e.g. a paused thumbnail <video>
-    load) keeps the file open in this process and makes unlink() fail with
-    WinError 32 until the client aborts it — which releases the handle
-    within milliseconds. Retry briefly instead of failing the delete on
-    the first transient lock. Other OSErrors, and a file still locked at
-    the deadline, propagate to the caller unchanged.
-    """
-    deadline = time.monotonic() + timeout
-    delay = 0.05
-    while True:
+
+def _unlink_with_retry(path: Path, timeout: float = 3.0) -> None:
+    """Unlink with retry — see ``state.unlink_with_retry`` for the details."""
+    unlink_with_retry(path, timeout=timeout)
+
+
+# ---- In-flight file streams -----------------------------------------------
+# Every range stream this server is sending holds the recording open in this
+# process.  Tracking the client sockets lets a delete force-release *our
+# own* streams (shutdown unblocks a write parked on a paused/slow client)
+# instead of depending on the browser noticing an abort quickly enough.
+_STREAM_LOCK = threading.Lock()
+_STREAMS: dict[str, set] = {}
+
+
+def _stream_key(path: Path) -> str:
+    try:
+        return str(Path(path).expanduser().resolve())
+    except Exception:
+        return str(path)
+
+
+def _register_stream(path: Path, sock) -> None:
+    with _STREAM_LOCK:
+        _STREAMS.setdefault(_stream_key(path), set()).add(sock)
+
+
+def _unregister_stream(path: Path, sock) -> None:
+    key = _stream_key(path)
+    with _STREAM_LOCK:
+        socks = _STREAMS.get(key)
+        if socks is not None:
+            socks.discard(sock)
+            if not socks:
+                _STREAMS.pop(key, None)
+
+
+def _release_streams_for(path: Path) -> int:
+    """Shut down every in-flight stream of ``path`` served by this process."""
+    with _STREAM_LOCK:
+        socks = list(_STREAMS.get(_stream_key(path), ()))
+    for sock in socks:
         try:
-            path.unlink()
-            return
-        except PermissionError:
-            if time.monotonic() >= deadline:
-                raise
-            time.sleep(delay)
-            delay = min(delay * 1.5, 0.25)
+            sock.shutdown(socket.SHUT_RDWR)
+        except (OSError, AttributeError):
+            pass
+    return len(socks)
+
+
+def _wait_for_streams_released(path: Path, timeout: float = 0.75) -> bool:
+    """Poll until no stream of ``path`` remains registered (or deadline)."""
+    key = _stream_key(path)
+    deadline = time.monotonic() + max(0.0, timeout)
+    while True:
+        with _STREAM_LOCK:
+            if not _STREAMS.get(key):
+                return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.01)
+
+
+try:
+    STATE.before_unlink_hook = _release_streams_for
+except Exception:  # pragma: no cover - STATE always allows attribute writes
+    pass
 
 
 def _valid_ffmpeg_path(value) -> bool:
@@ -1201,19 +1252,26 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             pass
         try:
-            with path.open("rb") as fh:
-                fh.seek(start)
-                remaining = length
-                while remaining > 0:
-                    chunk = fh.read(min(_FILE_STREAM_CHUNK, remaining))
-                    if not chunk:
-                        # The file was truncated while streaming: advertise the
-                        # short read by closing instead of holding the socket.
-                        self.close_connection = True
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
-            self.wfile.flush()
+            # Share-delete open: deleting this recording succeeds even while
+            # this stream is parked on a slow/paused client.  The stream is
+            # registered so a delete can also shut it down outright.
+            with open_read_share_delete(path) as fh:
+                _register_stream(path, self.connection)
+                try:
+                    fh.seek(start)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = fh.read(min(_FILE_STREAM_CHUNK, remaining))
+                        if not chunk:
+                            # The file was truncated while streaming: advertise the
+                            # short read by closing instead of holding the socket.
+                            self.close_connection = True
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+                    self.wfile.flush()
+                finally:
+                    _unregister_stream(path, self.connection)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
             self.close_connection = True
 
@@ -1231,6 +1289,8 @@ class Handler(BaseHTTPRequestHandler):
                 parse_qs(parsed.query).get("path", [""])[0], must_exist=True
             )
             if not recording or recording.suffix.lower() != ".mp4":
+                return self._error("File not found", 404)
+            if STATE.is_pending_delete(recording):
                 return self._error("File not found", 404)
             target = recording
             if parsed.path == "/api/recordings/scrub-proxy":
@@ -1302,7 +1362,7 @@ class Handler(BaseHTTPRequestHandler):
                 recording, thumb = _safe_sidecar(
                     qs.get("path", [""])[0], ".jpg", must_exist=True
                 )
-                if not thumb:
+                if not thumb or STATE.is_pending_delete(recording):
                     return self._error("Thumbnail not found", 404)
                 try:
                     body = thumb.read_bytes()
@@ -1313,7 +1373,7 @@ class Handler(BaseHTTPRequestHandler):
                 recording, _sidecar = _safe_sidecar(
                     qs.get("path", [""])[0], ".json", must_exist=False
                 )
-                if not recording:
+                if not recording or STATE.is_pending_delete(recording):
                     return self._error("File not found", 404)
                 return self._json(STATE.recording_metadata(recording))
             if path == "/api/recordings/scrub-proxy":
@@ -1321,6 +1381,8 @@ class Handler(BaseHTTPRequestHandler):
                     qs.get("path", [""])[0], must_exist=True
                 )
                 if not recording or recording.suffix.lower() != ".mp4":
+                    return self._error("File not found", 404)
+                if STATE.is_pending_delete(recording):
                     return self._error("File not found", 404)
                 proxy = scrub_proxy_path(recording)
                 if proxy.is_symlink() or not scrub_proxy_ready(recording, proxy):
@@ -1349,6 +1411,8 @@ class Handler(BaseHTTPRequestHandler):
                     qs.get("path", [""])[0], must_exist=True
                 )
                 if not recording or recording.suffix.lower() != ".mp4":
+                    return self._error("File not found", 404)
+                if STATE.is_pending_delete(recording):
                     return self._error("File not found", 404)
                 try:
                     size = recording.stat().st_size
@@ -1641,13 +1705,31 @@ class Handler(BaseHTTPRequestHandler):
                 # have started while sidecar metadata was being inspected.
                 if _is_active(p):
                     return self._error("Recording is currently in progress", 409)
+                # Release this server's own streams first (player, scrub
+                # preview, filmstrip, thumbnails — in any tab): a stream
+                # parked on a paused client would otherwise hold the file
+                # open indefinitely.  Recordings are also opened with
+                # FILE_SHARE_DELETE, so the unlink below succeeds even if a
+                # stream thread is still unwinding.
+                _release_streams_for(p)
+                _wait_for_streams_released(p)
                 try:
-                    _unlink_with_retry(p)
-                except OSError as exc:
+                    outcome = STATE.delete_recording_file(
+                        p, sidecar, sync_timeout=_DELETE_SYNC_TIMEOUT_S
+                    )
+                except Exception as exc:
                     raise _RequestError("Could not delete recording", 503) from exc
-                # Remove same-stem metadata/thumbnail only when a valid sidecar
-                # proves they belong to this video; unrelated files are kept.
-                unlink_recording_sidecars(p, sidecar)
+                if outcome == "pending":
+                    # Another program (external player, ffmpeg job, ...)
+                    # still holds the file.  It is hidden everywhere and
+                    # the background reaper finishes the job — no retry
+                    # from the user needed.
+                    STATE.log(
+                        "warn",
+                        f"{p.name} is still in use by another program; "
+                        "deletion will finish automatically.",
+                    )
+                    return self._json({"ok": True, "pending": True})
                 STATE.log("info", f"Deleted {p.name}")
                 return self._json({"ok": True})
             if path == "/api/recordings/reveal":
@@ -1691,6 +1773,8 @@ class Handler(BaseHTTPRequestHandler):
                 p = STATE.safe_recording_path(data.get("path", ""), must_exist=True)
                 if not p or p.suffix.lower() != ".mp4":
                     return self._error("File not found", 404)
+                if STATE.is_pending_delete(p):
+                    return self._error("File not found", 404)
                 proxy = scrub_proxy_path(p)
                 if not proxy.is_symlink() and scrub_proxy_ready(p, proxy):
                     return self._json({"ready": True})
@@ -1720,6 +1804,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error("File not found", 404)
                 if _is_active(p):
                     return self._error("Recording is currently in progress", 409)
+                if STATE.is_pending_delete(p):
+                    return self._error("Recording is being deleted", 409)
 
                 def _work():
                     if _is_active(p):
@@ -1816,6 +1902,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error("File not found", 404)
                 if _is_active(p):
                     return self._error("Recording is currently in progress", 409)
+                if STATE.is_pending_delete(p):
+                    return self._error("Recording is being deleted", 409)
 
                 def _work_repair():
                     if _is_active(p):
@@ -1844,6 +1932,8 @@ class Handler(BaseHTTPRequestHandler):
                     return self._error("File not found", 404)
                 if _is_active(source):
                     return self._error("Recording is currently in progress", 409)
+                if STATE.is_pending_delete(source):
+                    return self._error("Recording is being deleted", 409)
                 start = _video_number(data.get("start"), "start")
                 end = _video_number(data.get("end"), "end")
                 if start < 0 or end <= start:
