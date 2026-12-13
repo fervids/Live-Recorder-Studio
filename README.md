@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.6** (current)
+**7.9.7** (current)
+- In-app updating removed again. The banner announces a new release and links out to GitHub; it no longer downloads, stages or installs anything. The brand mark in the sidebar also got a new filled icon. Read the full [v7.9.7 release notes](docs/releases/v7.9.7.md).
+
+**7.9.6**
 - Optional Liquid Glass look for the Studio window, off by default. Settings → Automation → "Liquid Glass UI (translucent, optional)" adds blurred, tinted surfaces with a pointer highlight on top of the flat theme from 7.9.3. Dark and light themes get their own colours, reduced motion is respected, and switching the setting back puts the flat theme back right away. The sidebar has a new set of icons. Read the full [v7.9.6 release notes](docs/releases/v7.9.6.md).
 
 **7.9.5**

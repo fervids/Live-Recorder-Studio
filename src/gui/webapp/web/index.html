@@ -12,8 +12,10 @@
   <aside class="sidebar">
     <div class="brand">
       <div class="brand-mark">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-          <path d="M14.5 3v9.2a3.9 3.9 0 1 1-3.3-3.85V11a1.6 1.6 0 1 0 1.1 1.52V3h2.2c.2 1.9 1.5 3.4 3.4 3.6v2.2a5.9 5.9 0 0 1-3.4-1.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+          <circle cx="9" cy="17" r="4"/>
+          <rect x="11.5" y="3" width="2.6" height="14" rx="1"/>
+          <path d="M14 3h2.4c.3 2.2 1.8 3.8 4.1 4.1v2.5c-1.5 0-2.9-.4-4.1-1.1v1.3H14z"/>
         </svg>
       </div>
       <div class="brand-text">
@@ -65,7 +67,7 @@
       <div class="engine-meta" id="engineMeta">0 recording · 0 live</div>
       <div class="engine-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     </div>
-    <div class="side-foot">Local only · v<span id="version">7.9.6</span>
+    <div class="side-foot">Local only · v<span id="version">7.9.7</span>
       <span class="test-tag" id="testBuildTag" hidden title="This is a test build">TEST BUILD</span>
     </div>
   </aside>
@@ -104,15 +106,9 @@
         <div class="update-banner-copy">
           <strong id="updateTitle">New update</strong>
           <span id="updateDetail">A newer version is available on GitHub.</span>
-          <div class="update-progress" id="updateProgressWrap" hidden>
-            <div class="update-progress-bar"><i id="updateProgressBar"></i></div>
-            <span id="updateProgressText"></span>
-          </div>
         </div>
         <div class="update-banner-actions">
-          <button class="btn btn-primary btn-sm" id="updateInstallBtn" hidden>Update now</button>
-          <button class="btn btn-primary btn-sm" id="updateRestartBtn" hidden>Restart to finish</button>
-          <a class="btn btn-primary btn-sm" id="updateOpenBtn" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest" target="_blank" rel="noopener">Open release</a>
+          <a class="btn btn-primary btn-sm" id="updateOpenBtn" href="https://github.com/fervids/TikTokLiveRecorderStudio/releases/latest" target="_blank" rel="noopener">Open release</a>
           <button class="btn btn-ghost btn-sm" id="updateDismissBtn">Later</button>
         </div>
       </div>
