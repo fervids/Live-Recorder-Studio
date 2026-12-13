@@ -3911,6 +3911,22 @@ function renderLogs() {
 }
 
 /* ---------------------------------------------------------------- settings */
+/* Liquid Glass is an opt-in addition: the original theme stays the default
+   and the glass stylesheet is only attached when the setting is enabled. */
+function applyLiquidGlass(enabled) {
+  document.body.dataset.glass = enabled ? "on" : "off";
+  let link = document.getElementById("liquidGlassCss");
+  if (enabled && !link) {
+    link = document.createElement("link");
+    link.id = "liquidGlassCss";
+    link.rel = "stylesheet";
+    link.href = "/glass.css";
+    document.head.appendChild(link);
+  } else if (!enabled && link) {
+    link.remove();
+  }
+}
+
 function fillSettings() {
   const s = state.settings || {};
   $("#setOutput").value = s.output_dir || "";
@@ -3959,6 +3975,8 @@ function fillSettings() {
   $("#setTelemetry").checked = s.telemetry_enabled !== false;
   $("#setTheme").value = s.theme || "dark";
   document.body.dataset.theme = s.theme || "dark";
+  $("#setLiquidGlass").checked = !!s.liquid_glass;
+  applyLiquidGlass(!!s.liquid_glass);
 }
 
 function _numValue(id, fallback, lo, hi) {
@@ -4037,6 +4055,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     telemetry_enabled: $("#setTelemetry").checked,
     telemetry_endpoint: ((state.settings && state.settings.telemetry_endpoint) || ""),
     theme: $("#setTheme").value === "light" ? "light" : "dark",
+    liquid_glass: $("#setLiquidGlass").checked,
   };
   // Safety net: never leave the button wedged on "Saving…" if a request hangs.
   const guard = setTimeout(() => {
@@ -4282,7 +4301,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.5";
+    $("#version").textContent = data.version || "7.9.6";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {

@@ -93,7 +93,7 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round
   transition: background .12s ease, color .12s ease;
   text-align: left; width: 100%;
 }
-.nav-item svg { width: 17px; height: 17px; opacity: .8; }
+.nav-item svg { width: 18px; height: 18px; opacity: .8; stroke-width: 1.8; }
 .nav-item:hover { background: #141518; color: var(--text); }
 .nav-item.active { background: #191b1f; color: var(--text); }
 .nav-item.active svg { opacity: 1; color: var(--accent-hover); }

@@ -1283,7 +1283,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._static("index.html")
             if path == "/loading":
                 return self._static("loading.html")
-            if path.startswith("/vendor/") or path in ("/app.js", "/styles.css", "/favicon.svg"):
+            if path.startswith("/vendor/") or path in (
+                "/app.js", "/styles.css", "/favicon.svg",
+                "/glass.css", "/glass.js",  # optional Liquid Glass theme
+            ):
                 return self._static(path.lstrip("/"))
             if path == "/api/bootstrap":
                 return self._json(self._bootstrap())
@@ -2218,7 +2221,7 @@ class Handler(BaseHTTPRequestHandler):
                     "auto_record", "notify_all_live", "telegram", "use_tikrec",
                     "notify_on_live", "notify_on_start", "notify_on_finish",
                     "notify_on_error", "notify_sound", "rate_saver",
-                    "update_check_enabled", "telemetry_enabled",
+                    "update_check_enabled", "telemetry_enabled", "liquid_glass",
                 )
                 numeric = {}
                 for key, default, minimum, maximum, integer in (

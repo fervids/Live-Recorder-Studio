@@ -1,0 +1,292 @@
+/* =====================================================================
+   LIQUID GLASS
+   An iOS 26-style dynamic material adapted to the web. Every surface
+   blurs and tints the colour behind it, carries a specular rim highlight
+   and a fine reflection, and reacts to the pointer. One material system
+   is shared through custom properties — the web equivalent of wrapping
+   everything in a single GlassEffectContainer with one glassEffect.
+
+   Opt-in only: app.js attaches this file when Settings → Liquid Glass UI is
+   enabled. With it absent, styles.css renders the original flat theme.
+   ===================================================================== */
+:root {
+  --glass-bg:        rgba(24, 26, 38, 0.55);
+  --glass-bg-2:      rgba(34, 37, 52, 0.42);
+  --glass-strong:    rgba(18, 20, 30, 0.80);
+  --glass-border:    rgba(255, 255, 255, 0.15);
+  --glass-border-2:  rgba(255, 255, 255, 0.09);
+  --glass-rim:       inset 0 1px 0 rgba(255,255,255,.18), inset 0 -1px 0 rgba(0,0,0,.22);
+  --glass-shadow:    0 12px 32px rgba(0,0,0,.34), 0 2px 8px rgba(0,0,0,.22);
+  --glass-reflect:   linear-gradient(135deg, rgba(255,255,255,.10), rgba(255,255,255,0) 42%);
+  --glass-blur:      22px;
+  --glass-tint:      94, 106, 210;   /* accent RGB, reused for tinted glow */
+}
+body[data-theme="light"] {
+  --glass-bg:        rgba(255, 255, 255, 0.58);
+  --glass-bg-2:      rgba(255, 255, 255, 0.46);
+  --glass-strong:    rgba(255, 255, 255, 0.82);
+  --glass-border:    rgba(255, 255, 255, 0.85);
+  --glass-border-2:  rgba(255, 255, 255, 0.62);
+  --glass-rim:       inset 0 1px 0 rgba(255,255,255,.95), inset 0 -1px 0 rgba(30,40,70,.08);
+  --glass-shadow:    0 12px 32px rgba(40,52,88,.16), 0 2px 8px rgba(40,52,88,.09);
+  --glass-reflect:   linear-gradient(135deg, rgba(255,255,255,.65), rgba(255,255,255,0) 46%);
+}
+
+/* The colourful field the glass refracts. Two slow blooms keep the
+   material alive without competing with the video stage. */
+body {
+  background:
+    radial-gradient(70% 55% at 10% 4%,  rgba(94,106,210,.38), transparent 62%),
+    radial-gradient(55% 45% at 92% 14%, rgba(0,188,196,.24), transparent 60%),
+    radial-gradient(60% 50% at 82% 96%, rgba(255,64,128,.20), transparent 60%),
+    radial-gradient(50% 45% at 18% 88%, rgba(138,86,230,.24), transparent 60%),
+    #0a0b12;
+}
+body[data-theme="light"] {
+  background:
+    radial-gradient(70% 55% at 10% 4%,  rgba(150,163,255,.55), transparent 62%),
+    radial-gradient(55% 45% at 92% 14%, rgba(120,225,225,.50), transparent 60%),
+    radial-gradient(60% 50% at 82% 96%, rgba(255,170,200,.48), transparent 60%),
+    radial-gradient(50% 45% at 18% 88%, rgba(200,170,255,.48), transparent 60%),
+    #eef1f8;
+}
+body::before, body::after {
+  content: ""; position: fixed; z-index: 0; pointer-events: none;
+  border-radius: 50%; filter: blur(80px); will-change: transform;
+}
+body::before {
+  width: 42vw; height: 42vw; left: -10vw; top: -14vh;
+  background: radial-gradient(circle, rgba(99,110,230,.55), transparent 70%);
+  animation: lg-drift-a 26s ease-in-out infinite alternate;
+}
+body::after {
+  width: 38vw; height: 38vw; right: -8vw; bottom: -16vh;
+  background: radial-gradient(circle, rgba(0,196,196,.46), transparent 70%);
+  animation: lg-drift-b 32s ease-in-out infinite alternate;
+}
+body[data-theme="light"]::before { background: radial-gradient(circle, rgba(140,155,255,.45), transparent 70%); }
+body[data-theme="light"]::after  { background: radial-gradient(circle, rgba(120,220,220,.42), transparent 70%); }
+@keyframes lg-drift-a { from { transform: translate3d(0,0,0) scale(1); } to { transform: translate3d(9vw,7vh,0) scale(1.15); } }
+@keyframes lg-drift-b { from { transform: translate3d(0,0,0) scale(1.1); } to { transform: translate3d(-8vw,-6vh,0) scale(.95); } }
+
+.app { position: relative; z-index: 1; animation: lg-enter .55s cubic-bezier(.22,1,.36,1) both; }
+@keyframes lg-enter { from { opacity: 0; transform: translateY(10px) scale(.996); } to { opacity: 1; transform: none; } }
+
+/* --- the material, applied to every sibling surface --------------------- */
+.card, .engine-card, .quick-add, .mv-add, .seg, .select-wrap select,
+.input, textarea.input, .pill, .status-chip, .live-pill, .nav-badge,
+.mini-btn, .toast, .tile:not(.video) {
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+}
+.card {
+  background:
+    radial-gradient(520px circle at var(--mx,50%) var(--my,0%), rgba(var(--glass-tint), .10), transparent 62%),
+    var(--glass-reflect),
+    var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow), var(--glass-rim);
+  position: relative;
+  transition: box-shadow .25s ease, transform .25s cubic-bezier(.22,1,.36,1), border-color .25s ease;
+  animation: lg-card .5s cubic-bezier(.22,1,.36,1) both;
+}
+@keyframes lg-card { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.card:hover { border-color: rgba(var(--glass-tint), .32); }
+
+.sidebar {
+  background: var(--glass-bg-2);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border-right: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim), 8px 0 32px rgba(0,0,0,.18);
+  position: relative; z-index: 2;
+}
+.topbar {
+  background:
+    radial-gradient(400px circle at var(--mx,50%) var(--my,50%), rgba(var(--glass-tint),.08), transparent 60%),
+    var(--glass-reflect), var(--glass-bg-2);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border-bottom: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim);
+  position: relative; z-index: 2;
+}
+.engine-card { background: var(--glass-bg); border: 1px solid var(--glass-border-2); box-shadow: var(--glass-rim); }
+
+/* --- controls: frosted, with a pointer-tracked specular highlight -------- */
+.quick-add, .mv-add, .seg, .input, textarea.input, .select-wrap select {
+  background-color: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim);
+  color: var(--text);
+}
+.quick-add:focus-within, .mv-add:focus-within, .input:focus {
+  border-color: rgba(var(--glass-tint),.55);
+  box-shadow: var(--glass-rim), 0 0 0 3px rgba(var(--glass-tint),.16);
+}
+.quick-add kbd { background: var(--glass-bg); border-color: var(--glass-border-2); }
+.mv-add button { box-shadow: inset 0 1px 0 rgba(255,255,255,.22); }
+.seg-btn.active { background: var(--glass-strong); box-shadow: var(--glass-rim), 0 3px 10px rgba(0,0,0,.28); color: var(--text); }
+
+/* Nav rows are deliberately excluded: on a short, wide item a cursor-follow
+   radial gradient flattens into posterised horizontal bands. They use flat
+   frosted fills below instead. */
+.btn, .mini-btn, .icon-btn, .tile.video .tile-actions button {
+  background-image: radial-gradient(circle at var(--mx,50%) var(--my,50%), rgba(255,255,255,.18), transparent 62%);
+}
+.btn-ghost, .mini-btn, .icon-btn {
+  background-color: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim);
+}
+.btn, .mini-btn, .icon-btn {
+  transition: background-color .15s ease, border-color .15s ease, box-shadow .2s ease, transform .12s ease;
+}
+.btn:hover, .mini-btn:hover, .icon-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-rim), 0 8px 20px rgba(0,0,0,.28);
+}
+.btn:active, .mini-btn:active, .icon-btn:active { transform: translateY(0) scale(.98); }
+.btn-primary {
+  background-image:
+    radial-gradient(circle at var(--mx,50%) var(--my,50%), rgba(255,255,255,.30), transparent 60%),
+    linear-gradient(180deg, var(--accent-hover), var(--accent));
+  border-color: rgba(255,255,255,.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.38), 0 8px 22px rgba(94,106,210,.36);
+}
+.btn-record {
+  background-image:
+    radial-gradient(circle at var(--mx,50%) var(--my,50%), rgba(255,255,255,.30), transparent 60%),
+    linear-gradient(180deg, #ff5c78, var(--live));
+  border-color: rgba(255,255,255,.28);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.38), 0 8px 22px rgba(255,59,92,.34);
+}
+
+/* Navigation: the active item reads as a single lifted glass pill. */
+.nav-item:hover { background-color: var(--glass-bg); }
+.nav-item.active {
+  background-image: none;
+  background-color: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-rim), 0 6px 18px rgba(0,0,0,.28), 0 0 14px rgba(var(--glass-tint),.18);
+  color: var(--text);
+}
+.nav-item.active svg { color: var(--accent-hover); }
+
+/* Chips and toggles pick up the same rim and tint. */
+.pill, .status-chip, .live-pill, .nav-badge {
+  background: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.live-pill.on, .status-chip.live {
+  background: rgba(255,59,92,.16);
+  border-color: rgba(255,59,92,.34);
+  box-shadow: var(--glass-rim), 0 0 16px rgba(255,59,92,.18);
+}
+.switch i {
+  background: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.35);
+}
+.switch i::after { box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+.switch input:checked + i {
+  background: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  border-color: rgba(255,255,255,.3);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.3), 0 0 14px rgba(94,106,210,.45);
+}
+.form label.check input[type="checkbox"] {
+  background: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+}
+.form label.check input[type="checkbox"]:checked {
+  background: linear-gradient(180deg, var(--accent-hover), var(--accent));
+  border-color: rgba(255,255,255,.3);
+  box-shadow: 0 0 12px rgba(94,106,210,.4);
+}
+
+/* Tiles are glass frames; video tiles keep their opaque stage for contrast. */
+.tile {
+  background: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.tile:hover { border-color: var(--glass-border); box-shadow: var(--glass-rim), var(--glass-shadow), 0 0 0 1px rgba(var(--glass-tint),.18); }
+.tile.active { border-color: rgba(var(--glass-tint),.85); box-shadow: var(--glass-rim), 0 0 0 1px rgba(var(--glass-tint),.55) inset, 0 8px 26px rgba(var(--glass-tint),.3); }
+
+/* Banners, dialogs and toasts float as the strongest glass in the stack. */
+.update-banner {
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  border-color: rgba(var(--glass-tint),.5);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+}
+.modal-backdrop { background: rgba(8,9,16,.62); backdrop-filter: blur(12px) saturate(1.2); -webkit-backdrop-filter: blur(12px) saturate(1.2); }
+.player-dialog, .editor-dialog, .cookie-gate-dialog {
+  background:
+    radial-gradient(600px circle at var(--mx,50%) var(--my,0%), rgba(var(--glass-tint),.10), transparent 60%),
+    var(--glass-reflect),
+    var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 32px 90px rgba(0,0,0,.62), var(--glass-rim);
+  backdrop-filter: blur(30px) saturate(1.5);
+  -webkit-backdrop-filter: blur(30px) saturate(1.5);
+}
+.toast {
+  background: var(--glass-strong);
+  border: 1px solid var(--glass-border);
+  backdrop-filter: blur(18px) saturate(1.4);
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  box-shadow: var(--glass-rim), 0 14px 40px rgba(0,0,0,.42);
+}
+.request-cell, .chart, .cookie-row, .edit-tooltip, .scrub-tooltip, .zoom-group {
+  background: var(--glass-bg-2);
+  border: 1px solid var(--glass-border-2);
+  box-shadow: var(--glass-rim);
+}
+
+/* Scrollbars and focus rings adopt the material colours. */
+::-webkit-scrollbar-thumb { background: rgba(150,160,190,.28); border-color: transparent; }
+::-webkit-scrollbar-thumb:hover { background: rgba(150,160,190,.45); }
+:focus-visible { outline: 2px solid rgba(var(--glass-tint),.9); outline-offset: 2px; }
+
+/* Light theme: high-specificity restatements so the material wins over the
+   earlier hardcoded light surfaces. */
+body[data-theme="light"] :is(.btn-ghost, .mini-btn, .input, .input-sm,
+  .quick-add, .select-wrap select, .seg, .seg-btn.active, .pill, .status-chip,
+  .toast, .acc-row:hover, .rec-row:hover,
+  .log-row:hover, .request-cell, .chart, .cookie-row) {
+  background-color: var(--glass-bg-2);
+  /* The earlier light shorthand clears background-image; re-layer the
+     pointer highlight (dark tint reads on white glass, white would not). */
+  background-image: radial-gradient(circle at var(--mx,50%) var(--my,50%), rgba(30,40,80,.07), transparent 62%);
+  color: var(--text);
+  border-color: var(--glass-border-2);
+}
+body[data-theme="light"] .topbar {
+  background:
+    radial-gradient(400px circle at var(--mx,50%) var(--my,50%), rgba(var(--glass-tint),.10), transparent 60%),
+    var(--glass-reflect), var(--glass-bg-2);
+}
+body[data-theme="light"] .nav-item:hover {
+  background-image: none;
+  background-color: var(--glass-bg-2);
+}
+body[data-theme="light"] .nav-item.active {
+  background-image: none;
+  background-color: var(--glass-strong);
+  color: var(--text);
+}
+body[data-theme="light"] .engine-card { background-color: var(--glass-bg); }
+body[data-theme="light"] .nav-badge { background-color: var(--glass-bg-2); color: var(--text-2); }
+body[data-theme="light"] .session-bar { background-color: var(--glass-bg-2); }
+body[data-theme="light"] .timeline-track,
+body[data-theme="light"] .compare-bar { background-color: var(--glass-bg-2); }
+body[data-theme="light"] .live-pill.on,
+body[data-theme="light"] .status-chip.live { background: rgba(255,59,92,.12); }
+

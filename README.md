@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.5** (current)
+**7.9.6** (current)
+- Optional Liquid Glass look for the Studio window, off by default. Settings → Automation → "Liquid Glass UI (translucent, optional)" adds blurred, tinted surfaces with a pointer highlight on top of the flat theme from 7.9.3. Dark and light themes get their own colours, reduced motion is respected, and switching the setting back puts the flat theme back right away. The sidebar has a new set of icons. Read the full [v7.9.6 release notes](docs/releases/v7.9.6.md).
+
+**7.9.5**
 - Restored automatic app updates (removed in 7.7.6, adapted from the 7.7.5 implementation): the "New update" banner again offers **Update now**, which streams the release zip, verifies its SHA-256 against the published `.zip.sha256` checksum, validates and stages the package under `%LOCALAPPDATA%`, and offers **Restart to finish** to copy it over the install folder and relaunch. Releases without a checksum are never installable, active recordings block install/restart, and source checkouts keep using **Open release**. Testing the updater end to end on Windows caught a restart helper that would never have copied anything, along with a robocopy case that could skip an exe; both are fixed. Read the full [v7.9.5 release notes](docs/releases/v7.9.5.md).
 
 **7.9.4**

@@ -439,6 +439,9 @@ DEFAULT_SETTINGS = {
     "retention_days": 0,
     "max_recording_seconds": 0,
     "theme": "dark",
+    # Optional iOS 26-style glass look. Off by default: the original flat
+    # theme stays the default and glass is loaded only when enabled.
+    "liquid_glass": False,
     "use_tikrec": True,
     "check_concurrency": 3,
     "proxy": "",
