@@ -253,6 +253,24 @@ class LiveInfoFetcher:
             # every stream URL. No second room/info or CDN-list request.
             alive, payload, streams = api.resolve_stream(resolved_room, user=resolved_user)
 
+            # Room ids are per-live-session: a caller-supplied cached room
+            # that answers affirmative offline is the previous live's room,
+            # and the creator may since have started a new one. Re-resolve
+            # by username once and adopt the fresh room when it differs.
+            # (Exceptional/unknown outcomes from resolve_stream raise out
+            # to the handler below and never reach this branch.)
+            if not alive and room_id and resolved_user:
+                fresh_room = None
+                try:
+                    fresh_room = api.get_room_id_from_user(resolved_user)
+                except Exception:
+                    fresh_room = None
+                if fresh_room and str(fresh_room) != str(resolved_room):
+                    resolved_room = str(fresh_room)
+                    alive, payload, streams = api.resolve_stream(
+                        resolved_room, user=resolved_user
+                    )
+
             info = LiveInfo(is_live=alive, username=resolved_user, room_id=resolved_room)
             info.streams = list(streams or [])
             info.live_urls = [s.get("url") for s in info.streams if s.get("url")]
