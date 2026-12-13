@@ -3998,8 +3998,14 @@ async function saveSettings(savedMessage = "Settings saved") {
 // Rolling activity history for the sidebar bars: heights come from real
 // signals (recording byte throughput + live viewer totals on each SSE
 // tick), the CSS transition animates between samples. Idle settles low.
+// Each bar is shaped off its sample (fixed EQ silhouette + a travelling
+// wave scaled by the level) so steady load reads as a dancing row instead
+// of eight bars flatlining at one height; idle stays low because the
+// shaping scales with the level itself.
 const engineHistory = [22, 30, 24, 34, 26, 30, 22, 28];
+const engineBarShapes = [0.8, 1.08, 0.9, 1.14, 0.96, 1.1, 0.84, 1.02];
 let engineLastBytes = null;
+let engineTick = 0;
 
 function renderEngine() {
   const live = state.accounts.filter((a) => a.live).length;
@@ -4028,8 +4034,13 @@ function renderEngine() {
   }
   engineHistory.push(level);
   engineHistory.shift();
+  engineTick += 1;
   $$(".engine-bars i").forEach((bar, i) => {
-    bar.style.height = `${Math.round(engineHistory[i] ?? 24)}%`;
+    const base = engineHistory[i] ?? 24;
+    const wave = Math.sin(engineTick * 0.85 + i * 1.85) * 9
+      + Math.sin(engineTick * 0.37 + i * 3.4) * 5;
+    const shaped = base * (engineBarShapes[i] ?? 1) + wave * (base / 100);
+    bar.style.height = `${Math.round(Math.max(10, Math.min(100, shaped)))}%`;
   });
 }
 
@@ -4177,7 +4188,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.3";
+    $("#version").textContent = data.version || "7.9.4";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {

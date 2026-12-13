@@ -653,7 +653,14 @@ class FrontendAuditTests(unittest.TestCase):
         css = _asset("styles.css")
         self.assertIn("engineHistory.push(level)", js)
         self.assertIn('bar.style.height', js)
+        # Steady load must not flatline: each bar is shaped off its sample
+        # (EQ silhouette + travelling wave), and the row keeps moving
+        # between samples via the pulse/shine animations.
+        self.assertIn("engineBarShapes", js)
+        self.assertIn("engineTick", js)
         self.assertIn("@keyframes engine-hue-cycle", css)
+        self.assertIn("@keyframes engine-bar-pulse", css)
+        self.assertIn("@keyframes engine-shine", css)
         self.assertIn(".engine-card.on .engine-bars i:nth-child(1)", css)
         self.assertNotIn(".engine-bars i:nth-child(2) { height:", css)
         self.assertNotIn(".engine-bars i:nth-child(6) { height:", css)

@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.3** (current)
+**7.9.4** (current)
+- The sidebar engine bars keep moving between live samples: each bar has its own silhouette with a travelling wave scaled by the activity level, so the row no longer flatlines at a steady recording. Taller bars with lit tips, a soft glow in each hue, a pulse and shine that pass across the row, a gentler halo in light theme, and reduced-motion support. Read the full [v7.9.4 release notes](docs/releases/v7.9.4.md).
+
+**7.9.3**
 - The sidebar engine bars now follow recording throughput and live viewer counts, animating between samples and cycling through the spectrum while something is recording or being watched. The main window also lost its glassy and shadowed chrome: the top bar is solid, cards are flat, controls share one corner radius, and the empty-state and banner icons sit plainly in the text color. Nothing moved; navigation and controls stay where they were. Read the full [v7.9.3 release notes](docs/releases/v7.9.3.md).
 
 **7.9.2**

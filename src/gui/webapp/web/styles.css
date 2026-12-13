@@ -110,27 +110,73 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round
 }
 .engine-row { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .engine-meta { color: var(--faint); font-size: 11px; margin-top: 3px; font-variant-numeric: tabular-nums; }
-.engine-bars { display: flex; gap: 3px; margin-top: 9px; align-items: flex-end; height: 16px; }
-.engine-bars i {
-  flex: 1; background: #24262b; border-radius: 2px; height: 24%;
-  transition: height .45s ease;
+.engine-bars {
+  display: flex; gap: 4px; margin-top: 10px; align-items: flex-end; height: 32px;
+  background: linear-gradient(180deg, transparent calc(100% - 1px), var(--border-soft) calc(100% - 1px));
 }
-/* RGB mode while the engine is actually working: each bar owns a hue and
-   the row slowly cycles through the spectrum. Heights are driven live by
+.engine-bars i {
+  position: relative; overflow: hidden;
+  flex: 1; border-radius: 3px 3px 2px 2px; height: 24%;
+  background: linear-gradient(180deg, #2b2e34, #1f2126);
+  transition: height .5s cubic-bezier(.22, 1, .36, 1);
+  transition-delay: calc(var(--idx, 0) * 30ms);
+}
+/* RGB mode while the engine is actually working: each bar owns a hue, a
+   lit tip and a soft bloom in that hue, and the row slowly cycles through
+   the spectrum. A brightness pulse and a shine sweep travel bar to bar so
+   the row keeps moving between live samples. Heights are driven live by
    renderEngine() (recording throughput / live viewers), not CSS fixtures. */
 .engine-card.on .engine-bars { animation: engine-hue-cycle 7s linear infinite; }
 .engine-card.on .engine-bars i {
-  background: linear-gradient(180deg, hsl(var(--hue, 190) 90% 62%), hsl(calc(var(--hue, 190) + 45) 90% 52%));
+  background: linear-gradient(180deg,
+    hsl(var(--hue, 190) 95% 76%) 0%,
+    hsl(var(--hue, 190) 90% 57%) 42%,
+    hsl(calc(var(--hue, 190) + 45) 88% 44%) 100%);
+  box-shadow:
+    0 0 10px hsl(var(--hue, 190) 90% 60% / .45),
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset 0 -7px 9px hsl(calc(var(--hue, 190) + 45) 90% 32% / .35);
+  animation: engine-bar-pulse 2.6s ease-in-out infinite;
+  animation-delay: calc(var(--idx, 0) * -0.325s);
 }
-.engine-card.on .engine-bars i:nth-child(1) { --hue: 190; }
-.engine-card.on .engine-bars i:nth-child(2) { --hue: 235; }
-.engine-card.on .engine-bars i:nth-child(3) { --hue: 280; }
-.engine-card.on .engine-bars i:nth-child(4) { --hue: 325; }
-.engine-card.on .engine-bars i:nth-child(5) { --hue: 10; }
-.engine-card.on .engine-bars i:nth-child(6) { --hue: 55; }
-.engine-card.on .engine-bars i:nth-child(7) { --hue: 100; }
-.engine-card.on .engine-bars i:nth-child(8) { --hue: 145; }
+.engine-card.on .engine-bars i::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(105deg, transparent 34%, rgba(255, 255, 255, .5) 50%, transparent 66%);
+  transform: translateX(-130%);
+  animation: engine-shine 3.4s ease-in-out infinite;
+  animation-delay: calc(var(--idx, 0) * -0.42s);
+}
+.engine-card.on .engine-bars i:nth-child(1) { --hue: 190; --idx: 0; }
+.engine-card.on .engine-bars i:nth-child(2) { --hue: 235; --idx: 1; }
+.engine-card.on .engine-bars i:nth-child(3) { --hue: 280; --idx: 2; }
+.engine-card.on .engine-bars i:nth-child(4) { --hue: 325; --idx: 3; }
+.engine-card.on .engine-bars i:nth-child(5) { --hue: 10; --idx: 4; }
+.engine-card.on .engine-bars i:nth-child(6) { --hue: 55; --idx: 5; }
+.engine-card.on .engine-bars i:nth-child(7) { --hue: 100; --idx: 6; }
+.engine-card.on .engine-bars i:nth-child(8) { --hue: 145; --idx: 7; }
 @keyframes engine-hue-cycle { to { filter: hue-rotate(360deg); } }
+@keyframes engine-bar-pulse {
+  0%, 100% { filter: brightness(1) saturate(1.06); }
+  50% { filter: brightness(1.16) saturate(1.22); }
+}
+@keyframes engine-shine {
+  0%, 52% { transform: translateX(-130%); }
+  82%, 100% { transform: translateX(130%); }
+}
+/* On a light card the bloom would wash out, so keep the lit tip and depth
+   shading but drop the outer glow down to a faint halo. */
+body[data-theme="light"] .engine-card.on .engine-bars i {
+  box-shadow:
+    0 0 6px hsl(var(--hue, 190) 90% 60% / .28),
+    inset 0 1px 0 rgba(255, 255, 255, .55),
+    inset 0 -7px 9px hsl(calc(var(--hue, 190) + 45) 90% 32% / .3);
+}
+@media (prefers-reduced-motion: reduce) {
+  .engine-card.on .engine-bars,
+  .engine-card.on .engine-bars i,
+  .engine-card.on .engine-bars i::after { animation: none; }
+  .engine-card.on .engine-bars i::after { display: none; }
+}
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .dot.ok { background: var(--success); }
 .dot.live { background: var(--live); }
