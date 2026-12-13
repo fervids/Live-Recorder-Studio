@@ -226,7 +226,9 @@ class VideoManagementTests(unittest.TestCase):
     def test_convert_keeps_source_when_output_is_missing(self):
         with tempfile.TemporaryDirectory() as folder:
             source, output, _run, _captured = self._convert(folder, make_output=False)
-            self.assertTrue(source.exists())
+            # Source is preserved under an honest .flv name, not left as _flv.mp4.
+            self.assertFalse(source.exists())
+            self.assertTrue((Path(folder) / "clip.flv").is_file())
             self.assertFalse(output.exists())
 
     def test_convert_discards_empty_output_and_keeps_source(self):
@@ -234,7 +236,8 @@ class VideoManagementTests(unittest.TestCase):
         # to the library as a completed recording (audit bug H2).
         with tempfile.TemporaryDirectory() as folder:
             source, output, _run, _captured = self._convert(folder, size=0)
-            self.assertTrue(source.exists())
+            self.assertFalse(source.exists())
+            self.assertTrue((Path(folder) / "clip.flv").is_file())
             self.assertFalse(output.exists())
 
     def test_convert_keeps_source_on_timeout(self):
@@ -246,7 +249,8 @@ class VideoManagementTests(unittest.TestCase):
                 side_effect=subprocess.TimeoutExpired("ffmpeg", 600),
             ):
                 vm.VideoManagement.convert_flv_to_mp4(source)
-            self.assertTrue(source.exists())
+            self.assertFalse(source.exists())
+            self.assertTrue((Path(folder) / "clip.flv").is_file())
 
     def test_convert_keeps_source_on_nonzero_exit(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -255,7 +259,8 @@ class VideoManagementTests(unittest.TestCase):
             failure = subprocess.CalledProcessError(1, "ffmpeg", stderr=b"malformed flv")
             with patch.object(vm.subprocess, "run", side_effect=failure):
                 vm.VideoManagement.convert_flv_to_mp4(source)
-            self.assertTrue(source.exists())
+            self.assertFalse(source.exists())
+            self.assertTrue((Path(folder) / "clip.flv").is_file())
 
 
 class LoggerManagerTests(unittest.TestCase):

@@ -95,6 +95,11 @@ HEARTBEAT_INTERVAL_S = 300.0   # 5 minutes while the app is running
 FLUSH_INTERVAL_S = 30.0
 MAX_QUEUE_EVENTS = 500
 BATCH_SIZE = 20
+# The collector rejects bodies over 64 KiB (admin/worker validate.ts); a
+# heartbeat carrying 200 tracked usernames serializes to several KiB, so a
+# plain 20-event batch can exceed the limit and then poison the queue head
+# forever. Split batches at event boundaries well under that cap instead.
+MAX_PAYLOAD_BYTES = 60_000
 NETWORK_TIMEOUT_S = 5.0
 ERROR_DEDUPE_S = 60.0
 
@@ -774,8 +779,15 @@ def collect_system_info() -> dict:
     return info
 
 
-def _default_transport(url: str, payload: dict, timeout: float) -> bool:
-    """POST JSON via urllib; True only on a 2xx response. Never raises."""
+def _payload_bytes(events) -> int:
+    """Serialized size of one flush payload, as the transport sends it."""
+    return len(json.dumps({"events": events}).encode("utf-8"))
+
+
+def _default_transport(url: str, payload: dict, timeout: float):
+    """POST JSON via urllib; True on 2xx, 413 on Payload Too Large, else
+    False. Never raises. The 413 status is surfaced (instead of a plain
+    False) so flush_sync can split the batch rather than requeue it."""
     try:
         body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
@@ -794,6 +806,9 @@ def _default_transport(url: str, payload: dict, timeout: float) -> bool:
             except Exception:
                 pass
             return 200 <= int(status) < 300
+    except urllib.error.HTTPError as exc:
+        _LOG.debug("Telemetry send failed: HTTP %s", getattr(exc, "code", "?"))
+        return 413 if getattr(exc, "code", None) == 413 else False
     except Exception as exc:  # network down, DNS, HTTP error — all the same
         _LOG.debug("Telemetry send failed: %s", type(exc).__name__)
         return False
@@ -978,18 +993,48 @@ class TelemetryClient:
     def _forget_best_effort(self) -> None:
         self.forget(timeout_s=2.0)
 
+    @staticmethod
+    def _transport_outcome(result) -> str:
+        """Classify a transport result as "ok", "too_large", or "fail".
+
+        Transports return True/False historically; the default transport
+        now also returns the integer 413 status so an oversize batch can
+        be split instead of being requeued forever. (bool is an int
+        subclass, so it must be checked first.)
+        """
+        if result is True:
+            return "ok"
+        if isinstance(result, int) and not isinstance(result, bool):
+            if 200 <= result < 300:
+                return "ok"
+            if result == 413:
+                return "too_large"
+            return "fail"
+        return "ok" if result else "fail"
+
+    @staticmethod
+    def _exception_is_too_large(exc: BaseException) -> bool:
+        for attr in ("code", "status"):
+            value = getattr(exc, attr, None)
+            try:
+                if value is not None and int(value) == 413:
+                    return True
+            except (TypeError, ValueError, OverflowError):
+                continue
+        return False
+
     def forget(self, *, timeout_s: float = NETWORK_TIMEOUT_S) -> bool:
         """Ask the server to delete this installation's data. Best effort."""
         if not self._endpoint:
             return False
         try:
-            return bool(
+            return self._transport_outcome(
                 self._transport(
                     self._url("/api/telemetry/forget"),
                     {"install_id": self._install_id},
                     max(0.1, float(timeout_s)),
                 )
-            )
+            ) == "ok"
         except Exception:
             return False
 
@@ -1184,7 +1229,17 @@ class TelemetryClient:
 
     # --------------------------------------------------------------- sending
     def _take_batch_locked(self, size: int) -> list[dict]:
-        batch = self._queue[:size]
+        """Take up to ``size`` events, staying under MAX_PAYLOAD_BYTES.
+
+        A single event larger than the cap is still taken alone (at least
+        one event per batch); flush_sync drops it if the collector keeps
+        answering 413, rather than letting it block the queue head forever.
+        """
+        batch: list[dict] = []
+        for event in list(self._queue[:size]):
+            if batch and _payload_bytes(batch + [event]) > MAX_PAYLOAD_BYTES:
+                break
+            batch.append(event)
         del self._queue[:len(batch)]
         return batch
 
@@ -1195,7 +1250,14 @@ class TelemetryClient:
             del self._queue[:overflow]
 
     def flush_sync(self, *, timeout_s: float = NETWORK_TIMEOUT_S, max_batches: int = 10) -> int:
-        """Send queued events now (bounded). Returns number accepted."""
+        """Send queued events now (bounded). Returns number accepted.
+
+        Batches are split at event boundaries under MAX_PAYLOAD_BYTES.
+        A 413 splits the current chunk into smaller ones (and drops a
+        single event that is still too large) instead of requeueing the
+        same oversize head batch forever; any other failure requeues the
+        unsent events in order and stops, as before.
+        """
         if not self.enabled:
             return 0
         accepted = 0
@@ -1205,26 +1267,47 @@ class TelemetryClient:
                     if not self._queue:
                         break
                     batch = self._take_batch_locked(BATCH_SIZE)
-                ok = False
-                try:
-                    ok = bool(
-                        self._transport(
-                            self._url("/api/telemetry"),
-                            {"events": batch},
-                            max(0.1, float(timeout_s)),
+                todo = [batch]
+                failed = False
+                while todo:
+                    current = todo.pop(0)
+                    try:
+                        outcome = self._transport_outcome(
+                            self._transport(
+                                self._url("/api/telemetry"),
+                                {"events": current},
+                                max(0.1, float(timeout_s)),
+                            )
                         )
-                    )
-                except Exception:
-                    ok = False
-                with self._lock:
-                    if ok:
-                        accepted += len(batch)
-                        self._backoff_s = 0.0
-                    else:
-                        self._requeue_front_locked(batch)
+                    except Exception as exc:
+                        outcome = (
+                            "too_large" if self._exception_is_too_large(exc) else "fail"
+                        )
+                    if outcome == "ok":
+                        accepted += len(current)
+                        with self._lock:
+                            self._backoff_s = 0.0
+                            self._save_locked()
+                        continue
+                    if outcome == "too_large":
+                        if len(current) > 1:
+                            mid = (len(current) + 1) // 2
+                            todo = [current[:mid], current[mid:]] + todo
+                            continue
+                        _LOG.debug(
+                            "Dropping single telemetry event over the collector size limit"
+                        )
+                        continue
+                    pending = list(current)
+                    for part in todo:
+                        pending.extend(part)
+                    with self._lock:
+                        self._requeue_front_locked(pending)
                         self._save_locked()
-                        break
-                    self._save_locked()
+                    failed = True
+                    break
+                if failed:
+                    break
         return accepted
 
     def _worker(self) -> None:

@@ -370,7 +370,11 @@ class VideoManagementTests(unittest.TestCase):
                  patch("utils.video_management.logger", silent_logger()):
                 vm.VideoManagement.convert_flv_to_mp4(src)
 
-            self.assertTrue(src.exists())
+            # Failed conversion preserves the raw capture under an honest
+            # .flv name instead of leaving it masquerading as an MP4.
+            self.assertFalse(src.exists())
+            preserved = Path(folder) / "TK_creator_x.flv"
+            self.assertEqual(preserved.read_bytes(), b"FLVDATA")
             self.assertFalse((Path(folder) / "TK_creator_x.mp4").exists())
 
 

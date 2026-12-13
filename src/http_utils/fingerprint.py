@@ -8,6 +8,7 @@ set for plain ``requests`` sessions (Termux fallback, media proxying).
 """
 from __future__ import annotations
 
+import re
 import secrets
 from urllib.parse import urlparse
 
@@ -44,6 +45,72 @@ _CHROME_BUILDS = {
 _NATIVE_IMPERSONATE_MAJORS = frozenset(
     {"136", "142", "145", "146", "150", "151", "152"}
 )
+
+# Minimum curl_cffi version shipping each native target (official targets
+# page: 136 in 0.11.0, 142 in 0.14.0, 145/146 in 0.15.0, 150 in 0.16.1,
+# 151/152 in 0.17.0b1). The pyproject pin admits older builds, so the offered
+# majors are filtered by the *installed* version at runtime instead of
+# offering targets the TLS layer will refuse with ImpersonateError.
+_MAJOR_MIN_CURL_CFFI = {
+    "136": (0, 11, 0),
+    "142": (0, 14, 0),
+    "145": (0, 15, 0),
+    "146": (0, 15, 0),
+    "150": (0, 16, 1),
+    "151": (0, 17, 0),
+    "152": (0, 17, 0),
+}
+
+
+def _installed_curl_cffi_version() -> tuple[int, ...] | None:
+    """Installed curl_cffi version, read at call time.
+
+    Reading ``curl_cffi.__version__`` on every call (rather than freezing it
+    at import) keeps the filter patchable and correct if the environment's
+    curl_cffi changes underneath a long-lived process.
+    """
+    module = globals().get("curl_cffi")
+    if module is None:
+        try:
+            import curl_cffi as module
+        except Exception:
+            return None
+    raw = getattr(module, "__version__", None) or getattr(module, "version", None)
+    if not isinstance(raw, str):
+        return None
+    match = re.match(r"\s*(\d+(?:\.\d+)*)", raw)
+    if not match:
+        return None
+    try:
+        return tuple(int(part) for part in match.group(1).split("."))
+    except ValueError:
+        return None
+
+
+def _version_at_least(version: tuple[int, ...], minimum: tuple[int, ...]) -> bool:
+    width = max(len(version), len(minimum))
+    padded = version + (0,) * (width - len(version))
+    floor = minimum + (0,) * (width - len(minimum))
+    return padded >= floor
+
+
+def _supported_impersonate_majors() -> frozenset[str]:
+    """Native majors the installed curl_cffi can actually serve.
+
+    Unparsable/absent versions (and versions older than every mapped
+    minimum) fall back to only the default major, which every supported
+    curl_cffi build ships.
+    """
+    version = _installed_curl_cffi_version()
+    if version is None:
+        return frozenset({DEFAULT_VERSION})
+    supported = frozenset(
+        major
+        for major in _NATIVE_IMPERSONATE_MAJORS
+        if major in _MAJOR_MIN_CURL_CFFI
+        and _version_at_least(version, _MAJOR_MIN_CURL_CFFI[major])
+    )
+    return supported or frozenset({DEFAULT_VERSION})
 
 # Operating system reported by the *native* curl_cffi fingerprint for each
 # supported major. The target decides the OS of the TLS/ALPN behavior, so the
@@ -207,7 +274,7 @@ class BrowserProfile:
         requested_major = _version_parts(version)[0]
         coerced = (
             version
-            if requested_major in _NATIVE_IMPERSONATE_MAJORS
+            if requested_major in _supported_impersonate_majors()
             else DEFAULT_VERSION
         )
         if str(version).strip() != str(coerced).strip():
@@ -262,8 +329,12 @@ class BrowserProfile:
 
     @classmethod
     def supported_versions(cls) -> tuple[str, ...]:
-        """Chrome majors the UI may offer (sorted, newest last)."""
-        return tuple(sorted(_NATIVE_IMPERSONATE_MAJORS, key=int))
+        """Chrome majors the UI may offer (sorted, newest last).
+
+        Filtered by the installed curl_cffi version at call time, so an
+        older installed build is never offered targets it cannot serve.
+        """
+        return tuple(sorted(_supported_impersonate_majors(), key=int))
 
     def _language(self) -> str:
         loc = self.locale or "en-US"

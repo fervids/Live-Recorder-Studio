@@ -320,14 +320,14 @@ def _safe_get(session, url: str, *, validate: bool = False, **kwargs):
             location = headers.get("Location") if headers is not None else None
         except Exception:
             location = None
+        if not location:
+            return response
         close = getattr(response, "close", None)
         if close:
             try:
                 close()
             except Exception:
                 pass
-        if not location:
-            return response
         url = urljoin(url, location)
         if validate and not _allowed(url):
             raise ValueError("Media redirect points outside the CDN allowlist")

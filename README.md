@@ -40,7 +40,7 @@ It's a one-person project, so things get added when I have time and bug reports 
 - All outbound requests behave like one coherent human browser session
 - Your recordings, accounts and cookies stay on your PC. The built-in server only listens on `127.0.0.1`
 - Anonymous telemetry (on by default, one checkbox to turn off — see [Privacy](#privacy)) feeding a private monitoring dashboard, so breakage gets spotted from real installs instead of waiting for bug reports
-- Shows a small "New update" notice when a newer release exists, with one-click in-app updates (download, SHA-256 verification, staged restart)
+- Shows a small "New update" notice when a newer release exists, with a link to the GitHub release page (downloading and installing updates is manual — the app does not download or install anything itself)
 
 It opens in its own window like any other app. No browser tab.
 
@@ -96,7 +96,7 @@ If you ever get a build that is Authenticode-signed, you can also check **Proper
 
 Don't click "Run anyway" unless steps 1 to 3 check out. If you can't verify it, run from source instead.
 
-The in-app updater only talks to GitHub Releases over HTTPS and only from its allow-listed hosts. **Update now** streams the release zip into the per-user app-data folder while hashing it, and refuses to stage anything unless the SHA-256 matches the published `.zip.sha256` checksum and every archive entry passes a containment check. Nothing in your install folder is touched until you click **Restart to finish**, which copies the staged files over and relaunches the app. If you would rather do the checks above yourself, **Open release** still takes you to the release page.
+The in-app updater only talks to GitHub Releases over HTTPS and only from its allow-listed hosts, to check whether a newer release exists. It announces the update in a banner with an **Open release** link; it does not download, verify, stage, or install anything. Downloading and installing are manual: use **Open release** (or the Releases page), run the verification checks above on the zip yourself, then extract it over your existing folder.
 
 ## Cookies (required for reliable live detection)
 
@@ -189,9 +189,9 @@ Also on that page:
 
 The app checks GitHub Releases once at startup. If there's something newer you'll see a banner:
 
-> **New update: vX.Y.Z** · Update now · Open release · Later
+> **New update: vX.Y.Z** · Open release · Later
 
-**Update now** (installed Windows builds only) downloads the release zip in the background with a progress bar, verifies its SHA-256 against the published `.zip.sha256` checksum, and stages it under `%LOCALAPPDATA%\TikTokLiveRecorder\updates` — your install folder is not touched yet, and an unverified download is deleted, never staged. When it's ready the banner offers **Restart to finish**: the app closes, a small helper copies the staged files over your install folder, and the app relaunches by itself. Active recordings block both installing and restarting. **Open release** opens the release page in your browser if you prefer to download and extract it manually (that's also the only path from a source checkout, where in-app installs are disabled). **Later** hides the banner until next launch. You can also check manually, or turn the startup check off, in Settings.
+The app does not download or install updates itself — there is no in-app installer. **Open release** opens the release page in your browser; download the zip there, verify its SHA-256 against the published `.zip.sha256` checksum (and the build attestation) as described in [Verifying downloads](#verifying-downloads), then extract it over your existing folder and relaunch. **Later** hides the banner until next launch. You can also check manually, or turn the startup check off, in Settings.
 
 ## Privacy
 
@@ -321,7 +321,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.9** (current)
+**7.9.10** (current)
+- A round of fixes from a full audit of the recorder, the local server and the UI. CDN rotation now works after a usable segment has been captured (an expired signature used to end the recording after the first second of footage), the timestamp normalizer stops pushing equal audio/video timestamps apart, failed conversions keep raw footage as a plain `.flv` instead of an `_flv.mp4`, cookie profile edits and additions no longer disturb the other profiles, a blocked live check is no longer reported as offline, and the browser fallback window survives a WebView2 failure instead of closing at once. Read the full [v7.9.10 release notes](docs/releases/v7.9.10.md).
+
+**7.9.9**
 - Recording delete no longer fails with "Could not delete recording" when the file is still in use. Playback, scrub and thumbnail streams are opened with delete sharing and shut down by the server before a delete, read-only files are handled, and a file held open by another program (an external player, an ffmpeg job) leaves the library at once and is removed by a background cleanup as soon as the lock clears. Read the full [v7.9.9 release notes](docs/releases/v7.9.9.md).
 
 **7.9.8**

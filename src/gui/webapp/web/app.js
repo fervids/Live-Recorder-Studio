@@ -217,8 +217,9 @@ function cookieWarningNeeded() {
   const profiles = state.cookieProfiles || [];
   const accounts = state.accounts || [];
   // No profile at all, or tracked accounts with none assigned: live checks
-  // will hit TikTok's WAF challenge and report streams as offline.
-  return !profiles.length || accounts.some((a) => !a.cookie_profile);
+  // will hit TikTok's WAF challenge and report streams as offline. Profile 0
+  // is a real assignment, so only null/undefined counts as unassigned.
+  return !profiles.length || accounts.some((a) => a.cookie_profile == null);
 }
 
 function applyCookieWarning() {
@@ -351,10 +352,23 @@ function ackCookieGate(setup) {
 
 /* --------------------------------------------------------------- updates */
 let updateDismissed = false;
+// A manual "check now" is answered asynchronously (the POST returns while
+// the check runs in the background), so remember the click until a terminal
+// state arrives over SSE and surface that outcome as a toast.
+let updateCheckRequested = false;
 
 function applyUpdateStatus(update) {
   if (!update) return;
   state.update = update;
+  if (update.state === "error" && updateCheckRequested) {
+    updateCheckRequested = false;
+    toast(update.error || "Could not check for updates. Try again later.", "error");
+  } else if (update.state === "up_to_date" && updateCheckRequested) {
+    updateCheckRequested = false;
+    toast("You're up to date", "success");
+  } else if (update.state === "available") {
+    updateCheckRequested = false;
+  }
   const banner = $("#updateBanner");
   if (!banner) return;
   if (!update.available || updateDismissed) {
@@ -374,9 +388,11 @@ async function refreshUpdateStatus() {
 }
 
 async function checkForUpdates() {
+  updateCheckRequested = true;
+  toast("Checking for updates…", "info");
   try {
     applyUpdateStatus((await api("/api/update/check", { method: "POST" })).update);
-  } catch (e) { toast(e.message, "error"); }
+  } catch (e) { updateCheckRequested = false; toast(e.message, "error"); }
 }
 
 /* -------------------------------------------------------------- test build */
@@ -1101,6 +1117,32 @@ function playGridTile(acc) {
   renderStrip(); // membership changed: rebuild the grid with the new slotting
 }
 
+/* Player slots for a live list (in display order) under renderGrid's budget
+   rule: explicit plays slot first (trimmed to the cap weakest-last, exactly
+   as renderGrid evicts), then the remaining budget fills in order skipping
+   tiles the user paused. pauseGridTile signs the grid with this so its
+   signature matches the next render instead of forcing a full rebuild.
+   Keep in sync with the slotting loop in renderGrid(). */
+function computeGridSlots(live, cap, playing, paused) {
+  const kept = new Set();
+  for (const a of live) {
+    const key = userKey(a.username);
+    if (playing.has(key) && kept.size < cap) kept.add(key);
+  }
+  let autoBudget = Math.max(0, cap - kept.size);
+  const slots = new Set();
+  for (const a of live) {
+    const key = userKey(a.username);
+    if (kept.has(key)) {
+      slots.add(key);
+    } else if (autoBudget > 0 && !paused.has(key) && !playing.has(key)) {
+      slots.add(key);
+      autoBudget -= 1;
+    }
+  }
+  return slots;
+}
+
 async function pauseGridTile(acc) {
   // Tear the tile's decoder down for real (data acquisition and memory stop),
   // then free the slot so the next render draws it as a paused placeholder.
@@ -1121,16 +1163,15 @@ async function pauseGridTile(acc) {
   // a decoder again; recording the pause prevents that silent resume.
   state.gridPaused.add(userKey(acc.username));
   // Keep the signature in sync so a later render does not treat this as a
-  // full player-set change and rebuild (pause) every other preview.
+  // full player-set change and rebuild (pause) every other preview. The
+  // slots must come from renderGrid's budget rule, not the tile's index:
+  // a paused tile inside the cap frees its slot to the next feed, so an
+  // index-based signature disagreed with the render and rebuilt everything.
   const _live = state.accounts.filter((a) => a.live)
     .sort((a, b) => (b.viewers || 0) - (a.viewers || 0));
-  const _cap = gridPlayerLimit();
-  gridSignature = _live
-    .map((a, i) => (isGridPlaying(a.username) || (i < _cap && !isGridPaused(a.username)))
-      ? userKey(a.username) : null)
-    .filter(Boolean)
-    .sort()
-    .join("|");
+  gridSignature = [...computeGridSlots(
+    _live, gridPlayerLimit(), state.gridPlaying, state.gridPaused,
+  )].sort().join("|");
   // Swap only this tile to its paused placeholder so the other live previews
   // keep playing instead of rebuilding the whole grid (which paused all of them).
   const tile = $(`.tile.video[data-user="${CSS.escape(acc.username)}"]`);
@@ -1906,6 +1947,9 @@ async function loadRecordings() {
     const data = await api("/api/recordings");
     if (token !== state.recordingsToken) return;
     state.recordings = data.recordings || [];
+    // Keep the Stats storage total live: it is only seeded at bootstrap, so
+    // without this adds/deletes would not show until the next relaunch.
+    state.storageBytes = state.recordings.reduce((s, r) => s + (Number(r.size) || 0), 0);
     // Drop selections for files that disappeared on disk since the last load.
     const paths = new Set(state.recordings.map((r) => r.path));
     [...state.selectedRecordings].forEach((path) => {
@@ -1994,7 +2038,10 @@ function renderRecordings() {
     if (optimize) optimize.addEventListener("click", async () => {
       if (!confirm(`Optimize ${rec.name} for seeking? This remuxes the file without re-encoding.`)) return;
       try {
-        await api("/api/recordings/optimize", { method: "POST", body: JSON.stringify({ path: rec.path }) });
+        const res = await api("/api/recordings/optimize", { method: "POST", body: JSON.stringify({ path: rec.path }) });
+        toast("Optimize started — check Activity for progress", "info");
+        const token = res?.job || res?.token;
+        if (token) await pollOptimizeJob(token);
         toast("Optimized — seeking should work now", "success");
         loadRecordings();
       } catch (e) { toast(e.message, "error"); }
@@ -3416,6 +3463,34 @@ function waitForHeavyJob(heavyToken, editToken) {
   });
 }
 
+/* Optimize endpoints answer 202 with a heavy-job token; the remux runs in
+   the background and the job snapshot carries the real outcome. A finished
+   job can still report ok:false (ffmpeg failed), so success requires a
+   done status with ok not false. */
+async function pollOptimizeJob(token) {
+  const deadline = Date.now() + 10 * 60 * 1000;
+  let failures = 0;
+  for (;;) {
+    if (Date.now() > deadline) throw new Error("Optimize timed out — check Activity");
+    let job;
+    try {
+      const data = await api(`/api/heavy-job?id=${encodeURIComponent(token)}`);
+      failures = 0;
+      job = data?.job || {};
+    } catch (e) {
+      if (++failures >= 5) throw e;
+      await new Promise((r) => setTimeout(r, 1000));
+      continue;
+    }
+    if (job.status === "done") {
+      if (job.ok === false) throw new Error(job.error || "Optimize failed");
+      return job;
+    }
+    if (job.status === "error") throw new Error(job.error || "Optimize failed");
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+}
+
 async function saveEdit() {
   if (state.editBusy || !state.editRec) return;
   const dur = editDuration();
@@ -4243,7 +4318,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.9";
+    $("#version").textContent = data.version || "7.9.10";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {
@@ -4668,9 +4743,12 @@ $("#openFolder").addEventListener("click", async () => {
 });
 $("#recOptimizeAll").addEventListener("click", async () => {
   try {
-    await api("/api/recordings/optimize-all", { method: "POST" });
+    const res = await api("/api/recordings/optimize-all", { method: "POST" });
     toast("Optimizing recordings in the background…", "info");
-    setTimeout(loadRecordings, 1500);
+    const token = res?.job || res?.token;
+    if (token) await pollOptimizeJob(token);
+    toast("Recordings optimized", "success");
+    loadRecordings();
   } catch (e) { toast(e.message, "error"); }
 });
 $("#exportRecs").addEventListener("click", () => { window.location.href = "/api/recordings/export"; });
@@ -4916,7 +4994,12 @@ $("#resetSettings").addEventListener("click", async () => {
   $("#setMaxDetectDelay").value = 120;
   $("#setHumanWindow").checked = false;
   $("#setUpdateCheck").checked = true;
+  $("#setTelemetry").checked = true;
+  // No endpoint field exists in the DOM; saveSettings carries the endpoint
+  // from state.settings, so clearing it there is what resets it.
+  if (state.settings) state.settings.telemetry_endpoint = "";
   $("#setTheme").value = "dark";
+  $("#setLiquidGlass").checked = false;
   await saveSettings("Settings reset to defaults");
 });
 $("#checkUpdateBtn").addEventListener("click", checkForUpdates);

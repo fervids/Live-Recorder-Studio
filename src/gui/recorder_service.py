@@ -52,6 +52,63 @@ def _renamed(path: str, extension: str) -> str:
     return str(p.with_name(base + extension))
 
 
+def _is_usable_stream_url(url) -> bool:
+    """True for a bare URL the FLV recorder can actually download."""
+    if not isinstance(url, str) or not url.strip():
+        return False
+    lowered = url.strip().lower()
+    if lowered.startswith(("rtmp://", "rtmps://")):
+        return False
+    path = lowered.split("?", 1)[0].split("#", 1)[0]
+    return not path.endswith(".m3u8")
+
+
+def _usable_stream_urls(streams) -> list[str]:
+    """FLV-only URLs from resolver streams (dicts) or bare URL strings.
+
+    Mirrors the CLI recorder's ``flv_only`` extraction, plus a scheme/path
+    guard so an HLS playlist or RTMP URL cannot slip through labelled as
+    FLV. A missing format is treated as FLV, as in the CLI.
+    """
+    urls: list[str] = []
+    seen: set[str] = set()
+    if not streams:
+        return urls
+    for stream in streams:
+        if isinstance(stream, dict):
+            fmt = stream.get("format")
+            if fmt and str(fmt).strip().lower() != "flv":
+                continue
+            url = stream.get("url")
+        elif isinstance(stream, str):
+            url = stream
+        else:
+            continue
+        if not _is_usable_stream_url(url) or url in seen:
+            continue
+        seen.add(url)
+        urls.append(url)
+    return urls
+
+
+def _unique_honest_flv_path(output) -> Path:
+    """Next free honest ``.flv`` name for ``output`` (``_1``, ``_2``, ...).
+
+    Renaming a capture onto an existing ``.flv`` fails on Windows (and
+    would overwrite it elsewhere), so callers must uniquify instead of
+    deleting the footage when the plain name is taken.
+    """
+    honest = Path(_renamed(str(output), ".flv"))
+    if not honest.exists() and not honest.is_symlink():
+        return honest
+    counter = 1
+    while True:
+        candidate = honest.with_name(f"{honest.stem}_{counter}{honest.suffix}")
+        if not candidate.exists() and not candidate.is_symlink():
+            return candidate
+        counter += 1
+
+
 def _discard_partial_outputs(path: str) -> None:
     """Delete a failed conversion's MP4 and any ffmpeg temporary files.
 
@@ -300,6 +357,10 @@ class FlvTimestampNormalizer:
         self.first_tag_size_done = False
         self.passthrough = False
         self.last_ts = 0
+        # Per-tag-type timeline high-water marks: audio and video tags
+        # routinely share a timestamp, so equality/regression is only a
+        # splice for tags of the *same* type.
+        self.last_ts_by_type: dict[int, int] = {}
         self.ts_offset = 0
         self.tag_count = 0
         self.splices = 0
@@ -351,36 +412,28 @@ class FlvTimestampNormalizer:
             self.buffer.clear()
             return bytes(out)
 
-        # Scan the RAW buffer for a reconnect header before draining tags. An
-        # IncompleteRead can leave a partial tag pending whose declared size
-        # reaches into the next connection: once enough new bytes arrive that
-        # partial tag looks "complete", and draining first would swallow the
-        # fresh FLV header (plus the first new tag) into its data. Validate the
-        # full 9-byte header plus PreviousTagSize0 so payload bytes that happen
-        # to look like "FLV\x01" are not mistaken for a reconnect.
-        # A header split across chunks must not be consumed as a tag body.
-        if self._partial_header_pending() and self._find_reconnect_header() is None:
-            return bytes(out)
-
+        # Drain complete tags by boundary first: FLV-looking bytes inside a
+        # complete tag's payload are data, not a reconnect. Only the
+        # remainder _drain_tags cannot emit (an incomplete stale tag, or a
+        # header sitting at a tag boundary) is scanned for a reconnect
+        # header. An IncompleteRead can leave a partial tag pending whose
+        # declared size reaches into the next connection; that tag is
+        # incomplete by boundary, so the scan still finds the fresh header
+        # inside its would-be body and discards the stale partial tag.
+        # A header split across chunks simply yields no (valid) candidate
+        # yet, and the bytes wait for the next chunk.
         # Handle every reconnect present in this chunk, not just the first.
         # Multiple reconnects can arrive in one read after a burst of retries.
         while True:
+            self._drain_tags(out)
             found = self._find_reconnect_header()
             if found is None:
                 break
             idx, skip = found
-            old = self.buffer[:idx]          # old connection, header excluded
-            new = self.buffer[idx + skip:]   # new connection, header excluded
-            # Drain only complete tags from the old connection. The trailing
-            # incomplete old tag is discarded with the header, so no
-            # _drain_tags call can consume bytes past a detected header.
-            self.buffer = bytearray(old)
-            self._drain_tags(out)
-            self.buffer = bytearray(new)
+            del self.buffer[:idx + skip]
             self.reconnects += 1
             self.pending_resync = True
 
-        self._drain_tags(out)
         return bytes(out)
 
     def _partial_header_pending(self) -> bool:
@@ -415,6 +468,23 @@ class FlvTimestampNormalizer:
                 continue
             return idx, offset + 4
 
+    def _header_at_start_pending_or_valid(self) -> bool:
+        """True when the buffer starts with a valid or still-undecidable
+        FLV reconnect header. A definitely-invalid ``FLV`` prefix is garbage
+        for the resync path, not a header to wait on forever."""
+        if bytes(self.buffer[:3]) != b"FLV":
+            return False
+        if len(self.buffer) < 9:
+            return True
+        if self.buffer[4] & 0xFA:
+            return False
+        offset = int.from_bytes(self.buffer[5:9], "big")
+        if offset < 9:
+            return False
+        if len(self.buffer) < offset + 4:
+            return True
+        return self.buffer[offset:offset + 4] == b"\x00\x00\x00\x00"
+
     def _note_avc_config(self, tag: bytearray):
         """Remember the first AVC decoder config and flag any later change.
 
@@ -435,9 +505,23 @@ class FlvTimestampNormalizer:
             elif avcc != self.first_avcc:
                 self.avc_config_changed = True
 
+    @staticmethod
+    def _is_plausible_boundary(data) -> bool:
+        """True when bytes start at a plausible FLV tag or header boundary."""
+        if len(data) >= 3 and bytes(data[:3]) == b"FLV":
+            return True
+        if len(data) >= 11 and data[0] in (8, 9, 18):
+            size = (data[1] << 16) | (data[2] << 8) | data[3]
+            return size <= _MAX_TAG_DATA_SIZE
+        return False
+
     def _drain_tags(self, out: bytearray):
         """Rewrite and emit every complete tag currently in the buffer."""
         while len(self.buffer) >= 11:
+            # A reconnect header at a tag boundary belongs to the caller:
+            # consuming it here as garbage would lose the resync splice.
+            if self._header_at_start_pending_or_valid():
+                break
             # Recover from a desynchronised byte stream instead of trusting a
             # random byte as a ~5 MB tag size and stalling forever.
             data_size = (self.buffer[1] << 16) | (self.buffer[2] << 8) | self.buffer[3]
@@ -469,6 +553,12 @@ class FlvTimestampNormalizer:
                         candidate = hit
                         break
                     search_from = hit + 1
+                # A validated reconnect header ahead of the next plausible
+                # tag boundary belongs to the caller, not to resync: stop
+                # here and let feed() discard up to the header and splice.
+                found = self._find_reconnect_header()
+                if found is not None and (candidate < 0 or found[0] < candidate):
+                    break
                 if candidate > 0:
                     del self.buffer[:candidate]
                 else:
@@ -484,12 +574,30 @@ class FlvTimestampNormalizer:
             total = 11 + data_size + 4  # tag header + data + PreviousTagSize
             if len(self.buffer) < total:
                 break
+            # A valid FLV header strictly inside this tag's span is either
+            # payload bytes (a complete tag whose data happens to contain
+            # the pattern) or the start of a reconnect that a stale partial
+            # tag's declared size reaches into. Look ahead: if consuming
+            # this tag leaves a plausible tag/header boundary, it is
+            # payload; otherwise treat it as a reconnect and let feed()
+            # discard up to the header (shipped near-complete-tag tests).
+            if self.buffer.find(b"FLV", 1, total) != -1:
+                found = self._find_reconnect_header()
+                if found is not None and 0 < found[0] < total:
+                    remainder = self.buffer[total:]
+                    if remainder and not self._is_plausible_boundary(remainder):
+                        break
             tag = bytearray(self.buffer[:total])
             del self.buffer[:total]
 
             self._note_avc_config(tag)
 
             ts = (tag[4] << 16) | (tag[5] << 8) | tag[6] | (tag[7] << 24)
+            # Splice/bump decisions are per tag type: audio and video tags
+            # legitimately share a timestamp (V0/A0, V40/A40), and only a
+            # same-type regression, equality or oversized forward jump
+            # means the timeline actually jumped.
+            prev_type_ts = self.last_ts_by_type.get(tag[0])
             adjusted = ts + self.ts_offset
             if self.pending_resync:
                 # New connection: its clock restarts at 0. Force this first tag
@@ -500,26 +608,28 @@ class FlvTimestampNormalizer:
                 self.splices += 1
                 if self.on_splice:
                     self.on_splice(self.splices)
-            elif (
-                self.tag_count
-                and (adjusted < self.last_ts or adjusted - self.last_ts > self.gap_ms)
+            elif prev_type_ts is not None and (
+                adjusted < prev_type_ts or adjusted - prev_type_ts > self.gap_ms
             ):
                 # Shift this whole segment by a constant offset rather than
                 # rewriting every tag to last_ts + step_ms: the latter keeps the
                 # timeline continuous but stretches playback to ~half
                 # speed when TikTok starts a stream with a large timestamp.
-                self.ts_offset = self.last_ts + self.step_ms - ts
-                adjusted = self.last_ts + self.step_ms
+                anchor = max(self.last_ts, prev_type_ts)
+                self.ts_offset = anchor + self.step_ms - ts
+                adjusted = anchor + self.step_ms
                 self.splices += 1
                 if self.on_splice:
                     self.on_splice(self.splices)
             adjusted = max(0, adjusted)
-            # Several tags can share a timestamp after a reconnect (script tag,
-            # AVC sequence header, first frame). Never emit duplicate DTS.
-            if self.tag_count and adjusted <= self.last_ts:
-                self.ts_offset += self.last_ts + self.step_ms - adjusted
-                adjusted = self.last_ts + self.step_ms
-            self.last_ts = adjusted
+            # Several tags of the same type can share a timestamp after a
+            # reconnect (script tag, AVC sequence header, first frame).
+            # Never emit duplicate DTS for one type.
+            if prev_type_ts is not None and adjusted <= prev_type_ts:
+                self.ts_offset += prev_type_ts + self.step_ms - adjusted
+                adjusted = prev_type_ts + self.step_ms
+            self.last_ts_by_type[tag[0]] = adjusted
+            self.last_ts = max(self.last_ts, adjusted)
             tag[4] = (adjusted >> 16) & 0xFF
             tag[5] = (adjusted >> 8) & 0xFF
             tag[6] = adjusted & 0xFF
@@ -528,10 +638,69 @@ class FlvTimestampNormalizer:
             self.tag_count += 1
 
     def finish(self) -> bytes:
-        """Return any trailing bytes (only meaningful in passthrough mode)."""
-        out = bytes(self.buffer) if self.passthrough else b""
+        """Emit any complete tags still held in the buffer.
+
+        Passthrough bytes are returned untouched. For FLV, drain by tag
+        boundary (handling a reconnect header at a boundary or inside a
+        trailing incomplete tag) so complete tags held behind a partial
+        header tail are not dropped at end of stream. The FLV header is
+        emitted first when nothing has emitted it yet.
+        """
+        if self.passthrough:
+            out_passthrough = bytes(self.buffer)
+            self.buffer.clear()
+            return out_passthrough
+        out = bytearray()
+        if not self.header_done:
+            if len(self.buffer) >= 9 and bytes(self.buffer[:3]) == b"FLV":
+                out.extend(self.buffer[:9])
+                del self.buffer[:9]
+                self.header_done = True
+            elif self.buffer and bytes(self.buffer[:3]) != b"FLV"[:len(self.buffer)]:
+                # Short non-FLV tail (<9 bytes): preserve it like passthrough.
+                out.extend(self.buffer)
+                self.buffer.clear()
+                return bytes(out)
+            else:
+                self.buffer.clear()
+                return bytes(out)
+        if not self.first_tag_size_done:
+            if len(self.buffer) >= 4:
+                out.extend(self.buffer[:4])
+                del self.buffer[:4]
+                self.first_tag_size_done = True
+            else:
+                self.buffer.clear()
+                return bytes(out)
+        while self.buffer:
+            before = len(self.buffer)
+            self._drain_tags(out)
+            if len(self.buffer) == before:
+                # Stuck on an incomplete/garbage tail: a validated header
+                # in the remainder starts a final segment worth draining;
+                # anything else is a truncated tail to drop.
+                found = self._find_reconnect_header()
+                if found is None:
+                    break
+                idx, skip = found
+                del self.buffer[:idx + skip]
+                self.reconnects += 1
+                self.pending_resync = True
+                continue
+            if not self.buffer:
+                break
+            # _drain_tags stopped at a header boundary; loop to let the
+            # no-progress branch above consume it, or exit when drained.
+            if self._header_at_start_pending_or_valid():
+                found = self._find_reconnect_header()
+                if found is None:
+                    break
+                idx, skip = found
+                del self.buffer[:idx + skip]
+                self.reconnects += 1
+                self.pending_resync = True
         self.buffer.clear()
-        return out
+        return bytes(out)
 
 
 @dataclass
@@ -1007,11 +1176,7 @@ class RecordingJob:
                 and self.prefetched_at > 0
                 and (time.time() - self.prefetched_at) <= 30.0
             ):
-                live_urls = [
-                    s.get("url")
-                    for s in self.prefetched_streams
-                    if isinstance(s, dict) and s.get("url")
-                ]
+                live_urls = _usable_stream_urls(self.prefetched_streams)
                 used_prefetch = bool(live_urls)
                 self.prefetched_streams = None
 
@@ -1021,7 +1186,7 @@ class RecordingJob:
                 alive, _payload, streams = api.resolve_stream(room_id, user=user)
                 if not alive:
                     raise UserLiveError(f"@{user} is not live right now.")
-                live_urls = [s.get("url") for s in streams if s.get("url")]
+                live_urls = _usable_stream_urls(streams)
             if not live_urls:
                 raise LiveNotFound("Unable to retrieve live stream URL.")
             self.stats.live_url_total = len(live_urls)
@@ -1039,7 +1204,7 @@ class RecordingJob:
                 alive, _payload, streams = api.resolve_stream(room_id, user=user)
                 if not alive:
                     raise UserLiveError(f"@{user} is not live right now.")
-                fresh_urls = [s.get("url") for s in streams if isinstance(s, dict) and s.get("url")]
+                fresh_urls = _usable_stream_urls(streams)
                 if not fresh_urls:
                     raise
                 self.stats.live_url_total = len(fresh_urls)
@@ -1054,6 +1219,9 @@ class RecordingJob:
         _ensure_src_path()
         from utils.custom_exceptions import LiveNotFound
 
+        # Defence in depth (callers already filter resolver streams): an
+        # HLS playlist or RTMP URL must never be recorded as FLV bytes.
+        live_urls = _usable_stream_urls(live_urls)
         min_stream_bytes = 4096
         # One timer for the whole session. stats.elapsed must agree with the
         # started_at recorded once below, even when recording rotates CDNs.
@@ -1103,6 +1271,11 @@ class RecordingJob:
             # budget is per-CDN rather than reset by individual chunks.
             network_retries = 0
             retry_cap_hit = False
+            # Error/stall terminations rotate to the next candidate even
+            # after a usable segment; only a clean EOF (or a confirmed
+            # live end) finishes straight to conversion. See the outer
+            # loop decision at the bottom of this candidate iteration.
+            rotate_to_next = False
             stop_this = False
             stream_ended = False
 
@@ -1153,6 +1326,14 @@ class RecordingJob:
                             (unknown: the check could not answer, e.g. a
                             TikTok challenge). A client with no resolver at
                             all keeps the legacy assume-live behaviour.
+
+                            A still-live answer may carry freshly signed
+                            stream URLs: replace the remaining (stale)
+                            candidates with them so the rotation below
+                            reconnects to a signed URL that can still work.
+                            This runs only at this stall decision point, so
+                            refreshing cannot loop on its own; already-tried
+                            URLs are excluded.
                             """
                             resolve = getattr(api, "resolve_stream", None)
                             if not callable(resolve):
@@ -1162,6 +1343,13 @@ class RecordingJob:
                                 alive = result[0] if isinstance(result, (tuple, list)) else result
                             except Exception:
                                 return None
+                            if alive and isinstance(result, (tuple, list)) and len(result) > 2:
+                                fresh = _usable_stream_urls(result[2])
+                                tried = set(live_urls[:index])
+                                fresh = [url for url in fresh if url not in tried]
+                                if fresh:
+                                    live_urls[index:] = fresh
+                                    self.stats.live_url_total = len(live_urls)
                             return bool(alive)
 
                         def _mark_stalled() -> bool:
@@ -1173,10 +1361,15 @@ class RecordingJob:
                             answers): otherwise every remaining dead candidate
                             costs another full read timeout while the UI keeps
                             showing recording/live long after the stream ended.
-                            A stall after a healthy segment does not count —
-                            the caller rotates/finishes via its normal path.
+                            A stall after a healthy segment does not count
+                            toward that bound: the caller stops this
+                            candidate and the outer loop finishes to
+                            conversion with the usable capture (the shipped
+                            v7.9.8 semantics pinned by
+                            test_stuck_live_indicators). Per-CDN HTTP
+                            errors (403/429/5xx), by contrast, rotate.
                             """
-                            nonlocal stream_dead, stall_checks_since_segment
+                            nonlocal stream_dead, stall_checks_since_segment, rotate_to_next
                             state = _room_still_live()
                             if state is False:
                                 stream_dead = True
@@ -1193,6 +1386,7 @@ class RecordingJob:
                                 stream_dead = True
                                 self._emit("log", message="Stream silent on multiple candidates — saving the recording…")
                                 return True
+                            rotate_to_next = True
                             return False
 
                         def _handle_http_status(ex) -> bool:
@@ -1207,7 +1401,7 @@ class RecordingJob:
                             still converts everything already recorded if
                             every CDN fails. Other statuses stay fatal.
                             """
-                            nonlocal stream_dead, stop_this
+                            nonlocal stream_dead, stop_this, rotate_to_next
                             status = _http_error_status(ex)
                             if status in (404, 410):
                                 if session_bytes_written < min_stream_bytes and index < len(live_urls):
@@ -1215,6 +1409,7 @@ class RecordingJob:
                                     # its URL may simply be stale while the
                                     # live continues on the next CDN.
                                     self._emit("log", message=f"Stream returned HTTP {status} — trying next stream…")
+                                    rotate_to_next = True
                                     stop_this = True
                                     return True
                                 stream_dead = True
@@ -1223,6 +1418,7 @@ class RecordingJob:
                                 return True
                             if status in (403, 429) or (status is not None and 500 <= status <= 599):
                                 self._emit("log", message=f"Stream returned HTTP {status} — trying next stream…")
+                                rotate_to_next = True
                                 stop_this = True
                                 return True
                             return False
@@ -1408,32 +1604,27 @@ class RecordingJob:
                 raw = Path(output)
                 try:
                     if raw.exists() or raw.is_symlink():
-                        honest = Path(_renamed(output, ".flv"))
+                        honest = _unique_honest_flv_path(output)
                         if honest != raw:
                             raw.rename(honest)
                             self.stats.output_file = str(honest)
                 except OSError as rename_error:
-                    # If an honestly named FLV cannot be produced, remove the
-                    # raw `_flv.mp4`; leaving it would list partial FLV as MP4.
+                    # Never delete the capture: if the honest FLV name cannot
+                    # be used, quarantine it away from *.mp4 instead; leaving
+                    # it in place still beats destroying the footage.
                     try:
-                        raw.unlink(missing_ok=True)
-                        self._emit(
-                            "log",
-                            message=f"Could not preserve raw FLV; removed {raw.name}: {rename_error}",
-                        )
+                        quarantine = raw.with_name(raw.name + ".partial")
+                        raw.rename(quarantine)
+                        self.stats.output_file = str(quarantine)
                     except OSError as cleanup_error:
-                        # Last resort: rename away from *.mp4 without claiming
-                        # it was preserved as .flv.
-                        try:
-                            quarantine = raw.with_name(raw.name + ".partial")
-                            raw.rename(quarantine)
-                            self.stats.output_file = str(quarantine)
-                        except OSError:
-                            pass
                         self._emit(
                             "error",
-                            message=f"Could not remove misnamed partial output {raw}: {cleanup_error}",
+                            message=f"Could not preserve misnamed partial output {raw}: {cleanup_error}",
                         )
+                    self._emit(
+                        "log",
+                        message=f"Could not preserve raw FLV as .flv; quarantined if possible: {rename_error}",
+                    )
                 return
 
             avc_config_changed = avc_config_changed or normalizer.avc_config_changed
@@ -1486,10 +1677,16 @@ class RecordingJob:
                 # through the remaining dead CDN candidates.
                 break
 
-            if retry_cap_hit:
-                # This CDN exhausted its transport retry budget. Rotate to the
-                # next candidate; its segment is appended to the same capture
+            if retry_cap_hit or rotate_to_next:
+                # This CDN exhausted its transport retry budget or returned
+                # a per-CDN HTTP error (403/429/5xx). Rotate to the next
+                # candidate regardless of how many usable bytes it
+                # delivered; its segment is appended to the same capture
                 # (and spliced onto one timeline) instead of replacing it.
+                # When the candidates run out, the for-else below converts
+                # whatever was captured (or reports LiveNotFound). A stall
+                # after a usable segment does not rotate: it falls through
+                # to the bytes>=min break below and converts.
                 continue
             if cdn_bytes_written >= min_stream_bytes:
                 break
@@ -1643,10 +1840,12 @@ class RecordingJob:
                         message="Re-encoding video after a stream change SPS/PPS update.",
                     )
             # +faststart moves the moov index to the front so browsers can seek
-            # without downloading the entire recording first.
+            # without downloading the entire recording first. +genpts is an
+            # input option, so it must precede -i; -avoid_negative_ts stays
+            # on the output side.
             cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
-                   "-y", "-i", output,
-                   "-fflags", "+genpts", "-avoid_negative_ts", "make_zero",
+                   "-y", "-fflags", "+genpts", "-i", output,
+                   "-avoid_negative_ts", "make_zero",
                    *video_args, "-movflags", "+faststart", out_mp4]
             try:
                 proc = subprocess.run(
@@ -1675,7 +1874,7 @@ class RecordingJob:
             if validate and not self._decode_ok(out_mp4):
                 raise RuntimeError("converted MP4 failed decode validation")
             source = Path(output)
-            raw_flv = Path(_renamed(output, ".flv"))
+            raw_flv = _unique_honest_flv_path(output)
             try:
                 source.unlink(missing_ok=True)
             except OSError as unlink_error:
@@ -1706,36 +1905,32 @@ class RecordingJob:
             return out_mp4, True
         except Exception as e:
             raw_path = output
-            raw_flv = _renamed(output, ".flv")
+            raw_flv = _unique_honest_flv_path(output)
             source = Path(output)
-            if raw_flv != output and source.exists():
+            if raw_flv != source and source.exists():
                 try:
                     source.rename(raw_flv)
-                    raw_path = raw_flv
+                    raw_path = str(raw_flv)
                 except OSError as rename_error:
-                    # Never leave raw FLV bytes under a `_flv.mp4` name.
+                    # Never delete the capture to clear a misnamed file:
+                    # quarantine it away from *.mp4 when possible, and
+                    # otherwise leave it in place for the user to recover.
                     try:
-                        source.unlink(missing_ok=True)
+                        quarantine = source.with_name(source.name + ".partial")
+                        source.rename(quarantine)
+                        raw_path = str(quarantine)
                     except OSError as cleanup_error:
-                        try:
-                            quarantine = source.with_name(source.name + ".partial")
-                            source.rename(quarantine)
-                            raw_path = str(quarantine)
-                        except OSError:
-                            pass
                         self._emit(
                             "error",
-                            message=f"Could not clean misnamed raw capture {source}: {cleanup_error}",
+                            message=f"Could not preserve misnamed raw capture {source}: {cleanup_error}",
                         )
                     self._emit(
                         "log",
-                        message=f"Could not preserve raw FLV rename; cleanup attempted: {rename_error}",
+                        message=f"Could not preserve raw FLV rename; quarantine attempted: {rename_error}",
                     )
             elif source.exists():
-                try:
-                    source.unlink(missing_ok=True)
-                except OSError:
-                    pass
+                # Already honestly named; keep the capture as-is.
+                raw_path = str(source)
             # Decode validation failures land here too: in every failure case
             # the raw capture is kept honestly when possible, but no
             # finished-looking MP4 may remain.

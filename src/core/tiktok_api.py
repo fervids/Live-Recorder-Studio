@@ -145,7 +145,7 @@ def _room_check_is_unknown(exc: BaseException) -> bool:
     text = str(exc).lower()
     return any(
         marker in text
-        for marker in ("captcha", "challenge", "rate limit", "rate-limit", "429", "503", "waf")
+        for marker in ("captcha", "challenge", "rate limit", "rate-limit", "429", "403", "503", "waf")
     )
 
 
@@ -223,6 +223,36 @@ def _safe_level(value) -> int:
         return int(value or 0)
     except (TypeError, ValueError):
         return 0
+
+
+def _is_only_audio_url(url) -> bool:
+    """True for the SDK ``ao`` rendition shape (``only_audio=1`` in query)."""
+    if not isinstance(url, str):
+        return False
+    return "only_audio=1" in url.lower().replace("%3d", "=")
+
+
+def _stream_format_for_url(url, default: str) -> str:
+    """Label a stream by URL shape, falling back to the source field's format.
+
+    ``rtmp_pull_url`` in live payloads is usually an ``https://...flv`` URL;
+    labelling it ``rtmp`` made the core recorder's flv-only filter drop a
+    working FLV candidate. A true ``rtmp://`` URL keeps the ``rtmp`` label.
+    """
+    if not isinstance(url, str) or not url:
+        return default
+    try:
+        parsed = urlparse(url)
+    except (TypeError, ValueError):
+        return default
+    path = parsed.path.lower()
+    if path.endswith(".flv"):
+        return "flv"
+    if path.endswith((".m3u8", ".m3u")):
+        return "hls"
+    if parsed.scheme.lower() in ("rtmp", "rtmps"):
+        return "rtmp"
+    return default
 
 
 def _close_response(response) -> None:
@@ -893,6 +923,9 @@ class TikTokAPI:
         def add(label, url, fmt, level=0):
             if not url or not isinstance(url, str) or url in seen:
                 return
+            if _is_only_audio_url(url):
+                # Audio-only renditions must never splice into a recording.
+                return
             seen.add(url)
             out.append(
                 {
@@ -947,10 +980,14 @@ class TikTokAPI:
                     entry = entry if isinstance(entry, dict) else {}
                     main = entry.get("main")
                     main = main if isinstance(main, dict) else {}
+                    if str(key).lower() == "ao":
+                        continue
                     label = meta.get("name") or meta.get("sdk_key") or key
                     lvl = meta.get("level", 0) or 0
-                    add(label, main.get("flv"), "flv", lvl)
-                    add(label, main.get("hls") or main.get("m3u8"), "hls", lvl)
+                    flv_url = main.get("flv")
+                    add(label, flv_url, _stream_format_for_url(flv_url, "flv"), lvl)
+                    hls_url = main.get("hls") or main.get("m3u8")
+                    add(label, hls_url, _stream_format_for_url(hls_url, "hls"), lvl)
                 except Exception:
                     continue
 
@@ -959,17 +996,27 @@ class TikTokAPI:
         flv_pull = stream_url.get("flv_pull_url") or {}
         if isinstance(flv_pull, dict):
             for key, url in flv_pull.items():
-                add(key, url, "flv")
+                add(key, url, _stream_format_for_url(url, "flv"))
         elif isinstance(flv_pull, str):
-            add("FLV", flv_pull, "flv")
-        add("HLS", stream_url.get("hls_pull_url"), "hls")
+            add("FLV", flv_pull, _stream_format_for_url(flv_pull, "flv"))
+        for hls_field in ("hls_pull_url", "hls_pull_url_map"):
+            hls_pull = stream_url.get(hls_field)
+            if isinstance(hls_pull, dict):
+                for key, url in hls_pull.items():
+                    add(key, url, _stream_format_for_url(url, "hls"))
+            elif isinstance(hls_pull, str):
+                add(
+                    "HLS" if hls_field == "hls_pull_url" else hls_field,
+                    hls_pull,
+                    _stream_format_for_url(hls_pull, "hls"),
+                )
 
         rtmp_pull = stream_url.get("rtmp_pull_url")
         if isinstance(rtmp_pull, dict):
             for key, url in rtmp_pull.items():
-                add(key, url, "rtmp")
+                add(key, url, _stream_format_for_url(url, "rtmp"))
         elif isinstance(rtmp_pull, str):
-            add("RTMP", rtmp_pull, "rtmp")
+            add("RTMP", rtmp_pull, _stream_format_for_url(rtmp_pull, "rtmp"))
 
         out.sort(key=lambda s: (s["format"] != "flv", -_safe_level(s.get("level"))))
         return out
@@ -1013,8 +1060,12 @@ class TikTokAPI:
                     KIND_XHR,
                 )
                 data = response.json()
-            except Exception:
-                # This is a cheap best-effort gate: never fail the batch.
+            except Exception as exc:
+                # Cheap gate, but an unknown/blocked outcome is not evidence
+                # the rooms are offline: propagate so callers fall back to
+                # full checks instead of marking accounts offline.
+                if _room_check_is_unknown(exc):
+                    raise
                 continue
             finally:
                 _close_response(response)
@@ -1139,7 +1190,9 @@ class TikTokAPI:
         if sdk_stream_data:
             try:
                 sdk_data = json.loads(sdk_stream_data).get("data", {})
-                for entry in sdk_data.values():
+                for sdk_key, entry in sdk_data.items():
+                    if str(sdk_key).lower() == "ao":
+                        continue
                     url = (entry.get("main") or {}).get("flv") or (
                         entry.get("main") or {}
                     ).get("hls")
@@ -1158,6 +1211,8 @@ class TikTokAPI:
 
         probe_client = getattr(self, "_http_client_stream", None) or self.http_client
         for url in candidates:
+            if _is_only_audio_url(url):
+                continue
             if not isinstance(url, str) or not url.startswith(("http://", "https://")):
                 continue
             try:
@@ -1396,16 +1451,16 @@ class TikTokAPI:
                 continue
             room_info = room.get("room_info")
             room_info = room_info if isinstance(room_info, dict) else {}
-            user = room.get("user")
-            user = user if isinstance(user, dict) else {}
+            room_user = room.get("user")
+            room_user = room_user if isinstance(room_user, dict) else {}
 
             room_id = (
                 room.get("room_id")
                 or room.get("roomId")
                 or room_info.get("id")
                 or room_info.get("room_id")
-                or user.get("roomId")
-                or user.get("room_id")
+                or room_user.get("roomId")
+                or room_user.get("room_id")
             )
             if room_id:
                 return str(room_id)
@@ -1620,6 +1675,8 @@ class TikTokAPI:
         try:
             live_page_url = f"{self.BASE_URL}/@{user}/live"
             response = self._get_browser(live_page_url, KIND_NAV, retry=False)
+            if response.status_code != StatusCode.OK:
+                return None
             content = response.text
         except Exception as e:
             logger.warning(f"Failed to extract stream URL from page: {e}")

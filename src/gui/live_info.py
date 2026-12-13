@@ -19,6 +19,11 @@ _log = logging.getLogger(__name__)
 @dataclass
 class LiveInfo:
     is_live: bool = False
+    # True when the check itself failed (block/403, rate limit, transient
+    # transport error): liveness is UNKNOWN, not verified offline. Callers
+    # must not present is_unknown results as "offline"; is_live stays False
+    # only for backwards compatibility with boolean-only consumers.
+    is_unknown: bool = False
     room_id: str | None = None
     username: str | None = None
     nickname: str | None = None
@@ -208,7 +213,7 @@ class LiveInfoFetcher:
                 try:
                     resolved_user, resolved_room = api.get_room_and_user_from_url(url)
                 except Exception as e:
-                    return LiveInfo(is_live=False, error=str(e))
+                    return LiveInfo(is_live=False, is_unknown=True, error=str(e))
 
             if not resolved_user and resolved_room:
                 try:
@@ -226,18 +231,19 @@ class LiveInfoFetcher:
                         "Error extracting RoomID" in msg
                         or "room id" in msg.lower() and "error" in msg.lower()
                     )
+                    room_lookup_is_offline = (
+                        room_lookup_is_offline
+                        or "never" in msg.lower()
+                        or "not found" in msg.lower()
+                    )
                     return LiveInfo(
                         is_live=False, username=resolved_user,
                         room_id=None,
-                        error=(
-                            None
-                            if (
-                                room_lookup_is_offline
-                                or "never" in msg.lower()
-                                or "not found" in msg.lower()
-                            )
-                            else msg
-                        ),
+                        # Preserved errors are unknown/blocked checks, not
+                        # verified-offline results; only the never-live /
+                        # not-found mapping above counts as offline.
+                        is_unknown=not room_lookup_is_offline,
+                        error=None if room_lookup_is_offline else msg,
                     )
 
             if not resolved_room:
@@ -272,7 +278,10 @@ class LiveInfoFetcher:
 
             return info
         except Exception as e:
-            return LiveInfo(is_live=False, error=f"{e}")
+            # resolve_stream re-raises persistent-403/rate-limit and other
+            # unknown outcomes instead of answering offline. Preserve that
+            # distinction: unknown/blocked is not verified offline.
+            return LiveInfo(is_live=False, is_unknown=True, error=f"{e}")
         finally:
             if api is not None:
                 release = getattr(self, "_release_api", None)

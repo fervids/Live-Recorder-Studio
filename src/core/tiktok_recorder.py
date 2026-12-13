@@ -322,7 +322,13 @@ class TikTokRecorder:
                 )
                 time.sleep(self.automatic_interval * TimeOut.ONE_MINUTE)
 
-            except (ConnectionError, RequestException, HTTPException):
+            except (
+                ConnectionError,
+                RequestException,
+                HTTPException,
+                TimeoutError,
+                OSError,
+            ):
                 logger.error(Error.CONNECTION_CLOSED_AUTOMATIC)
                 time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
 
@@ -401,7 +407,13 @@ class TikTokRecorder:
                 )
                 time.sleep(self.automatic_interval * TimeOut.ONE_MINUTE)
 
-            except (ConnectionError, RequestException, HTTPException):
+            except (
+                ConnectionError,
+                RequestException,
+                HTTPException,
+                TimeoutError,
+                OSError,
+            ):
                 logger.error(Error.CONNECTION_CLOSED_AUTOMATIC)
                 time.sleep(TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE)
 
@@ -482,6 +494,12 @@ class TikTokRecorder:
         from gui.recorder_service import FlvTimestampNormalizer, _reconnect_delay
 
         min_stream_bytes = 4096
+        # Mirror gui.recorder_service._MAX_NETWORK_RETRIES: consecutive
+        # transport failures tolerated on one CDN before rotating to the
+        # next candidate (or finishing). The counter is per-CDN and only a
+        # substantial segment resets it, never a single tiny chunk, so the
+        # reconnect backoff actually progresses.
+        max_network_retries = 5
         avc_config_changed = False
         # One normalizer (and one output file) for the whole recording:
         # rotating CDNs appends the next segment instead of truncating the
@@ -505,6 +523,13 @@ class TikTokRecorder:
             buffer = bytearray()
             bytes_before = session_bytes_written
             network_retries = 0
+            consecutive_unknown_checks = 0
+            retry_cap_hit = False
+            # Set when an iteration ends without an in-loop duration check
+            # (chunkless error or unknown live check) so the next iteration
+            # checks duration at the top instead of skipping it forever.
+            # Chunkful iterations already checked duration inline.
+            duration_check_pending = False
 
             logger.info("[PRESS CTRL + C ONCE TO STOP]")
             Path(output).parent.mkdir(parents=True, exist_ok=True)
@@ -512,8 +537,23 @@ class TikTokRecorder:
                 stop_recording = False
                 stream_ended = False
                 write_failed = False
+                attempt_bytes_before = session_bytes_written
+                chunk_checked_duration = False
                 while not stop_recording:
                     try:
+                        if duration_check_pending and self.duration and (
+                            time.time() - start_time >= self.duration
+                        ):
+                            stop_recording = True
+                            break
+                        duration_check_pending = False
+                        chunk_checked_duration = False
+                        # Per-attempt baseline: a clean EOF is judged on what
+                        # THIS download delivered, not on the CDN/session
+                        # cumulative total (which can never fall below the
+                        # threshold again after one substantial segment).
+                        attempt_bytes_before = session_bytes_written
+                        stream_ended = False
                         # Keep the username: restricted rooms can be confirmed
                         # live only through the /@user/live fallback. UNKNOWN
                         # checks retry; only verified offline breaks.
@@ -526,16 +566,27 @@ class TikTokRecorder:
                             check_unknown = True
                             check_result = None
                             logger.warning(f"Live check unknown, retrying: {check_error}")
-                        if check_unknown:
+                        check_result = check_result or (False, {}, [])
+                        if check_unknown or check_result[0] is None:
+                            # UNKNOWN (transient error or explicit None):
+                            # bounded retries with a pause, like the GUI
+                            # stall checks, instead of spinning forever (the
+                            # None case previously had no sleep at all).
+                            consecutive_unknown_checks += 1
+                            if consecutive_unknown_checks >= max_network_retries:
+                                logger.warning(
+                                    "Live check stayed unknown — "
+                                    "trying another stream…"
+                                )
+                                break
+                            duration_check_pending = True
                             try:
                                 time.sleep(2)
                             except KeyboardInterrupt:
                                 logger.info("Recording stopped by user.")
                                 stop_recording = True
                             continue
-                        check_result = check_result or (False, {}, [])
-                        if check_result[0] is None:
-                            continue
+                        consecutive_unknown_checks = 0
                         if not check_result[0]:
                             logger.info("User is no longer live. Stopping recording.")
                             break
@@ -551,7 +602,13 @@ class TikTokRecorder:
                             fixed = normalizer.feed(chunk)
                             buffer.extend(fixed)
                             session_bytes_written += len(fixed)
-                            if chunk:
+                            if (
+                                session_bytes_written - attempt_bytes_before
+                                >= min_stream_bytes
+                            ):
+                                # Only a substantial segment proves this CDN
+                                # healthy again; resetting on any tiny chunk
+                                # would keep the backoff at zero forever.
                                 network_retries = 0
                             if len(buffer) >= buffer_size:
                                 try:
@@ -562,13 +619,22 @@ class TikTokRecorder:
                                     raise
 
                             elapsed_time = time.time() - start_time
+                            chunk_checked_duration = True
                             if self.duration and elapsed_time >= self.duration:
                                 stop_recording = True
                                 break
                         else:
                             stream_ended = True
 
-                        if stream_ended and session_bytes_written - bytes_before < min_stream_bytes:
+                        # Per-attempt, not per-CDN: after one substantial
+                        # download the cumulative session total can never be
+                        # < min_stream_bytes again, which previously made a
+                        # later chunkless EOF re-download the same URL forever.
+                        if (
+                            stream_ended
+                            and session_bytes_written - attempt_bytes_before
+                            < min_stream_bytes
+                        ):
                             break
 
                     except ConnectionError:
@@ -577,6 +643,7 @@ class TikTokRecorder:
                         # Without a backoff the retry loop spins as fast as the
                         # CPU allows and hammers the CDN.
                         network_retries += 1
+                        duration_check_pending = not chunk_checked_duration
                         try:
                             fresh_result = api.resolve_stream(room_id, user=user)
                             fresh_urls = _extract_stream_urls(fresh_result[2], flv_only=True) if fresh_result[0] else []
@@ -585,6 +652,13 @@ class TikTokRecorder:
                                 live_url = _pick_fresh_url(live_url, fresh_urls)
                         except Exception:
                             pass
+                        if network_retries >= max_network_retries:
+                            logger.warning(
+                                f"Connection closed {network_retries} times — "
+                                "trying another stream…"
+                            )
+                            retry_cap_hit = True
+                            break
                         if self.mode == Mode.AUTOMATIC:
                             logger.error(Error.CONNECTION_CLOSED_AUTOMATIC)
                             sleep_for = TimeOut.CONNECTION_CLOSED * TimeOut.ONE_MINUTE
@@ -599,6 +673,7 @@ class TikTokRecorder:
 
                     except (RequestException, HTTPException) as ex:
                         network_retries += 1
+                        duration_check_pending = not chunk_checked_duration
                         logger.warning(f"Network hiccup, retrying: {ex}")
                         try:
                             fresh_result = api.resolve_stream(room_id, user=user)
@@ -608,6 +683,13 @@ class TikTokRecorder:
                                 live_url = _pick_fresh_url(live_url, fresh_urls)
                         except Exception:
                             pass
+                        if network_retries >= max_network_retries:
+                            logger.warning(
+                                f"Network hiccup {network_retries} times — "
+                                "trying another stream…"
+                            )
+                            retry_cap_hit = True
+                            break
                         try:
                             time.sleep(_reconnect_delay(network_retries))
                         except KeyboardInterrupt:
@@ -650,6 +732,13 @@ class TikTokRecorder:
             if stop_recording:
                 break
 
+            if retry_cap_hit:
+                # This CDN exhausted its transport retry budget. Rotate to
+                # the next candidate like the GUI recorder (its segment is
+                # appended to the same capture); after the last candidate
+                # the for-else block below saves what was captured.
+                continue
+
             avc_config_changed = avc_config_changed or normalizer.avc_config_changed
             cdn_bytes_written = session_bytes_written - bytes_before
             if cdn_bytes_written >= min_stream_bytes:
@@ -672,11 +761,19 @@ class TikTokRecorder:
                 raise LiveNotFound(TikTokError.RETRIEVE_LIVE_URL)
 
         logger.info(f"Recording finished: {Path(output).resolve()}\n")
-        VideoManagement.convert_flv_to_mp4(
+        converted = VideoManagement.convert_flv_to_mp4(
             output, self.bitrate, self.ffmpeg_path,
             force_reencode=avc_config_changed,
         )
-        if self.use_telegram:
+        if not converted:
+            # convert_flv_to_mp4 already preserved the raw capture under an
+            # honest .flv name; do not upload (or claim) an MP4 that was
+            # never produced.
+            logger.warning(
+                "Conversion to MP4 did not complete; "
+                "raw recording preserved as FLV (see conversion log above)."
+            )
+        if self.use_telegram and converted:
             final = _renamed(output, ".mp4")
             if Path(final).exists():
                 try:

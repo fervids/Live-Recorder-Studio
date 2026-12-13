@@ -172,7 +172,9 @@ def cookie_gate_needed() -> bool:
         return True
     with STATE.lock:
         accounts = list(STATE.accounts.values())
-    return any(not a.get("cookie_profile") for a in accounts)
+    # Profile indices are ints >= 0, so 0 is assigned; only a missing key
+    # or an explicit None means unassigned (mirrors state.py's check).
+    return any(a.get("cookie_profile") is None for a in accounts)
 
 
 def ack_cookie_gate() -> None:
@@ -1274,6 +1276,14 @@ class Handler(BaseHTTPRequestHandler):
                     _unregister_stream(path, self.connection)
         except (BrokenPipeError, ConnectionAbortedError, ConnectionResetError, OSError):
             self.close_connection = True
+        finally:
+            # Streaming disabled the timeout (a paused player must not lose
+            # its place); restore it so a keep-alive connection cannot be
+            # held open forever after this response.
+            try:
+                self.connection.settimeout(getattr(self, "timeout", REQUEST_TIMEOUT_S))
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ HEAD
     def do_HEAD(self):

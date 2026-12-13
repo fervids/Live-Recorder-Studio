@@ -103,7 +103,7 @@ class CookieSetupUiTests(unittest.TestCase):
         server = (Path(ROOT) / "src" / "gui" / "webapp" / "server.py").read_text(encoding="utf-8")
         self.assertIn('if STATE.settings.get("cookie_gate_ack") is True:', server)
         self.assertIn("if not profiles:\n        return True", server)
-        self.assertIn('return any(not a.get("cookie_profile") for a in accounts)', server)
+        self.assertIn('return any(a.get("cookie_profile") is None for a in accounts)', server)
 
     def test_step_number_css_does_not_style_inline_bold_text(self):
         self.assertIn(".cookie-steps > div > b {", self.css)
@@ -111,7 +111,18 @@ class CookieSetupUiTests(unittest.TestCase):
 
     def test_banner_tracks_profiles_and_account_assignment(self):
         self.assertIn("state.cookieProfiles = data.profiles || []", self.js)
-        self.assertIn("accounts.some((a) => !a.cookie_profile)", self.js)
+        # Profile index 0 is assigned: the unassigned test must be a
+        # null/undefined check, never a falsiness check on cookie_profile.
+        self.assertNotIn("!a.cookie_profile", self.js)
+        self.assertTrue(any(
+            form in self.js
+            for form in (
+                "a.cookie_profile == null",
+                "a.cookie_profile === null",
+                "a.cookie_profile === undefined",
+                "a.cookie_profile == undefined",
+            )
+        ))
         self.assertIn("applyCookieWarning();", self.js)
 
     def test_server_exposes_bootstrap_data_needed_for_warning(self):

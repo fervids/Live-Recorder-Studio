@@ -619,6 +619,13 @@ def _wait_for_ui_exit(proc: subprocess.Popen | None, grace_s: float = 20.0) -> N
 
 def _open_browser_window(url: str) -> tuple[bool, subprocess.Popen | None, Path | None]:
     """Automatic fallback: open an Edge/Chrome app window and wait on it."""
+    # The native-failure path stops the tray through its Quit callback,
+    # which sets _quitting for that (failed) window's teardown. That flag
+    # must not leak into the fallback: _wait_for_ui_exit would terminate
+    # the browser spawned below immediately. A user-initiated tray Quit
+    # only exists for a native window, so clearing it here is safe.
+    global _quitting
+    _quitting = False
     proc: subprocess.Popen | None = None
     profile: Path | None = None
     opened = False

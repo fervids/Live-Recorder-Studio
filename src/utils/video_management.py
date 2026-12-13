@@ -48,6 +48,42 @@ class VideoManagement:
         # predate this run. No temporary outputs are created by this helper.
 
     @staticmethod
+    def _preserve_as_flv(source: str) -> str | None:
+        """Rename raw FLV bytes to an honest `.flv` name after a failed run.
+
+        The capture file is named ``*_flv.mp4`` while recording; leaving it
+        there after a failed conversion makes recordings browsers (which glob
+        ``*.mp4``) list raw FLV as a finished MP4. Uniquify instead of
+        overwriting an existing ``.flv`` so footage is never deleted.
+        Returns the preserved path, or None when there was nothing to rename
+        (missing source, or a rename that the OS refused).
+        """
+        src = Path(source)
+        if src.name.endswith(".flv"):
+            return str(src)
+        try:
+            if not os.path.lexists(src):
+                return None
+        except OSError:
+            return None
+        target = Path(_renamed(str(src), ".flv"))
+        candidate = target
+        suffix = 0
+        while os.path.lexists(candidate):
+            suffix += 1
+            candidate = target.with_name(f"{target.stem}_{suffix}.flv")
+        try:
+            os.rename(src, candidate)
+        except OSError as rename_error:
+            logger.error(
+                f"Could not rename raw recording {src} to {candidate}: "
+                f"{rename_error}; keeping the source recording as-is."
+            )
+            return None
+        logger.info(f"Raw recording preserved as FLV: {candidate}")
+        return str(candidate)
+
+    @staticmethod
     def wait_for_file_release(file: str | Path, timeout: int = 10) -> bool:
         """
         Wait until the file is released (not locked anymore) or timeout is reached.
@@ -74,13 +110,18 @@ class VideoManagement:
         bitrate: str | None = None,
         ffmpeg_path: str | None = None,
         force_reencode: bool = False,
-    ) -> None:
+    ) -> bool:
         """
         Convert the video from flv format to mp4 format with a bounded ffmpeg run.
 
         ``force_reencode`` is needed when a reconnect changed the H.264 decoder
         configuration: MP4 stores SPS/PPS once, so -c copy would keep the old
         config and every later frame would be undecodable.
+
+        Returns True only when a usable MP4 was produced. On every failure
+        path the raw source is preserved under an honest ``.flv`` name (never
+        deleted, never left masquerading as ``*_flv.mp4``) and False is
+        returned; existing callers that ignore the result are unaffected.
         """
         file = str(file)
         output_file = _renamed(file, ".mp4")
@@ -92,13 +133,17 @@ class VideoManagement:
                 f"Refusing to overwrite existing MP4 output at {output_file}; "
                 "source recording was kept."
             )
-            return
+            # The pre-existing MP4 is not ours to discard; only the raw
+            # source's (dishonest) name changes.
+            VideoManagement._preserve_as_flv(file)
+            return False
 
         if not VideoManagement.wait_for_file_release(file):
             logger.error(
                 f"File {file} is still locked after waiting. Skipping conversion."
             )
-            return
+            VideoManagement._preserve_as_flv(file)
+            return False
 
         try:
             output_args = {
@@ -138,7 +183,8 @@ class VideoManagement:
             logger.error(
                 f"ffmpeg conversion timed out after {_FFMPEG_TIMEOUT_S}s: {file}"
             )
-            return
+            VideoManagement._preserve_as_flv(file)
+            return False
         except subprocess.CalledProcessError as e:
             VideoManagement._discard_partial(
                 output_file, file, output_preexisting=output_preexisting
@@ -149,13 +195,15 @@ class VideoManagement:
                 else str(e.stderr or e)
             )
             logger.error(f"ffmpeg conversion failed: {stderr}")
-            return
+            VideoManagement._preserve_as_flv(file)
+            return False
         except Exception as e:
             VideoManagement._discard_partial(
                 output_file, file, output_preexisting=output_preexisting
             )
             logger.error(f"ffmpeg conversion failed: {e}")
-            return
+            VideoManagement._preserve_as_flv(file)
+            return False
 
         # Never delete the source unless ffmpeg produced a non-empty output.
         output_path = Path(output_file)
@@ -167,7 +215,8 @@ class VideoManagement:
                 f"ffmpeg produced no usable MP4 at {output_file}; "
                 f"keeping the source recording {file}."
             )
-            return
+            VideoManagement._preserve_as_flv(file)
+            return False
 
         try:
             os.remove(file)
@@ -188,3 +237,4 @@ class VideoManagement:
                         f"{file}; removal={unlink_error}; rename={rename_error}; partial={partial_error}"
                     )
         logger.info(f"Finished converting {output_path.resolve()}\n")
+        return True

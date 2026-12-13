@@ -29,7 +29,7 @@ from utils.no_window import kwargs as _no_window_kwargs
 from gui.recorder_service import RecordingJob
 from utils.notifier import notify_async
 from utils.encoder import resolve_encoder, encoder_args
-from utils.ffmpeg import is_ffmpeg_available, resolve_ffmpeg
+from utils.ffmpeg import is_ffmpeg_available, resolve_ffmpeg, resolve_ffprobe
 from utils.request_metrics import bump
 from gui.webapp.storage import (
     CURRENT_SCHEMA_VERSION,
@@ -872,14 +872,67 @@ def invalidate_cookie_cache():
         _COOKIE_CACHE_DATA = []
 
 
+def _cookie_source_files() -> list[Path]:
+    """Base file first, then ``cookies-*.json`` profiles in creation order.
+
+    Ordering the extra files by (mtime, name) appends a newly added
+    profile last, so its filename slug can never renumber accounts that
+    point at earlier profiles.  Residual: on a copied profiles directory
+    the order reflects whatever mtimes the copy preserved.
+    """
+    try:
+        extras = [
+            p for p in COOKIES_PATH.parent.glob("cookies-*.json") if p.is_file()
+        ]
+    except OSError:
+        extras = []
+
+    def _order(path: Path):
+        try:
+            return (path.stat().st_mtime_ns, path.name)
+        except OSError:
+            return (0, path.name)
+
+    extras.sort(key=_order)
+    return [COOKIES_PATH, *extras]
+
+
+def _profile_list_position(index: int) -> int | None:
+    """Position of profile *index* inside its source file's JSON list.
+
+    ``None`` when the source holds a single profile (not a list) or the
+    index does not resolve.  Mirrors ``read_cookie_profiles`` expansion so
+    the position counts only entries that became profiles.
+    """
+    try:
+        index = int(index)
+    except (TypeError, ValueError):
+        return None
+    seen = 0
+    for _path, value in _read_cookie_sources():
+        if isinstance(value, dict) and isinstance(value.get("cookies"), dict):
+            entries = [value]
+        elif isinstance(value, list):
+            entries = value
+        else:
+            entries = [{"cookies": value}]
+        for pos, entry in enumerate(entries):
+            if not isinstance(entry, dict):
+                continue
+            cookies = entry.get("cookies", entry)
+            if not isinstance(cookies, dict) or not cookies:
+                continue
+            if seen == index:
+                return pos if isinstance(value, list) else None
+            seen += 1
+    return None
+
+
 def _read_cookie_sources() -> list[tuple[Path, dict]]:
     """Read cookie files, caching by mtime/size so checks don't hit the disk."""
     global _COOKIE_CACHE, _COOKIE_CACHE_DATA
     with _COOKIE_CACHE_LOCK:
-        files = [COOKIES_PATH]
-        files.extend(
-            p for p in sorted(COOKIES_PATH.parent.glob("cookies-*.json")) if p.is_file()
-        )
+        files = _cookie_source_files()
         signature = []
         for path in files:
             try:
@@ -1002,13 +1055,21 @@ def _resolve_profile_source(index) -> tuple[int, Path, dict] | None:
     return index, Path(profile["source"]), profile
 
 
-def _profile_still_at(index: int, source: Path) -> bool:
-    """Guard against an index shifting to a different file mid-operation."""
+def _profile_still_at(
+    index: int, source: Path, raw_pos: int | None = None
+) -> bool:
+    """Guard against an index shifting to a different file mid-operation.
+
+    For a list source file, ``raw_pos`` also pins the entry within the
+    list, since several profiles can share one source path.
+    """
     profiles = read_cookie_profiles()
-    return (
+    if not (
         0 <= index < len(profiles)
         and Path(profiles[index]["source"]).resolve() == source.resolve()
-    )
+    ):
+        return False
+    return raw_pos is None or _profile_list_position(index) == raw_pos
 
 
 def add_cookie_profile(name: str, cookies: dict) -> list[dict] | None:
@@ -1019,6 +1080,22 @@ def add_cookie_profile(name: str, cookies: dict) -> list[dict] | None:
         _atomic_write_json(
             path, {"name": str(name or path.stem)[:80], "cookies": cookies}
         )
+        # New profiles must sort last (mtime order), even when another
+        # file has an equal or future mtime: bump ours past the newest.
+        try:
+            newest = 0
+            for other in _cookie_source_files():
+                if other.resolve() == path.resolve():
+                    continue
+                try:
+                    newest = max(newest, other.stat().st_mtime_ns)
+                except OSError:
+                    continue
+            current = path.stat()
+            if newest and current.st_mtime_ns <= newest:
+                os.utime(path, ns=(current.st_atime_ns, newest + 1))
+        except OSError:
+            pass
         invalidate_cookie_cache()
         return cookie_profiles_public()
 
@@ -1029,12 +1106,38 @@ def update_cookie_profile(index: int, data: dict) -> list[dict] | None:
         if resolved is None:
             return None
         index, path, profile = resolved
+        list_pos = _profile_list_position(index)
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except Exception:
             raw = {}
         if isinstance(raw, list):
-            raw = {"name": profile["name"], "cookies": profile["cookies"]}
+            # One list file holds several profiles: replace only the
+            # targeted entry and write the full list back.
+            if list_pos is None or not 0 <= list_pos < len(raw):
+                return None
+            entry = raw[list_pos]
+            if not isinstance(entry, dict) or "cookies" not in entry:
+                entry = {
+                    "name": profile["name"],
+                    "cookies": entry if isinstance(entry, dict) else profile["cookies"],
+                }
+            else:
+                entry = dict(entry)
+            if "name" in data:
+                entry["name"] = str(data["name"])[:80]
+            if "device_id" in data:
+                entry["device_id"] = str(data["device_id"])[:80]
+            if "cookies" in data:
+                if not isinstance(data["cookies"], dict) or not data["cookies"]:
+                    raise ValueError("cookies must be a non-empty object")
+                entry["cookies"] = data["cookies"]
+            raw[list_pos] = entry
+            if not _profile_still_at(index, path, list_pos):
+                return None  # another edit shifted the entry; do not touch a wrong one
+            _atomic_write_json(path, raw)
+            invalidate_cookie_cache()
+            return cookie_profiles_public()
         if not isinstance(raw, dict):
             raw = {}
         if "cookies" not in raw:
@@ -1060,9 +1163,25 @@ def delete_cookie_profile(index: int) -> list[dict] | None:
         if resolved is None:
             return None
         index, path, _profile = resolved
-        if not _profile_still_at(index, path):
+        list_pos = _profile_list_position(index)
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            raw = {}
+        is_list = isinstance(raw, list)
+        if is_list and (list_pos is None or not 0 <= list_pos < len(raw)):
             return None
-        if path.resolve() == COOKIES_PATH.resolve():
+        if not _profile_still_at(index, path, list_pos if is_list else None):
+            return None
+        if is_list:
+            # Remove only the targeted entry; siblings in the same list
+            # file keep their profiles (and indices after it shift by 1).
+            remaining = raw[:list_pos] + raw[list_pos + 1:]
+            if remaining:
+                _atomic_write_json(path, remaining)
+            else:
+                _atomic_write_json(path, {"name": "cookie-1", "cookies": {}})
+        elif path.resolve() == COOKIES_PATH.resolve():
             # Keep the base file but clear its secrets instead of deleting it.
             _atomic_write_json(
                 path, {"name": "cookie-1", "cookies": {}}
@@ -1072,6 +1191,8 @@ def delete_cookie_profile(index: int) -> list[dict] | None:
         invalidate_cookie_cache()
         app = globals().get("STATE")
         if app is not None:
+            # Exactly one profile was removed: accounts pointing at it go
+            # to profile 0 (existing policy), later ones shift down by 1.
             with app.lock:
                 for acc in app.accounts.values():
                     current = acc.get("cookie_profile")
@@ -2370,9 +2491,14 @@ class AppState:
                 if self.accounts.get(key) is not acc:
                     return self.public_account(key) if key in self.accounts else None
                 was_live = bool(acc.get("live"))
+                # An unknown/blocked check is not evidence of offline: keep
+                # showing the previous live state until an affirmative
+                # offline result arrives.
+                unknown = bool(getattr(info, "is_unknown", False))
+                effective_live = bool(info.is_live) or (unknown and was_live)
                 acc.update(
                     {
-                        "live": bool(info.is_live),
+                        "live": effective_live,
                         "viewers": info.viewers or 0,
                         "likes": info.likes or 0,
                         "title": info.title or "",
@@ -2400,12 +2526,15 @@ class AppState:
                     acc["username"] = resolved_name
                 if info.room_id:
                     acc["_room_resolved_at"] = time.time()
-                if not info.is_live:
+                if not info.is_live and not unknown:
                     # a new live session may be recorded again by auto-record
                     self._manual_stop.discard(key)
-                self._sample(key, info.viewers or 0, info.is_live)
+                if not unknown:
+                    self._sample(key, info.viewers or 0, info.is_live)
                 if info.is_live:
                     acc["_offline_streak"] = 0
+                elif unknown:
+                    pass  # streak unchanged: outcome unknown, not offline
                 else:
                     acc["_offline_streak"] = int(acc.get("_offline_streak") or 0) + 1
 
@@ -2430,9 +2559,15 @@ class AppState:
                     and not was_live
                     and self.settings.get("notify_all_live")
                 )
-            state_word = "LIVE" if info.is_live else "offline"
+            state_word = (
+                "LIVE" if info.is_live
+                else "unknown" if getattr(info, "is_unknown", False)
+                else "offline"
+            )
             self.log(
-                "success" if info.is_live else "info",
+                "success" if info.is_live
+                else "error" if getattr(info, "is_unknown", False)
+                else "info",
                 f"@{acc['username']} is {state_word}"
                 + (f" · {info.viewers:,} watching" if info.is_live else ""),
             )
@@ -3181,7 +3316,9 @@ class AppState:
             return result  # being deleted; do not spawn ffprobe against it
         app = globals().get("STATE")
         ffmpeg = str(app.settings.get("ffmpeg_path") or "ffmpeg") if app is not None else "ffmpeg"
-        probe = ffmpeg if "ffprobe" in Path(ffmpeg).name.lower() else "ffprobe"
+        probe = resolve_ffprobe(ffmpeg)
+        if not probe:
+            return result  # unresolvable: keep the zero/fps-30 defaults
         try:
             proc = subprocess.run(
                 [
