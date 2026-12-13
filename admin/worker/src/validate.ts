@@ -121,6 +121,16 @@ export const SNAPSHOT_NUMERIC_BOUNDS: Record<string, [number, number]> = {
   checks_skipped_total: [0, 10000000],
   rate_limit_hits_total: [0, 10000000],
   p95_latency_ms: [0, 3600000],
+  cpu_logical_cores: [0, 1024],
+  cpu_physical_cores: [0, 1024],
+  ram_total_gb: [0, 1048576],
+  ram_available_gb: [0, 1048576],
+  ram_used_pct: [0, 100],
+  gpu_count: [0, 16],
+  gpu_vram_mb: [0, 1048576],
+  output_total_gb: [0, 1048576],
+  system_uptime_sec: [0, 1000000000],
+  tz_offset_minutes: [-840, 840],
 };
 export const SNAPSHOT_ENUM_FIELDS = new Set([
   "encoder_setting",
@@ -131,7 +141,11 @@ export const SNAPSHOT_ENUM_FIELDS = new Set([
   "python_version",
   "locale_primary",
 ]);
+/** Short hardware model names (CPU/GPU). Mirrors telemetry.py exactly. */
+export const SNAPSHOT_TEXT_FIELDS = new Set(["cpu_model", "gpu_model"]);
 const SNAPSHOT_TOKEN_RE = /^[a-z0-9_-]{1,32}$/;
+const SNAPSHOT_TEXT_RE = /^[A-Za-z0-9][A-Za-z0-9 ()+.,-]{0,63}$/;
+const SNAPSHOT_OS_VERSION_RE = /^[0-9][0-9.]{0,19}$/;
 const SNAPSHOT_VERSION_RE = /^[0-9][0-9.]{0,15}$/;
 const SNAPSHOT_LOCALE_RE = /^[a-z]{2,3}$/;
 
@@ -155,7 +169,7 @@ export function validateSnapshot(
   }
   const obj = raw as Record<string, unknown>;
   const keys = Object.keys(obj);
-  if (keys.length > 40) return { ok: false, error: "snapshot has too many fields" };
+  if (keys.length > 64) return { ok: false, error: "snapshot has too many fields" };
   const clean: SnapshotMap = {};
   for (const key of keys) {
     const value = obj[key];
@@ -176,6 +190,21 @@ export function validateSnapshot(
     if (bounds) {
       if (typeof value !== "number" || !Number.isFinite(value) || value < bounds[0] || value > bounds[1]) {
         return { ok: false, error: `snapshot.${key} out of range` };
+      }
+      clean[key] = value;
+      continue;
+    }
+    if (SNAPSHOT_TEXT_FIELDS.has(key)) {
+      if (typeof value !== "string") return { ok: false, error: `snapshot.${key} must be a string` };
+      if (value !== value.trim() || !SNAPSHOT_TEXT_RE.test(value)) {
+        return { ok: false, error: `snapshot.${key} is malformed` };
+      }
+      clean[key] = value;
+      continue;
+    }
+    if (key === "os_version") {
+      if (typeof value !== "string" || !SNAPSHOT_OS_VERSION_RE.test(value)) {
+        return { ok: false, error: "snapshot.os_version is malformed" };
       }
       clean[key] = value;
       continue;
@@ -340,6 +369,9 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
       cdn_count: numbers.cdn_count ?? null,
       username,
       snapshot: snapshotResult.snapshot,
+      // Filled in by the request handler from the connection, never the body.
+      client_ip: null,
+      ip_country: null,
     },
   };
 }

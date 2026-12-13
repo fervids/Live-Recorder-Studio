@@ -283,6 +283,130 @@ describe("admin auth and endpoints", () => {
     expect(insights.top_creators.map((c) => c.username)).toContain("carol");
   });
 
+  it("installations expose last public IP, country and hardware snapshot (admin only)", async () => {
+    const { env, deps } = setup();
+    const snap = {
+      cpu_model: "Intel Core i7-12700K",
+      gpu_model: "NVIDIA GeForce RTX 4070",
+      cpu_logical_cores: 16,
+      ram_total_gb: 32,
+      ram_available_gb: 12.5,
+      ram_used_pct: 61,
+      gpu_count: 1,
+      gpu_vram_mb: 12288,
+      os_version: "10.0.22631",
+    };
+    const res = await handleRequest(
+      post(
+        "/api/telemetry",
+        { events: [event({ type: "heartbeat", snapshot: snap, ts: iso(NOW - 60) })] },
+        { "CF-Connecting-IP": "203.0.113.42", "CF-IPCountry": "DE" },
+      ),
+      env,
+      deps,
+    );
+    expect(res.status).toBe(200);
+
+    // A malformed connecting IP stores nothing; a valid IPv6 is kept.
+    await handleRequest(
+      post(
+        "/api/telemetry",
+        { events: [event({ install_id: INSTALL_B, type: "heartbeat", ts: iso(NOW - 30) })] },
+        { "CF-Connecting-IP": "999.999.1.1" },
+      ),
+      env,
+      deps,
+    );
+    const installC = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    await handleRequest(
+      post(
+        "/api/telemetry",
+        { events: [event({ install_id: installC, type: "heartbeat", ts: iso(NOW - 20) })] },
+        { "CF-Connecting-IP": "2001:0DB8:0000:0000:0000:0000:0000:0001", "CF-IPCountry": "NL" },
+      ),
+      env,
+      deps,
+    );
+
+    const installsRes = await handleRequest(adminGet("/api/admin/installations"), env, deps);
+    const installs = await installsRes.json() as {
+      installations: Array<{
+        install_id: string;
+        last_ip: string | null;
+        ip_country: string | null;
+        last_ip_at: number | null;
+        snapshot: Record<string, unknown> | null;
+      }>;
+    };
+    const byId = new Map(installs.installations.map((i) => [i.install_id, i]));
+    expect(byId.get(INSTALL_A)).toMatchObject({
+      last_ip: "203.0.113.42",
+      ip_country: "DE",
+      last_ip_at: NOW,
+    });
+    expect(byId.get(INSTALL_A)!.snapshot).toMatchObject({
+      cpu_model: "Intel Core i7-12700K",
+      gpu_model: "NVIDIA GeForce RTX 4070",
+      ram_total_gb: 32,
+      cpu_logical_cores: 16,
+    });
+    expect(byId.get(INSTALL_B)!.last_ip).toBeNull();
+    expect(byId.get(installC)).toMatchObject({
+      last_ip: "2001:0db8:0000:0000:0000:0000:0000:0001",
+      ip_country: "NL",
+    });
+
+    // The raw IP must not leak into non-installations admin payloads.
+    for (const path of ["/api/admin/overview", "/api/admin/feed?limit=5", "/api/admin/insights"]) {
+      const text = await (await handleRequest(adminGet(path), env, deps)).text();
+      expect(text).not.toContain("203.0.113.42");
+    }
+
+    // Hardware text fields join the fleet distributions.
+    const insights = await (await handleRequest(adminGet("/api/admin/insights"), env, deps)).json() as {
+      distributions: Record<string, { value: string; installs: number }[]>;
+      averages: Record<string, number | null>;
+    };
+    expect(insights.distributions.cpu_model).toEqual([
+      expect.objectContaining({ value: "Intel Core i7-12700K", installs: 1 }),
+    ]);
+    expect(insights.distributions.gpu_model).toEqual([
+      expect.objectContaining({ value: "NVIDIA GeForce RTX 4070", installs: 1 }),
+    ]);
+    expect(insights.averages.ram_total_gb).toBeCloseTo(32);
+    expect(insights.averages.cpu_logical_cores).toBeCloseTo(16);
+  });
+
+  it("forget erases the stored IP and hardware snapshot with the installation", async () => {
+    const { env, deps } = setup();
+    await handleRequest(
+      post(
+        "/api/telemetry",
+        {
+          events: [
+            event({
+              type: "heartbeat",
+              snapshot: { cpu_model: "Intel Core i7-12700K", ram_total_gb: 32 },
+              ts: iso(NOW - 60),
+            }),
+          ],
+        },
+        { "CF-Connecting-IP": "203.0.113.42", "CF-IPCountry": "DE" },
+      ),
+      env,
+      deps,
+    );
+    const res = await handleRequest(post("/api/telemetry/forget", { install_id: INSTALL_A }), env, deps);
+    expect(res.status).toBe(200);
+    const installs = await (await handleRequest(adminGet("/api/admin/installations"), env, deps)).json() as {
+      total: number;
+      installations: unknown[];
+    };
+    expect(installs.total).toBe(0);
+    expect(JSON.stringify(installs)).not.toContain("203.0.113.42");
+    expect(JSON.stringify(installs)).not.toContain("Intel Core");
+  });
+
   it("serves public health without leaking admin data", async () => {
     const { env, deps } = setup();
     const res = await handleRequest(new Request("http://worker.test/api/health"), env, deps);

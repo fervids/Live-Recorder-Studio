@@ -62,6 +62,10 @@ export interface FeedItem {
   recording_seconds: number | null;
 }
 
+export interface InstallationSnapshot {
+  [key: string]: number | string | string[] | undefined;
+}
+
 export interface Installation {
   install_id: string;
   install_short: string;
@@ -78,6 +82,13 @@ export interface Installation {
   recording_seconds_total: number;
   errors: number;
   account_count_last: number | null;
+  /** Last public IP/country the collector saw (admin-only). */
+  last_ip: string | null;
+  ip_country: string | null;
+  last_ip_at: number | null;
+  snapshot_at: number | null;
+  /** Latest heartbeat snapshot: hardware, settings, aggregate counters. */
+  snapshot: InstallationSnapshot | null;
 }
 
 export interface HealthDiag {

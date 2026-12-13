@@ -7,9 +7,11 @@ Each event is built field-by-field from an allowlist in this module:
     event_id, install_id, session_id, type, ts, app_version, os, arch
     duration_sec, recording_seconds, file_size_mb, automatic (0/1),
     concurrent_recordings, account_count, error_kind, error_stage,
-    error_detail, cdn_index/cdn_count, plus an optional snapshot of aggregate counters
-    and categorical settings (see SNAPSHOT_* allowlists below) on
-    heartbeats — still numbers/enums only, never free text or paths
+    error_detail, cdn_index/cdn_count, plus an optional snapshot of aggregate counters,
+    categorical settings and coarse hardware info (CPU model/cores, RAM
+    total/available, GPU model/VRAM, OS version, uptime, timezone offset —
+    see SNAPSHOT_* allowlists below) on
+    heartbeats — numbers/short tokens only, never paths or free text
 
 ``install_id`` is a random UUID generated once and stored in
 ``telemetry_state.json`` next to the other per-user app data. ``session_id``
@@ -20,11 +22,19 @@ HTTP/OS/curl error numbers, fixed phrase codes) — never the raw message,
 because messages can contain usernames, URLs or file paths.
 
 Collected: TikTok usernames of tracked creators (public handles only, sent
-so the dashboard can show per-creator recording activity) — clear from the
-Settings disclosure. Never collected: TikTok credentials or cookies,
-stream or profile URLs, room IDs, recording filenames or paths, account
-notes/tags, IP-based identity (the server hashes IPs transiently for rate
-limiting only), or any recording content.
+so the dashboard can show per-creator recording activity), and coarse
+hardware info (CPU/GPU model names, core counts, RAM totals, GPU VRAM,
+OS version/build, system uptime, timezone offset) so the admin dashboard
+can tell a weak test machine from a software bug — clear from the
+Settings disclosure. The client never sends an IP address; the collector
+*server* sees the connecting public IP (that is how HTTPS reaches it) and
+stores the last-seen public IP + country code on the installation row,
+visible only in the authenticated admin dashboard and erased by the same
+forget/opt-out request as everything else (rate-limit counters separately
+keep only a salted hash, transiently). Never collected: TikTok credentials
+or cookies, stream or profile URLs, room IDs, recording filenames or
+paths, account notes/tags, hostname, OS account name, local/LAN IP or MAC
+address, or any recording content.
 
 Safety properties
 -----------------
@@ -50,6 +60,7 @@ import logging
 import os
 import platform
 import re
+import subprocess
 import threading
 import time
 import urllib.error
@@ -65,8 +76,10 @@ __all__ = [
     "ERROR_KINDS",
     "ERROR_STAGES",
     "EVENT_TYPES",
+    "SNAPSHOT_TEXT_FIELDS",
     "TelemetryClient",
     "classify_error",
+    "collect_system_info",
     "default_endpoint",
     "env_disabled",
 ]
@@ -169,6 +182,18 @@ SNAPSHOT_NUMERIC_FIELDS = {
     "checks_skipped_total": (0.0, 10000000.0),
     "rate_limit_hits_total": (0.0, 10000000.0),
     "p95_latency_ms": (0.0, 3600000.0),
+    # Coarse hardware (collect_system_info below). Static fields are probed
+    # once per launch; RAM available / uptime are refreshed per heartbeat.
+    "cpu_logical_cores": (0.0, 1024.0),
+    "cpu_physical_cores": (0.0, 1024.0),
+    "ram_total_gb": (0.0, 1048576.0),
+    "ram_available_gb": (0.0, 1048576.0),
+    "ram_used_pct": (0.0, 100.0),
+    "gpu_count": (0.0, 16.0),
+    "gpu_vram_mb": (0.0, 1048576.0),
+    "output_total_gb": (0.0, 1048576.0),
+    "system_uptime_sec": (0.0, 1000000000.0),
+    "tz_offset_minutes": (-840.0, 840.0),
 }
 SNAPSHOT_ENUM_FIELDS = {
     "encoder_setting",
@@ -179,6 +204,13 @@ SNAPSHOT_ENUM_FIELDS = {
     "python_version",
     "locale_primary",
 }
+# Short human-readable hardware names (CPU/GPU model). These are the only
+# free-ish text snapshot fields: _clean_hardware_text() strips them to a
+# strict character set (no paths, separators, '@' or ':'), and the Worker
+# re-validates with the same regex before storage.
+SNAPSHOT_TEXT_FIELDS = {"cpu_model", "gpu_model"}
+_SNAPSHOT_TEXT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ()+.,-]{0,63}$")
+_SNAPSHOT_OS_VERSION_RE = re.compile(r"^[0-9][0-9.]{0,19}$")
 USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _SNAPSHOT_TOKEN_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 _SNAPSHOT_VERSION_RE = re.compile(r"^[0-9][0-9.]{0,15}$")
@@ -366,6 +398,380 @@ def _finite_number(value, low: float, high: float) -> float | None:
     if number != number or number in (float("inf"), float("-inf")):
         return None
     return max(low, min(high, number))
+
+
+def _clean_hardware_text(value) -> str | None:
+    """Sanitize a CPU/GPU model string to the snapshot text allowlist.
+
+    Anything carrying path/URL/identity markers (``\\``, ``/``, ``@``, ``:``)
+    is rejected outright rather than scrubbed into a mangled lookalike, so a
+    caller mistake can never smuggle a username, path or hostname into a
+    hardware field. Trademark decorations ("(R)", "(TM)", ®/™) are dropped
+    so e.g. ``Intel(R) Core(TM) i7-12700K`` reads as ``Intel Core i7-12700K``.
+    """
+    text = str(value or "")
+    if any(marker in text for marker in ("\\", "/", "@", ":")):
+        return None
+    text = text.replace("®", "").replace("™", "").replace("©", "")
+    text = re.sub(r"\(\s*(?:r|tm|c)\s*\)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"[^A-Za-z0-9 ()+.,-]", "", text)
+    text = " ".join(text.split()).strip(" -.,")[:64].strip(" -.,")
+    return text if text and _SNAPSHOT_TEXT_RE.match(text) else None
+
+
+# --------------------------------------------------------------------------
+# Hardware snapshot collection (stdlib only, best-effort, never raises).
+#
+# Static facts (CPU/GPU model, core counts, OS version) are probed once per
+# process and cached — on macOS the GPU probe shells out to system_profiler,
+# which can take a couple of seconds. RAM available / uptime / timezone are
+# cheap reads and are refreshed on every heartbeat. Every probe is wrapped:
+# a missing tool or permission simply means the field is omitted.
+# --------------------------------------------------------------------------
+
+_SYSTEM_INFO_LOCK = threading.Lock()
+_SYSTEM_INFO_STATIC: dict | None = None
+
+_GB = 1024.0 ** 3
+
+
+def _run_probe(args, timeout: float = 2.0) -> str:
+    try:
+        try:
+            from utils.no_window import kwargs as _no_window_kwargs
+
+            extra = _no_window_kwargs()
+        except Exception:
+            extra = {}
+        proc = subprocess.run(
+            args, capture_output=True, text=True, timeout=timeout, **extra
+        )
+        return proc.stdout or "" if proc.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+def _read_text_file(path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
+def _cpu_logical_cores() -> int | None:
+    try:
+        count = len(os.sched_getaffinity(0))  # type: ignore[attr-defined]
+    except Exception:
+        try:
+            count = os.cpu_count()
+        except Exception:
+            count = None
+    return int(count) if count and 1 <= int(count) <= 1024 else None
+
+
+def _cpu_physical_cores(logical: int | None) -> int | None:
+    cores: int | None = None
+    try:
+        if os.name == "nt":
+            return None  # no cheap stdlib probe; logical count still sent
+        if platform.system() == "Darwin":
+            out = _run_probe(["sysctl", "-n", "hw.physicalcpu"])
+            cores = int(out.strip()) if out.strip().isdigit() else None
+        else:
+            by_package: dict[str, set[str]] = {}
+            package, core_id = "", ""
+            for line in _read_text_file("/proc/cpuinfo").splitlines():
+                if ":" not in line:
+                    continue
+                key, _, val = line.partition(":")
+                key, val = key.strip().lower(), val.strip()
+                if key == "physical id":
+                    package = val
+                elif key == "core id":
+                    core_id = val
+                    if package:
+                        by_package.setdefault(package, set()).add(core_id)
+            if by_package:
+                cores = sum(len(ids) for ids in by_package.values())
+    except Exception:
+        cores = None
+    if cores and 1 <= cores <= 1024 and (logical is None or cores <= logical):
+        return cores
+    return None
+
+
+def _cpu_model() -> str | None:
+    raw = ""
+    try:
+        if os.name == "nt":
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_LOCAL_MACHINE,
+                r"HARDWARE\DESCRIPTION\System\CentralProcessor\0",
+            ) as key:
+                raw = str(winreg.QueryValueEx(key, "ProcessorNameString")[0] or "")
+        elif platform.system() == "Darwin":
+            raw = _run_probe(["sysctl", "-n", "machdep.cpu.brand_string"]).strip()
+        else:
+            for line in _read_text_file("/proc/cpuinfo").splitlines():
+                if line.lower().startswith("model name") and ":" in line:
+                    raw = line.split(":", 1)[1].strip()
+                    break
+        if not raw:
+            raw = str(platform.processor() or "")
+    except Exception:
+        raw = ""
+    return _clean_hardware_text(raw)
+
+
+# Virtual-display adapters (remote-desktop / capture drivers) are not the
+# machine's GPU; reporting one as such would mislead the dashboard.
+_VIRTUAL_GPU_HINTS = (
+    "microsoft basic",
+    "microsoft remote",
+    "remote display",
+    "virtual display",
+    "idd",
+    "parsec",
+    "sunshine",
+    "gameviewer",
+    "todesk",
+    "anydesk",
+    "oray",
+    "vmware inc. svga",
+)
+
+
+def _gpu_info_windows() -> tuple[str | None, int, float | None]:
+    import winreg
+
+    class_key = (
+        r"SYSTEM\CurrentControlSet\Control\Class"
+        r"\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    )
+    models: list[str] = []
+    vram_mb: float | None = None
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, class_key) as base:
+        sub_count = winreg.QueryInfoKey(base)[0]
+        for index in range(min(int(sub_count), 16)):
+            try:
+                with winreg.OpenKey(base, f"{index:04d}") as adapter:
+                    name = _clean_hardware_text(
+                        str(winreg.QueryValueEx(adapter, "DriverDesc")[0] or "")
+                    )
+                    if not name or any(h in name.lower() for h in _VIRTUAL_GPU_HINTS):
+                        continue
+                    if name not in models:
+                        models.append(name)
+                    if vram_mb is None:
+                        for value_name in ("qwMemorySize", "MemorySize"):
+                            try:
+                                raw_vram = winreg.QueryValueEx(adapter, value_name)[0]
+                            except Exception:
+                                continue
+                            if isinstance(raw_vram, int) and raw_vram > 0:
+                                vram_mb = round(raw_vram / (1024 * 1024), 1)
+                                break
+            except Exception:
+                continue
+    return (models[0] if models else None), len(models), vram_mb
+
+
+def _gpu_info_linux() -> tuple[str | None, int, float | None]:
+    models: list[str] = []
+    out = _run_probe(["lspci", "-nn"])
+    for line in out.splitlines():
+        if not any(
+            marker in line
+            for marker in ("VGA compatible controller", "3D controller", "Display controller")
+        ):
+            continue
+        brackets = [b.strip() for b in re.findall(r"\[([^\]]+)\]", line)]
+        candidate = ""
+        for bracket in reversed(brackets):
+            if not re.fullmatch(r"[0-9a-fA-F]{4}", bracket):  # skip PCI class code
+                candidate = bracket
+                break
+        if not candidate and ": " in line:
+            candidate = line.split(": ", 1)[1].strip()
+        cleaned = _clean_hardware_text(candidate)
+        if cleaned and cleaned not in models and not any(
+            h in cleaned.lower() for h in _VIRTUAL_GPU_HINTS
+        ):
+            models.append(cleaned)
+    return (models[0] if models else None), len(models), None
+
+
+def _gpu_info_macos() -> tuple[str | None, int, float | None]:
+    models: list[str] = []
+    vram_mb: float | None = None
+    out = _run_probe(["system_profiler", "SPDisplaysDataType"], timeout=3.0)
+    for line in out.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Chipset Model:"):
+            cleaned = _clean_hardware_text(stripped.split(":", 1)[1])
+            if cleaned and not any(h in cleaned.lower() for h in _VIRTUAL_GPU_HINTS):
+                if cleaned not in models:
+                    models.append(cleaned)
+        elif vram_mb is None and stripped.startswith("VRAM (Total):"):
+            match = re.search(r"([\d.]+)\s*(GB|MB)", stripped)
+            if match:
+                amount = float(match.group(1))
+                vram_mb = round(amount * 1024 if match.group(2) == "GB" else amount, 1)
+    return (models[0] if models else None), len(models), vram_mb
+
+
+def _gpu_info() -> tuple[str | None, int, float | None]:
+    try:
+        if os.name == "nt":
+            return _gpu_info_windows()
+        if platform.system() == "Darwin":
+            return _gpu_info_macos()
+        return _gpu_info_linux()
+    except Exception:
+        return None, 0, None
+
+
+def _ram_bytes() -> tuple[int | None, int | None]:
+    """(total, available) physical RAM in bytes; either may be None."""
+    total: int | None = None
+    available: int | None = None
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class _MemStatus(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            status = _MemStatus()
+            status.dwLength = ctypes.sizeof(_MemStatus)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+                total = int(status.ullTotalPhys) or None
+                available = int(status.ullAvailPhys) or None
+            return total, available
+        if platform.system() == "Linux":
+            for line in _read_text_file("/proc/meminfo").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] in ("MemTotal:", "MemAvailable:"):
+                    value = int(parts[1]) * 1024  # meminfo reports KiB
+                    if parts[0] == "MemTotal:":
+                        total = value
+                    else:
+                        available = value
+            if total:
+                return total, available
+        # macOS and other Unix: sysconf page counts.
+        if hasattr(os, "sysconf"):
+            page_size = os.sysconf("SC_PAGESIZE")  # type: ignore[attr-defined]
+            total = os.sysconf("SC_PHYS_PAGES") * page_size  # type: ignore[attr-defined]
+            for name in ("SC_AVPHYS_PAGES", "SC_PHYS_PAGES"):
+                try:
+                    available = os.sysconf(name) * page_size  # type: ignore[attr-defined]
+                    break
+                except Exception:
+                    continue
+    except Exception:
+        return None, None
+    return (int(total) if total else None), (int(available) if available else None)
+
+
+def _system_uptime_sec() -> float | None:
+    try:
+        if platform.system() == "Linux":
+            token = _read_text_file("/proc/uptime").split()
+            return float(token[0]) if token else None
+        if os.name == "nt":
+            import ctypes
+
+            return ctypes.windll.kernel32.GetTickCount64() / 1000.0
+        if platform.system() == "Darwin":
+            out = _run_probe(["sysctl", "-n", "kern.boottime"])
+            match = re.search(r"sec\s*=\s*(\d+)", out)
+            if match:
+                return max(0.0, time.time() - int(match.group(1)))
+    except Exception:
+        return None
+    return None
+
+
+def _tz_offset_minutes() -> int | None:
+    try:
+        offset = datetime.now(timezone.utc).astimezone().utcoffset()
+        return int(offset.total_seconds() // 60) if offset is not None else None
+    except Exception:
+        return None
+
+
+def _static_system_info() -> dict:
+    """Process-lifetime-cached static hardware facts. Never raises."""
+    global _SYSTEM_INFO_STATIC
+    with _SYSTEM_INFO_LOCK:
+        if _SYSTEM_INFO_STATIC is not None:
+            return dict(_SYSTEM_INFO_STATIC)
+        info: dict = {}
+        try:
+            logical = _cpu_logical_cores()
+            if logical:
+                info["cpu_logical_cores"] = logical
+            physical = _cpu_physical_cores(logical)
+            if physical:
+                info["cpu_physical_cores"] = physical
+            model = _cpu_model()
+            if model:
+                info["cpu_model"] = model
+            gpu_model, gpu_count, gpu_vram_mb = _gpu_info()
+            if gpu_model:
+                info["gpu_model"] = gpu_model
+            if gpu_count:
+                info["gpu_count"] = gpu_count
+            if gpu_vram_mb:
+                info["gpu_vram_mb"] = gpu_vram_mb
+            os_version = str(platform.version() or "").strip()
+            if _SNAPSHOT_OS_VERSION_RE.match(os_version):
+                info["os_version"] = os_version
+        except Exception:
+            pass
+        _SYSTEM_INFO_STATIC = info
+        return dict(info)
+
+
+def collect_system_info() -> dict:
+    """Coarse hardware snapshot fields for heartbeats. Never raises.
+
+    Returned keys are a subset of the SNAPSHOT_* allowlists (the telemetry
+    client re-filters anyway). Static facts come from the per-process cache;
+    RAM available/used, uptime and timezone offset are measured fresh.
+    """
+    info = _static_system_info()
+    try:
+        total, available = _ram_bytes()
+        if total:
+            info["ram_total_gb"] = round(total / _GB, 2)
+        if available is not None:
+            info["ram_available_gb"] = round(available / _GB, 2)
+            if total:
+                used_pct = 100.0 * (1.0 - available / total)
+                info["ram_used_pct"] = round(max(0.0, min(100.0, used_pct)), 1)
+        uptime = _system_uptime_sec()
+        if uptime:
+            info["system_uptime_sec"] = round(uptime, 1)
+        tz_offset = _tz_offset_minutes()
+        if tz_offset is not None:
+            info["tz_offset_minutes"] = tz_offset
+    except Exception:
+        pass
+    return info
 
 
 def _default_transport(url: str, payload: dict, timeout: float) -> bool:
@@ -655,6 +1061,15 @@ class TelemetryClient:
                     clean[key] = value
             elif _SNAPSHOT_TOKEN_RE.match(value):
                 clean[key] = value
+        for key in SNAPSHOT_TEXT_FIELDS:
+            if key in snapshot:
+                cleaned_text = _clean_hardware_text(snapshot[key])
+                if cleaned_text:
+                    clean[key] = cleaned_text
+        if "os_version" in snapshot:
+            version_value = str(snapshot["os_version"] or "").strip()
+            if _SNAPSHOT_OS_VERSION_RE.match(version_value):
+                clean["os_version"] = version_value
         return clean
 
     def track(self, event_type: str, **fields) -> bool:

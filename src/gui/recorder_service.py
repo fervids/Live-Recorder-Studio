@@ -102,6 +102,15 @@ _MAX_TAG_DATA_SIZE = 8 * 1024 * 1024
 # next candidate. A successful chunk resets the counter.
 _MAX_NETWORK_RETRIES = 5
 
+# Stall room-checks with no usable segment delivered between them, after
+# which the recording is saved instead of rotating through every remaining
+# candidate. Each dead candidate otherwise costs a full socket read timeout
+# (~30 s), so an ended live whose room check stays unknown/lagging could
+# keep the session (and every "recording/live" indicator) alive for many
+# minutes. Unknown answers get a tighter bound than confirmed-live ones.
+_MAX_STALL_CHECKS_UNKNOWN = 2
+_MAX_STALL_CHECKS_ALIVE = 3
+
 # First reconnect after a transport blip should be almost immediate: a live
 # CDN has already moved on, so waiting seconds only widens the missing gap.
 # Later attempts back off exponentially and remain jittered by the caller.
@@ -1061,6 +1070,10 @@ class RecordingJob:
         # unless the room check confirms the creator actually ended the live.
         abort_job = False
         stream_dead = False
+        # Stall room-checks since a candidate last delivered a usable
+        # (>= min_stream_bytes) segment. Bounds how long an ended live can
+        # keep the session alive when its room check never says "offline".
+        stall_checks_since_segment = 0
         # Accumulated across CDN retries and rotations: any changed AVC config
         # forces a full re-encode at conversion time.
         avc_config_changed = False
@@ -1127,31 +1140,58 @@ class RecordingJob:
                             self.stop_event.set()
                             return True
 
-                        def _room_still_live() -> bool:
+                        def _room_still_live() -> bool | None:
                             """Best-effort liveness check used only after a stall.
 
                             While bytes flow the stream itself is the liveness
                             signal and the API is never polled. Once data has
                             stopped for ``stall_timeout``, one room check
                             distinguishes "creator ended the live" (finish now)
-                            from "this CDN is wedged" (rotate). Any failure to
-                            answer means unknown: keep trying the other CDNs.
+                            from "this CDN is wedged" (rotate).
+
+                            Returns True (live), False (ended) or None
+                            (unknown: the check could not answer, e.g. a
+                            TikTok challenge). A client with no resolver at
+                            all keeps the legacy assume-live behaviour.
                             """
                             resolve = getattr(api, "resolve_stream", None)
                             if not callable(resolve):
                                 return True
                             try:
-                                alive = resolve(room_id, user=user)[0]
+                                result = resolve(room_id, user=user)
+                                alive = result[0] if isinstance(result, (tuple, list)) else result
                             except Exception:
-                                return True
+                                return None
                             return bool(alive)
 
                         def _mark_stalled() -> bool:
-                            """True when the stall means the live actually ended."""
-                            nonlocal stream_dead
-                            if not _room_still_live():
+                            """True when the stall means the recording should finish.
+
+                            A confirmed-offline room always finishes. Repeated
+                            stalls with no usable segment delivered in between
+                            also finish (after a tighter bound for unknown
+                            answers): otherwise every remaining dead candidate
+                            costs another full read timeout while the UI keeps
+                            showing recording/live long after the stream ended.
+                            A stall after a healthy segment does not count —
+                            the caller rotates/finishes via its normal path.
+                            """
+                            nonlocal stream_dead, stall_checks_since_segment
+                            state = _room_still_live()
+                            if state is False:
                                 stream_dead = True
                                 self._emit("log", message="Live stream ended — saving the recording…")
+                                return True
+                            if cdn_bytes_written >= min_stream_bytes:
+                                return False
+                            stall_checks_since_segment += 1
+                            if state is None and stall_checks_since_segment >= _MAX_STALL_CHECKS_UNKNOWN:
+                                stream_dead = True
+                                self._emit("log", message="Stream silent and live status unconfirmed — saving the recording…")
+                                return True
+                            if state is True and stall_checks_since_segment >= _MAX_STALL_CHECKS_ALIVE:
+                                stream_dead = True
+                                self._emit("log", message="Stream silent on multiple candidates — saving the recording…")
                                 return True
                             return False
 

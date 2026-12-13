@@ -153,6 +153,55 @@ describe("validateEvent", () => {
     expect(badNumber.ok).toBe(false);
   });
 
+  it("accepts hardware snapshot fields, rejects malformed hardware text and out-of-range values", () => {
+    const good = validateEvent(
+      rawEvent({
+        type: "heartbeat",
+        snapshot: {
+          cpu_model: "Intel Core i7-12700K",
+          gpu_model: "NVIDIA GeForce RTX 4070",
+          cpu_logical_cores: 16,
+          cpu_physical_cores: 8,
+          ram_total_gb: 32,
+          ram_available_gb: 12.5,
+          ram_used_pct: 61,
+          gpu_count: 1,
+          gpu_vram_mb: 12288,
+          output_total_gb: 512,
+          os_version: "10.0.22631",
+          system_uptime_sec: 86400,
+          tz_offset_minutes: -300,
+        },
+      }),
+      NOW,
+      NOW,
+    );
+    expect(good.ok).toBe(true);
+    if (good.ok) {
+      expect(good.event.snapshot?.cpu_model).toBe("Intel Core i7-12700K");
+      expect(good.event.snapshot?.gpu_model).toBe("NVIDIA GeForce RTX 4070");
+      expect(good.event.snapshot?.ram_total_gb).toBe(32);
+      expect(good.event.snapshot?.tz_offset_minutes).toBe(-300);
+    }
+    // Path/identity-shaped model strings and oversized values are rejected
+    // whole (the event is dropped, never partially stored).
+    for (const snapshot of [
+      { cpu_model: "C:\\Users\\alice\\cpu" },
+      { gpu_model: "https://example.test/@alice" },
+      { cpu_model: "x".repeat(65) },
+      { cpu_model: " leading-space" },
+      { os_version: "10.0.x-beta?" },
+      { ram_total_gb: -1 },
+      { ram_used_pct: 101 },
+      { cpu_logical_cores: 100000 },
+      { tz_offset_minutes: 5000 },
+      { hostname: "alice-pc" },
+    ]) {
+      const bad = validateEvent(rawEvent({ type: "heartbeat", snapshot }), NOW, NOW);
+      expect(bad.ok).toBe(false);
+    }
+  });
+
   it("normalises boolean automatic to 0/1", () => {
     const result = validateEvent(rawEvent({ automatic: true }), NOW, NOW);
     expect(result.ok).toBe(true);

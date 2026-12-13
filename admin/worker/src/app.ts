@@ -22,8 +22,10 @@ import {
   IP_WINDOW_S,
   LOGIN_LIMIT_PER_WINDOW,
   LOGIN_WINDOW_S,
+  clientCountry,
   clientIp,
   hashKey,
+  normalizeClientIp,
   retryAfterSeconds,
   windowStart,
 } from "./ratelimit";
@@ -151,6 +153,17 @@ async function handleTelemetry(
         "Retry-After": String(retryAfterSeconds(nowS, installWindow, INSTALL_WINDOW_S)),
       });
     }
+  }
+
+  // Last-seen public IP/country for the admin installations view. Derived
+  // from this connection server-side (clients cannot send or spoof it
+  // beyond their real egress address) and stored only on the installation
+  // row — events/rate-limit rows never carry the raw address.
+  const seenIp = normalizeClientIp(clientIp(request));
+  const seenCountry = clientCountry(request);
+  for (const event of valid) {
+    event.client_ip = seenIp;
+    event.ip_country = seenCountry;
   }
 
   const accepted = await store.ingest(valid);

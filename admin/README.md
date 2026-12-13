@@ -26,11 +26,15 @@ side, re-validated in `worker/src/validate.ts`):
 | durations: session, recording seconds, file size (MB) | cookie values, credentials, tokens |
 | counts: tracked-account count, concurrent recordings, auto/manual | account notes/tags, messages, video content |
 | tracked creator usernames (handles) + per-recording creator | stream URLs, room IDs, filenames, cookies (see below) |
-| coarse error kind + stage + detail code (e.g. `ffmpeg_missing` / `recording` / `winerror_2` — exception class, HTTP/OS/curl error numbers only) | raw error text, raw IP addresses |
+| coarse error kind + stage + detail code (e.g. `ffmpeg_missing` / `recording` / `winerror_2` — exception class, HTTP/OS/curl error numbers only) | raw error text |
+| coarse hardware snapshot: CPU model + physical/logical cores, RAM total/available/used %, GPU model + count + VRAM, OS version, system uptime, timezone offset, output-disk total | hostname, OS account name, local/LAN IP, MAC address |
+| last-seen public IP + country code (derived server-side from the connecting request, stored only on the `installations` row for the admin Installations view; validated by `normalizeClientIp`) | client-supplied IPs (the request body cannot set them) |
 
-Raw IPs are never stored. For rate limiting the Worker stores
-`sha256(ip + pepper)` with a server-side pepper (`RATE_LIMIT_SALT` or the
-admin token) in short-lived counter rows, pruned after two hours.
+For rate limiting the Worker additionally stores `sha256(ip + pepper)`
+with a server-side pepper (`RATE_LIMIT_SALT` or the admin token) in
+short-lived counter rows, pruned after two hours. The stored last-seen IP
+lives only on the installation row (never on events) and is erased with
+that row by `POST /api/telemetry/forget`.
 
 Users can opt out in **Settings → Send anonymous telemetry**, with
 `TLR_TELEMETRY=0`, or by pointing `telemetry_endpoint`/`TLR_TELEMETRY_ENDPOINT`
@@ -180,7 +184,7 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 | GET | `/api/admin/recording?range=…` — recording analytics |
 | GET | `/api/admin/errors?range=…` — grouped coarse error kinds with detail codes |
 | GET | `/api/admin/feed?limit=` — recent events (install shown as 8-char prefix) |
-| GET | `/api/admin/installations?limit=&offset=` — paginated installs |
+| GET | `/api/admin/installations?limit=&offset=` — paginated installs incl. last public IP/country and the latest heartbeat snapshot (`snapshot`, `snapshot_at`) |
 | GET | `/api/admin/health` — ingestion + error-rate diagnostics |
 
 ## Security notes
@@ -202,7 +206,7 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 
 ```powershell
 cd admin
-npm test            # 31 tests: validate / auth / handler
+npm test            # 37 tests: validate / auth / handler
 npm run typecheck
 npm run build:web
 ```

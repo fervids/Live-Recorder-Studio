@@ -201,9 +201,11 @@ Your recordings, accounts and cookies stay on your PC. The local server only bin
 
 The app sends a small amount of anonymous usage telemetry to the maintainer's monitoring service (Cloudflare Worker + D1; the admin dashboard lives in [`admin/`](admin/README.md)) so crashes, broken updates and recording failures are visible without waiting for bug reports. **Settings → Send anonymous telemetry** (on by default) or `TLR_TELEMETRY=0` turns it off at any time; turning it off also deletes the queued events on this PC and asks the server to erase this installation's data.
 
-Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, the TikTok usernames (public handles) of tracked creators plus which creator each recording belongs to, aggregate heartbeat snapshots (settings mix, account/library/disk totals, request metrics), and coarse error categories with a short detail code (e.g. "ffmpeg missing during conversion · winerror 2" — exception type and HTTP/OS error numbers only, never the error text).
+Sent: a random installation ID (generated once, stored only on this PC), a per-launch session ID, app version, OS/architecture, launch/shutdown/heartbeat times, session length, recording start/completion/failure counts with durations and file sizes, the TikTok usernames (public handles) of tracked creators plus which creator each recording belongs to, aggregate heartbeat snapshots (settings mix, account/library/disk totals, request metrics, and coarse hardware: CPU model/cores, RAM total/available, GPU model/VRAM, OS version, uptime, timezone offset), and coarse error categories with a short detail code (e.g. "ffmpeg missing during conversion · winerror 2" — exception type and HTTP/OS error numbers only, never the error text).
 
-**Never sent:** stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, IP addresses (the server keeps only a salted hash transiently for rate limiting), or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
+The app itself never sends an IP address, but the collector server necessarily sees your public IP when the app connects; it stores the last-seen public IP and country code on that installation's row, visible only in the maintainer's authenticated admin dashboard, and erases them with everything else when you turn telemetry off. (Rate-limit counters separately keep only a salted hash of the IP, transiently.)
+
+**Never sent:** stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, your hostname or OS account name, local/LAN IP or MAC address, or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
 
 | Where | What |
 |---|---|
@@ -319,7 +321,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.7** (current)
+**7.9.8** (current)
+- The admin dashboard's Installations list now shows each install's last public IP and country, CPU model and cores, RAM, and GPU, with a Details view covering disk space, tracked accounts, settings, and session counters. Desktop heartbeats include coarse hardware info now (CPU/GPU model, core counts, RAM total and available, OS version, uptime, timezone offset). The app never sends an IP address itself; the server stores the public IP from the connection on the installation record only, and turning telemetry off erases it. Recordings also end sooner when a live has ended but TikTok stops answering room checks, instead of trying every remaining CDN candidate at about 30 seconds each. Session rows update their status label past "starting" now, and the engine bars settle back to idle as soon as nothing is recording or live. Read the full [v7.9.8 release notes](docs/releases/v7.9.8.md).
+
+**7.9.7**
 - In-app updating removed again. The banner announces a new release and links out to GitHub; it no longer downloads, stages or installs anything. The brand mark in the sidebar also got a new filled icon. Read the full [v7.9.7 release notes](docs/releases/v7.9.7.md).
 
 **7.9.6**

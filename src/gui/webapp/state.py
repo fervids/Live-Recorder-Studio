@@ -59,6 +59,12 @@ class StateLoadProtectionError(RuntimeError):
 # 60 s is the floor: below that TikTok starts challenging requests and the
 # pacer's rate-limit backoff would be fighting the scheduler.
 _AUTO_DETECT_INTERVAL_S = 60.0
+# A running job that writes no capture bytes for this long (and is not
+# converting) is wedged — blocked in a socket read or a paced room check
+# long after the live ended. The recorder's own stall handling normally
+# finishes first; this is the backstop that stops the UI from showing
+# recording/live indefinitely. Scales up with the job's stall timeout.
+_STUCK_JOB_PROGRESS_S = 90.0
 _MIGRATION_MARKER = "legacy_json_migrated"
 
 # Cached avatar images refresh at most once a day per account, so the
@@ -996,6 +1002,9 @@ class AppState:
         self._manual_stop: set[str] = set()
         self._starting_recordings: set[str] = set()
         self._last_job_end: dict[str, float] = {}
+        # key -> (id(job), bytes_written, last_progress_ts) for the
+        # stuck-job watchdog; refreshed by _on_job_stats as bytes arrive.
+        self._job_progress: dict[str, tuple[int, int, float]] = {}
         self._cycle_count = 0
         self._watcher: threading.Thread | None = None
         self._stop_watcher = threading.Event()
@@ -1681,6 +1690,12 @@ class AppState:
             elif system:
                 snap["os_release"] = system
             try:
+                from gui.webapp.telemetry import collect_system_info
+
+                snap.update(collect_system_info())
+            except Exception:
+                pass
+            try:
                 snap["ffmpeg_available"] = 1 if is_ffmpeg_available(settings.get("ffmpeg_path")) else 0
             except Exception:
                 pass
@@ -1689,9 +1704,9 @@ class AppState:
             except Exception:
                 pass
             try:
-                snap["output_free_gb"] = round(
-                    float(shutil.disk_usage(self.output_folder()).free) / (1024 ** 3), 2
-                )
+                usage = shutil.disk_usage(self.output_folder())
+                snap["output_free_gb"] = round(float(usage.free) / (1024 ** 3), 2)
+                snap["output_total_gb"] = round(float(usage.total) / (1024 ** 3), 2)
             except Exception:
                 pass
             try:
@@ -2765,9 +2780,103 @@ class AppState:
         for key in list(self.jobs):
             self.stop_recording(key)
 
+    def _note_job_progress(self, key: str, job, stats):
+        """Record capture-byte progress for the stuck-job watchdog."""
+        progress = getattr(self, "_job_progress", None)
+        if progress is None:
+            progress = self._job_progress = {}
+        ident = id(job) if job is not None else id(self.jobs.get(key))
+        try:
+            written = int(getattr(stats, "bytes_written", 0) or 0)
+        except (TypeError, ValueError):
+            written = 0
+        entry = progress.get(key)
+        if entry is None or entry[0] != ident or entry[1] != written:
+            progress[key] = (ident, written, time.time())
+
+    def _note_job_terminal(self, key: str):
+        """Bookkeeping shared by terminal job events (caller holds the lock)."""
+        self._last_job_end[key] = time.time()
+        progress = getattr(self, "_job_progress", None)
+        if isinstance(progress, dict):
+            progress.pop(key, None)
+        next_check = getattr(self, "_next_check", None)
+        if isinstance(next_check, dict) and key in self.accounts:
+            # Due immediately: the watcher rechecks on its next tick instead
+            # of leaving stale live/viewers values (red dot, engine bars) on
+            # screen until the account's normal poll deadline. Zero would be
+            # treated as unset and phase-spread into the future, so use now.
+            next_check[key] = time.time()
+
+    def _reap_stuck_jobs(self):
+        """Stop jobs that stopped making progress without ending.
+
+        The recorder thread can block in a socket read or in a paced room
+        check (a Retry-After cooldown can sleep for minutes) long after the
+        live ended. While it stays alive the batch gate skips live checks
+        for the account, so recording + live indicators never clear.
+        Requesting a stop wakes paced waits via the API shutdown event and
+        lets the recorder save what it captured; the existing stop watchdog
+        then guarantees the UI state settles even if the thread stays stuck.
+        Converting jobs are exempt: ffmpeg legitimately writes no capture
+        bytes while it works.
+        """
+        now = time.time()
+        progress = getattr(self, "_job_progress", None)
+        if progress is None:
+            return
+        stuck = []
+        with self.lock:
+            jobs = list(self.jobs.items())
+            live_ids = {id(job) for _key, job in jobs}
+            for key in list(progress):
+                if progress[key][0] not in live_ids:
+                    progress.pop(key, None)
+            for key, job in jobs:
+                try:
+                    if not job.is_running():
+                        continue
+                    stats = getattr(job, "stats", None)
+                    status = getattr(stats, "status", "")
+                    written = int(getattr(stats, "bytes_written", 0) or 0)
+                except Exception:
+                    continue
+                entry = progress.get(key)
+                if entry is None or entry[0] != id(job):
+                    progress[key] = (id(job), written, now)
+                    continue
+                if status == "converting":
+                    progress[key] = (id(job), written, now)
+                    continue
+                if status not in ("starting", "recording"):
+                    continue
+                if written != entry[1]:
+                    progress[key] = (id(job), written, now)
+                    continue
+                try:
+                    stall = float(getattr(job, "stall_timeout", 30) or 30)
+                except (TypeError, ValueError):
+                    stall = 30.0
+                budget = max(_STUCK_JOB_PROGRESS_S, 3 * stall)
+                if now - entry[2] >= budget:
+                    progress.pop(key, None)
+                    stuck.append((key, job))
+        for key, job in stuck:
+            username = self.accounts.get(key, {}).get("username", key)
+            self.log(
+                "warn",
+                f"@{username} recording stopped making progress — "
+                "stopping it so the saved footage is kept.",
+            )
+            job.request_stop()
+            threading.Thread(
+                target=self._stop_watchdog, args=(key, job, username), daemon=True
+            ).start()
+
     def _on_job_stats(self, key: str, stats, job=None):
         if job is not None and self.jobs.get(key) is not job:
             return  # stats from an abandoned job — the current one owns the UI
+        self._note_job_progress(key, job, stats)
         self.broadcast(
             "job",
             {
@@ -2789,7 +2898,7 @@ class AppState:
             # accounted for individually by session_saved.
             with self.lock:
                 if not superseded:
-                    self._last_job_end[key] = time.time()
+                    self._note_job_terminal(key)
                     if key in self.accounts:
                         self.accounts[key]["recording"] = False
             self.save()
@@ -2802,7 +2911,7 @@ class AppState:
             session = None
             with self.lock:
                 if kind == "finished" and not superseded and key in self.accounts:
-                    self._last_job_end[key] = time.time()
+                    self._note_job_terminal(key)
                 # Late terminal events from removed, replaced, or superseded
                 # jobs must not recreate/resettle per-account statistics.
                 accepts_session = key in self.accounts and not superseded
@@ -3558,6 +3667,9 @@ class AppState:
                     if cycle != last_cleanup_cycle:
                         last_cleanup_cycle = cycle
                         self.cleanup_retention()
+                    # Backstop first: a wedged job must not keep the account
+                    # excluded from live checks (or the UI showing recording).
+                    self._reap_stuck_jobs()
                     # Reconcile first: a live account without a job is the one
                     # state that must never survive a scheduler tick.
                     self._reconcile_auto_recordings()

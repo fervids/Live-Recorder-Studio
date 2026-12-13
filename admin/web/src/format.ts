@@ -30,6 +30,13 @@ export function fmtSize(mb: number): string {
   return `${Math.round(mb)} MB`;
 }
 
+/** Gigabytes (as reported by the desktop snapshot) with TB rollover. */
+export function fmtGb(gb: number | null | undefined): string {
+  if (gb === null || gb === undefined || !Number.isFinite(gb)) return "—";
+  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
+  return `${gb >= 100 ? Math.round(gb) : gb.toFixed(1)} GB`;
+}
+
 export function fmtRelative(epochS: number | null | undefined, nowS = Math.floor(Date.now() / 1000)): string {
   if (!epochS) return "never";
   const diff = nowS - epochS;

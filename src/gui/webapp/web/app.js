@@ -1763,6 +1763,10 @@ function renderSessions() {
         row.dataset.skey = status;
         const conv = status === "converting" || status === "stopping";
         row.querySelector(".session-state").className = `session-state ${conv ? "conv" : "rec"}`;
+        // The label text must follow the status too: rows are usually built
+        // while the job is still "starting", and without this the row reads
+        // STARTING for the whole recording (and through conversion).
+        row.querySelector(".session-state").textContent = sessionLabel(status);
         row.querySelector(".session-bar").className = `session-bar ${conv ? "" : "rec"}`;
         const bar = row.querySelector(".session-bar i");
         if (bar) bar.style.width = conv ? "100%" : "";
@@ -4051,6 +4055,11 @@ function renderEngine() {
         + Math.min(14, viewers / 100),
     );
   }
+  // Idle means idle everywhere at once: without snapping the rolling
+  // history, each bar keeps a stale high sample until eight more engine
+  // renders happen — which, once nothing is recording or live, can take
+  // minutes of sparse account checks. The bars should calm down now.
+  if (!rec && !live) engineHistory.fill(level);
   engineHistory.push(level);
   engineHistory.shift();
   engineTick += 1;
@@ -4207,7 +4216,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.7";
+    $("#version").textContent = data.version || "7.9.8";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {

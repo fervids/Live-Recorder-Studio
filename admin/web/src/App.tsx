@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { ActivityChart, ShareBar } from "./components/charts";
-import { fmtDateTime, fmtDuration, fmtHours, fmtInt, fmtPct, fmtRelative, fmtSize } from "./format";
+import { fmtDateTime, fmtDuration, fmtGb, fmtHours, fmtInt, fmtPct, fmtRelative, fmtSize } from "./format";
 import type {
   DistributionRow,
   ErrorGroup,
@@ -51,6 +51,25 @@ function detailLabel(detail: string | null | undefined): string | null {
   // Slugs that merely restate the kind (or say nothing loaded) add no signal.
   if (!detail || detail === "unclassified") return null;
   return detail.replace(/_/g, " ");
+}
+
+type SnapshotMap = Record<string, number | string | string[] | undefined> | null | undefined;
+
+function snapNum(snap: SnapshotMap, key: string): number | null {
+  const value = snap?.[key];
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function snapStr(snap: SnapshotMap, key: string): string | null {
+  const value = snap?.[key];
+  return typeof value === "string" && value ? value : null;
+}
+
+function fmtOffsetMinutes(minutes: number | null): string {
+  if (minutes === null) return "—";
+  const sign = minutes < 0 ? "-" : "+";
+  const abs = Math.abs(minutes);
+  return `UTC${sign}${Math.floor(abs / 60)}:${String(abs % 60).padStart(2, "0")}`;
 }
 
 function feedLabel(item: FeedItem): string {
@@ -124,7 +143,8 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
         </button>
         <p className="mt-4 text-xs leading-relaxed text-zinc-500">
           Telemetry contains tracked creator usernames and recording counts/durations per creator, plus app version,
-          launch/heartbeat and coarse error types from opted-in installs. No stream URLs, filenames, cookies or
+          launch/heartbeat, coarse error types, coarse hardware (CPU/GPU model, cores, RAM) and the public
+          IP/country the collector sees, from opted-in installs. No stream URLs, filenames, cookies or
           recording content.
         </p>
       </form>
@@ -145,6 +165,122 @@ interface DashboardData {
   installsTotal: number;
   health: HealthDiag | null;
   insights: Insights | null;
+}
+
+function InstallationDetail({ inst }: { inst: Installation }) {
+  const snap = inst.snapshot;
+  const physical = snapNum(snap, "cpu_physical_cores");
+  const logical = snapNum(snap, "cpu_logical_cores");
+  const cores =
+    physical !== null || logical !== null
+      ? [
+          physical !== null ? `${fmtInt(physical)} physical` : null,
+          logical !== null ? `${fmtInt(logical)} logical` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "—";
+  const tracked = snap?.tracked_usernames;
+  const trackedList = Array.isArray(tracked) ? tracked : [];
+  const yesNo = (v: number | null) => (v === null ? "—" : v ? "on" : "off");
+  const groups: Array<[string, Array<[string, string]>]> = [
+    [
+      "Network & identity",
+      [
+        ["Install ID", inst.install_id],
+        ["Public IP", inst.last_ip ?? "—"],
+        ["Country", inst.ip_country ?? "—"],
+        ["IP last seen", inst.last_ip_at ? `${fmtRelative(inst.last_ip_at)} · ${fmtDateTime(inst.last_ip_at)}` : "—"],
+        ["First seen", `${fmtRelative(inst.first_seen_at)} · ${fmtDateTime(inst.first_seen_at)}`],
+        ["Last heartbeat", inst.last_heartbeat_at ? `${fmtRelative(inst.last_heartbeat_at)} · ${fmtDateTime(inst.last_heartbeat_at)}` : "—"],
+        ["Snapshot at", inst.snapshot_at ? `${fmtRelative(inst.snapshot_at)} · ${fmtDateTime(inst.snapshot_at)}` : "—"],
+      ],
+    ],
+    [
+      "Hardware",
+      [
+        ["CPU", snapStr(snap, "cpu_model") ?? "—"],
+        ["CPU cores", cores],
+        ["RAM total", fmtGb(snapNum(snap, "ram_total_gb"))],
+        ["RAM available", fmtGb(snapNum(snap, "ram_available_gb"))],
+        ["RAM used", snapNum(snap, "ram_used_pct") !== null ? fmtPct((snapNum(snap, "ram_used_pct") ?? 0) / 100, 0) : "—"],
+        ["GPU", snapStr(snap, "gpu_model") ?? "—"],
+        ["GPUs", snapNum(snap, "gpu_count") !== null ? fmtInt(snapNum(snap, "gpu_count") ?? 0) : "—"],
+        ["GPU VRAM", snapNum(snap, "gpu_vram_mb") !== null ? `${fmtInt(snapNum(snap, "gpu_vram_mb") ?? 0)} MB` : "—"],
+        ["OS", [snapStr(snap, "os_release"), snapStr(snap, "os_version")].filter(Boolean).join(" · ") || "—"],
+        ["Python", snapStr(snap, "python_version") ?? "—"],
+        ["Locale", snapStr(snap, "locale_primary") ?? "—"],
+        ["System uptime", fmtDuration(snapNum(snap, "system_uptime_sec"))],
+        ["Timezone", fmtOffsetMinutes(snapNum(snap, "tz_offset_minutes"))],
+      ],
+    ],
+    [
+      "App & library",
+      [
+        ["Accounts tracked", snapNum(snap, "accounts_tracked") !== null ? fmtInt(snapNum(snap, "accounts_tracked") ?? 0) : inst.account_count_last !== null ? fmtInt(inst.account_count_last) : "—"],
+        ["Live now", snapNum(snap, "accounts_live_now") !== null ? fmtInt(snapNum(snap, "accounts_live_now") ?? 0) : "—"],
+        ["Recording now", snapNum(snap, "accounts_recording_now") !== null ? fmtInt(snapNum(snap, "accounts_recording_now") ?? 0) : "—"],
+        ["Auto-record accounts", snapNum(snap, "accounts_auto_record") !== null ? fmtInt(snapNum(snap, "accounts_auto_record") ?? 0) : "—"],
+        ["Recordings started (all time)", fmtInt(inst.recordings_started)],
+        ["Recorded time (all time)", fmtHours(inst.recording_seconds_total)],
+        ["Recordings on disk", snapNum(snap, "recordings_local_count") !== null ? `${fmtInt(snapNum(snap, "recordings_local_count") ?? 0)} · ${fmtSize(snapNum(snap, "recordings_local_size_mb") ?? 0)}` : "—"],
+        ["Output disk", snapNum(snap, "output_total_gb") !== null ? `${fmtGb(snapNum(snap, "output_free_gb"))} free of ${fmtGb(snapNum(snap, "output_total_gb"))}` : snapNum(snap, "output_free_gb") !== null ? `${fmtGb(snapNum(snap, "output_free_gb"))} free` : "—"],
+        ["Cookie profiles", snapNum(snap, "cookie_profile_count") !== null ? fmtInt(snapNum(snap, "cookie_profile_count") ?? 0) : "—"],
+        ["Sessions (all time)", snapNum(snap, "local_total_sessions") !== null ? fmtInt(snapNum(snap, "local_total_sessions") ?? 0) : "—"],
+        ["This session: done / failed / errors", [
+          snapNum(snap, "session_recordings_completed"),
+          snapNum(snap, "session_recordings_failed"),
+          snapNum(snap, "session_errors"),
+        ].every((v) => v !== null) ? `${fmtInt(snapNum(snap, "session_recordings_completed") ?? 0)} / ${fmtInt(snapNum(snap, "session_recordings_failed") ?? 0)} / ${fmtInt(snapNum(snap, "session_errors") ?? 0)}` : "—"],
+        ["Checks this session", snapNum(snap, "checks_full_total") !== null ? fmtInt(snapNum(snap, "checks_full_total") ?? 0) : "—"],
+        ["Rate-limit hits (session)", snapNum(snap, "rate_limit_hits_total") !== null ? fmtInt(snapNum(snap, "rate_limit_hits_total") ?? 0) : "—"],
+        ["Request p95", snapNum(snap, "p95_latency_ms") !== null ? `${fmtInt(snapNum(snap, "p95_latency_ms") ?? 0)} ms` : "—"],
+        ["Tracked creators", trackedList.length ? `${fmtInt(trackedList.length)} — @${trackedList.join(", @")}` : "—"],
+      ],
+    ],
+    [
+      "Settings (latest snapshot)",
+      [
+        ["Encoder", snapStr(snap, "encoder_setting") ?? "—"],
+        ["FFmpeg detected", yesNo(snapNum(snap, "ffmpeg_available"))],
+        ["Preview quality", snapStr(snap, "preview_quality") ?? "—"],
+        ["Theme", snapStr(snap, "theme") ?? "—"],
+        ["Browser profile", snapStr(snap, "fingerprint_profile") ?? "—"],
+        ["Poll interval", snapNum(snap, "poll_interval_sec") !== null ? `${fmtInt(snapNum(snap, "poll_interval_sec") ?? 0)}s` : "—"],
+        ["Auto-record", yesNo(snapNum(snap, "auto_record_enabled"))],
+        ["Rate-limit saver", yesNo(snapNum(snap, "rate_saver_enabled"))],
+        ["Update checks", yesNo(snapNum(snap, "update_check_enabled"))],
+        ["Tikrec", yesNo(snapNum(snap, "use_tikrec_enabled"))],
+      ],
+    ],
+  ];
+  return (
+    <div className="grid gap-x-6 gap-y-4 py-3 sm:grid-cols-2">
+      {groups.map(([title, rows]) => (
+        <div key={title}>
+          <h3 className="mb-1.5 text-xs font-medium text-zinc-400">{title}</h3>
+          <dl className="space-y-1 text-sm">
+            {rows.map(([label, value]) => (
+              <div key={label} className="flex items-baseline justify-between gap-3">
+                <dt className="shrink-0 text-xs text-zinc-500">{label}</dt>
+                <dd
+                  className={`min-w-0 text-right text-xs break-words ${label === "Install ID" ? "font-mono" : "font-medium text-zinc-200"}`}
+                  title={value}
+                >
+                  {value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
+      {!snap && (
+        <p className="text-xs text-zinc-500 sm:col-span-2">
+          No heartbeat snapshot yet — hardware and settings appear after this install's next heartbeat (every 5 minutes while running).
+        </p>
+      )}
+    </div>
+  );
 }
 
 function DistributionPanel({ title, rows }: { title: string; rows: DistributionRow[] }) {
@@ -182,6 +318,7 @@ export default function App() {
   });
   const [range, setRange] = useState<RangeName>("7d");
   const [offset, setOffset] = useState(0);
+  const [expandedInstall, setExpandedInstall] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
@@ -283,6 +420,10 @@ export default function App() {
     ["Recordings on disk (avg)", avg.recordings_local_count != null ? fmtInt(avg.recordings_local_count) : "—"],
     ["Library size (avg)", avg.recordings_local_size_mb != null ? fmtSize(avg.recordings_local_size_mb) : "—"],
     ["Disk free (avg)", avg.output_free_gb != null ? `${fmtInt(avg.output_free_gb)} GB` : "—"],
+    ["RAM total (avg)", avg.ram_total_gb != null ? fmtGb(avg.ram_total_gb) : "—"],
+    ["CPU cores (avg)", avg.cpu_logical_cores != null ? avg.cpu_logical_cores.toFixed(1) : "—"],
+    ["GPUs per install (avg)", avg.gpu_count != null ? avg.gpu_count.toFixed(1) : "—"],
+    ["GPU VRAM (avg)", avg.gpu_vram_mb != null ? `${fmtInt(avg.gpu_vram_mb)} MB` : "—"],
     ["Recorded all-time (avg)", avg.local_total_recording_seconds != null ? fmtHours(avg.local_total_recording_seconds) : "—"],
     ["Sessions all-time (avg)", avg.local_total_sessions != null ? fmtInt(avg.local_total_sessions) : "—"],
     ["Checks this session (avg)", avg.checks_full_total != null ? fmtInt(avg.checks_full_total) : "—"],
@@ -299,6 +440,8 @@ export default function App() {
     ["python_version", "Python"],
     ["os_release", "Windows / OS"],
     ["locale_primary", "Locale"],
+    ["cpu_model", "CPU model"],
+    ["gpu_model", "GPU model"],
   ];
   const maxErrorCount = Math.max(1, ...data.errors.map((g) => g.count));
   const apiHealthy = data.health ? (data.health.error_rate_last_hour ?? 0) < 0.2 : null;
@@ -476,7 +619,9 @@ export default function App() {
               <p className="text-sm text-zinc-500">Loading…</p>
             )}
             <p className="mt-3 border-t border-zinc-800 pt-3 text-xs leading-relaxed text-zinc-500">
-              Events are retained for 90 days, then pruned by a daily cron. No raw IPs, usernames, URLs or filenames are stored.
+              Events are retained for 90 days, then pruned by a daily cron. The last public IP + country per
+              installation is kept on its installation row (admin-only, erased on opt-out); no stream URLs or
+              filenames are stored.
             </p>
           </Card>
         </div>
@@ -559,28 +704,103 @@ export default function App() {
                         <th className="py-2 pr-3 font-medium">Install</th>
                         <th className="py-2 pr-3 font-medium">Version</th>
                         <th className="py-2 pr-3 font-medium">Platform</th>
+                        <th className="py-2 pr-3 font-medium">IP / country</th>
+                        <th className="py-2 pr-3 font-medium">Hardware</th>
                         <th className="py-2 pr-3 font-medium">Last seen</th>
                         <th className="py-2 pr-3 text-right font-medium">Events</th>
                         <th className="py-2 pr-3 text-right font-medium">Recordings ✓/✗</th>
-                        <th className="py-2 text-right font-medium">Errors</th>
+                        <th className="py-2 pr-3 text-right font-medium">Errors</th>
+                        <th className="py-2 font-medium"><span className="sr-only">Details</span></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.installations.map((inst) => (
-                        <tr key={inst.install_id} className="border-b border-zinc-800/60 last:border-0">
-                          <td className="py-2 pr-3 font-mono text-xs text-zinc-200" title={inst.install_id}>{inst.install_short}…</td>
-                          <td className="py-2 pr-3 font-mono text-xs">v{inst.app_version ?? "?"}</td>
-                          <td className="py-2 pr-3 text-xs text-zinc-400">{inst.os ?? "?"} · {inst.arch ?? "?"}</td>
-                          <td className="py-2 pr-3 text-xs whitespace-nowrap text-zinc-400">{fmtRelative(inst.last_seen_at)}</td>
-                          <td className="py-2 pr-3 text-right tabular-nums">{fmtInt(inst.events)}</td>
-                          <td className="py-2 pr-3 text-right tabular-nums">
-                            <span className="text-zinc-100">{fmtInt(inst.recordings_completed)}</span>
-                            <span className="text-zinc-500"> / </span>
-                            <span className={inst.recordings_failed ? "text-rose-300" : "text-zinc-400"}>{fmtInt(inst.recordings_failed)}</span>
-                          </td>
-                          <td className={`py-2 text-right tabular-nums ${inst.errors ? "text-rose-300" : "text-zinc-400"}`}>{fmtInt(inst.errors)}</td>
-                        </tr>
-                      ))}
+                      {data.installations.map((inst) => {
+                        const snap = inst.snapshot;
+                        const cpu = snapStr(snap, "cpu_model");
+                        const gpu = snapStr(snap, "gpu_model");
+                        const logical = snapNum(snap, "cpu_logical_cores");
+                        const ram = snapNum(snap, "ram_total_gb");
+                        const hardwareLine2 = [
+                          ram !== null ? fmtGb(ram) : null,
+                          gpu,
+                        ].filter(Boolean).join(" · ");
+                        const expanded = expandedInstall === inst.install_id;
+                        return (
+                          <Fragment key={inst.install_id}>
+                            <tr className="border-b border-zinc-800/60 last:border-0">
+                              <td className="py-2 pr-3" title={inst.install_id}>
+                                <span className="font-mono text-xs text-zinc-200">{inst.install_short}…</span>
+                                <span className="block text-[11px] whitespace-nowrap text-zinc-500">since {fmtRelative(inst.first_seen_at)}</span>
+                              </td>
+                              <td className="py-2 pr-3 font-mono text-xs">v{inst.app_version ?? "?"}</td>
+                              <td className="py-2 pr-3 text-xs whitespace-nowrap text-zinc-400">
+                                {inst.os ?? "?"} · {inst.arch ?? "?"}
+                                {snapStr(snap, "os_release") && (
+                                  <span className="block text-[11px] text-zinc-500">
+                                    {snapStr(snap, "os_release")}
+                                    {snapStr(snap, "os_version") ? ` · ${snapStr(snap, "os_version")}` : ""}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3 text-xs whitespace-nowrap">
+                                {inst.last_ip ? (
+                                  <>
+                                    <span className="font-mono text-zinc-200" title={inst.last_ip_at ? `Last seen ${fmtDateTime(inst.last_ip_at)}` : inst.last_ip}>
+                                      {inst.last_ip}
+                                    </span>
+                                    {inst.ip_country && (
+                                      <span className="ml-1.5 rounded border border-zinc-700 bg-zinc-800 px-1 py-px font-mono text-[10px] text-zinc-300" title="Country (from collector IP)">
+                                        {inst.ip_country}
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="text-zinc-500">—</span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3 text-xs">
+                                {cpu || hardwareLine2 ? (
+                                  <>
+                                    <span className="block max-w-[240px] truncate text-zinc-200" title={[cpu, logical !== null ? `${fmtInt(logical)} threads` : null].filter(Boolean).join(" · ")}>
+                                      {cpu ?? "—"}
+                                      {logical !== null && <span className="text-zinc-500"> · {fmtInt(logical)}c</span>}
+                                    </span>
+                                    {hardwareLine2 && (
+                                      <span className="block max-w-[240px] truncate text-[11px] text-zinc-500" title={hardwareLine2}>{hardwareLine2}</span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="text-zinc-500">—</span>
+                                )}
+                              </td>
+                              <td className="py-2 pr-3 text-xs whitespace-nowrap text-zinc-400" title={fmtDateTime(inst.last_seen_at)}>{fmtRelative(inst.last_seen_at)}</td>
+                              <td className="py-2 pr-3 text-right tabular-nums">{fmtInt(inst.events)}</td>
+                              <td className="py-2 pr-3 text-right tabular-nums">
+                                <span className="text-zinc-100">{fmtInt(inst.recordings_completed)}</span>
+                                <span className="text-zinc-500"> / </span>
+                                <span className={inst.recordings_failed ? "text-rose-300" : "text-zinc-400"}>{fmtInt(inst.recordings_failed)}</span>
+                              </td>
+                              <td className={`py-2 pr-3 text-right tabular-nums ${inst.errors ? "text-rose-300" : "text-zinc-400"}`}>{fmtInt(inst.errors)}</td>
+                              <td className="py-2 text-right">
+                                <button
+                                  onClick={() => setExpandedInstall(expanded ? null : inst.install_id)}
+                                  aria-expanded={expanded}
+                                  className="rounded-md border border-zinc-700 px-2 py-0.5 text-[11px] font-medium text-zinc-300 transition hover:border-zinc-600 hover:text-zinc-100"
+                                >
+                                  {expanded ? "Hide" : "Details"}
+                                </button>
+                              </td>
+                            </tr>
+                            {expanded && (
+                              <tr className="border-b border-zinc-800/60 bg-zinc-950/60 last:border-0">
+                                <td colSpan={10} className="px-1 pb-2">
+                                  <InstallationDetail inst={inst} />
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

@@ -1,7 +1,7 @@
 // D1-backed Store. The `events` table is the source of truth for every
 // metric; `installations` holds only last-seen/version roll-up per install.
 
-import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS } from "./validate";
+import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
 import type {
   D1Like,
   DistributionRow,
@@ -51,8 +51,8 @@ export class D1Store implements Store {
             `INSERT INTO installations (
                install_id, first_seen_at, last_seen_at, last_heartbeat_at,
                last_session_id, app_version, os, arch, account_count_last,
-               snapshot_json, snapshot_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(install_id) DO UPDATE SET
                first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
                last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
@@ -73,6 +73,18 @@ export class D1Store implements Store {
                  WHEN excluded.snapshot_at IS NULL THEN snapshot_at
                  WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_at
                  ELSE snapshot_at
+               END,
+               last_ip = CASE
+                 WHEN excluded.last_ip IS NULL THEN last_ip
+                 ELSE excluded.last_ip
+               END,
+               ip_country = CASE
+                 WHEN excluded.last_ip IS NULL THEN ip_country
+                 ELSE excluded.ip_country
+               END,
+               last_ip_at = CASE
+                 WHEN excluded.last_ip IS NULL THEN last_ip_at
+                 ELSE excluded.last_ip_at
                END`,
           )
           .bind(
@@ -87,6 +99,9 @@ export class D1Store implements Store {
             e.account_count,
             e.snapshot ? JSON.stringify(e.snapshot) : null,
             e.snapshot ? e.occurred_at : null,
+            e.client_ip,
+            e.ip_country,
+            e.client_ip ? e.received_at : null,
           ),
       );
       statements.push(
@@ -334,6 +349,7 @@ export class D1Store implements Store {
       .prepare(
         `SELECT i.install_id, i.first_seen_at, i.last_seen_at, i.last_heartbeat_at,
                 i.app_version, i.os, i.arch, i.account_count_last,
+                i.last_ip, i.ip_country, i.last_ip_at, i.snapshot_at, i.snapshot_json,
                 COALESCE(a.events, 0) AS events,
                 COALESCE(a.started, 0) AS recordings_started,
                 COALESCE(a.completed, 0) AS recordings_completed,
@@ -356,6 +372,17 @@ export class D1Store implements Store {
       .bind(limit, offset)
       .all<Record<string, unknown>>();
     const asNum = (v: unknown) => (typeof v === "number" ? v : null);
+    const parseSnapshot = (v: unknown): Record<string, number | string | string[]> | null => {
+      if (typeof v !== "string" || !v) return null;
+      try {
+        const parsed = JSON.parse(v) as unknown;
+        return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+          ? (parsed as Record<string, number | string | string[]>)
+          : null;
+      } catch {
+        return null;
+      }
+    };
     return {
       total: num(totalRow, "n"),
       rows: results.map((r) => ({
@@ -374,6 +401,11 @@ export class D1Store implements Store {
         recording_seconds_total: num(r, "recording_seconds_total"),
         errors: num(r, "errors"),
         account_count_last: asNum(r.account_count_last),
+        last_ip: (r.last_ip as string | null) ?? null,
+        ip_country: (r.ip_country as string | null) ?? null,
+        last_ip_at: asNum(r.last_ip_at),
+        snapshot_at: asNum(r.snapshot_at),
+        snapshot: parseSnapshot(r.snapshot_json),
       })),
     };
   }
@@ -391,7 +423,7 @@ export class D1Store implements Store {
     const withSnapshot = num(fleetRow, "with_snapshot");
 
     const distributions: Record<string, DistributionRow[]> = {};
-    for (const key of SNAPSHOT_ENUM_FIELDS) {
+    for (const key of [...SNAPSHOT_ENUM_FIELDS, ...SNAPSHOT_TEXT_FIELDS]) {
       const { results } = await this.db
         .prepare(
           `SELECT COALESCE(json_extract(snapshot_json, '$.${key}'), 'unknown') AS v,

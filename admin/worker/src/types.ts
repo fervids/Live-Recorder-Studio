@@ -52,6 +52,9 @@ export interface ValidEvent {
   cdn_count: number | null;
   username: string | null;
   snapshot: Record<string, number | string | string[]> | null;
+  /** Server-derived from the connecting request (never client-sent). */
+  client_ip: string | null;
+  ip_country: string | null;
 }
 
 export interface CreatorRow {
@@ -145,6 +148,13 @@ export interface InstallationRow {
   recording_seconds_total: number;
   errors: number;
   account_count_last: number | null;
+  /** Last public IP/country the collector saw (admin-only; erased on forget). */
+  last_ip: string | null;
+  ip_country: string | null;
+  last_ip_at: number | null;
+  snapshot_at: number | null;
+  /** Latest heartbeat snapshot (hardware, settings, aggregate counters). */
+  snapshot: Record<string, number | string | string[]> | null;
 }
 
 export interface HealthDiag {

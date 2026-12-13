@@ -1,7 +1,7 @@
 // In-memory Store implementation: test double with the same semantics as
 // the D1 store, so handler tests exercise real aggregation logic.
 
-import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS } from "./validate";
+import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
 import type {
   DistributionRow,
   ErrorGroupRow,
@@ -30,6 +30,9 @@ interface InstallRec {
   account_count_last: number | null;
   snapshot: Record<string, number | string | string[]> | null;
   snapshot_at: number | null;
+  last_ip: string | null;
+  ip_country: string | null;
+  last_ip_at: number | null;
 }
 
 function recordings(events: ValidEvent[], since: number): Overview["recordings_7d"] {
@@ -81,6 +84,9 @@ export class MemoryStore implements Store {
         account_count_last: null,
         snapshot: null,
         snapshot_at: null,
+        last_ip: null,
+        ip_country: null,
+        last_ip_at: null,
       };
       rec.first_seen_at = Math.min(rec.first_seen_at, e.occurred_at);
       if (e.occurred_at >= rec.last_seen_at) {
@@ -97,6 +103,11 @@ export class MemoryStore implements Store {
       if (e.snapshot && (rec.snapshot_at === null || e.occurred_at >= rec.snapshot_at)) {
         rec.snapshot = e.snapshot;
         rec.snapshot_at = e.occurred_at;
+      }
+      if (e.client_ip) {
+        rec.last_ip = e.client_ip;
+        rec.ip_country = e.ip_country;
+        rec.last_ip_at = e.received_at;
       }
       this.installs.set(e.install_id, rec);
       if (!this.eventIds.has(e.event_id)) {
@@ -270,6 +281,11 @@ export class MemoryStore implements Store {
         recording_seconds_total: rec.seconds,
         errors: mine.filter((e) => e.type === "app_error" || e.type === "recording_failed").length,
         account_count_last: i.account_count_last,
+        last_ip: i.last_ip,
+        ip_country: i.ip_country,
+        last_ip_at: i.last_ip_at,
+        snapshot_at: i.snapshot_at,
+        snapshot: i.snapshot ? { ...i.snapshot } : null,
       };
     });
     return { rows, total: sorted.length };
@@ -279,7 +295,7 @@ export class MemoryStore implements Store {
     const installs = [...this.installs.values()];
     const withSnap = installs.filter((i) => i.snapshot);
     const distributions: Record<string, DistributionRow[]> = {};
-    for (const key of SNAPSHOT_ENUM_FIELDS) {
+    for (const key of [...SNAPSHOT_ENUM_FIELDS, ...SNAPSHOT_TEXT_FIELDS]) {
       const counts = new Map<string, number>();
       for (const inst of withSnap) {
         const value = inst.snapshot?.[key];
