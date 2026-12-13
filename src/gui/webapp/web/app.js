@@ -4222,12 +4222,14 @@ function connectSSE() {
 
 // SSE can fire while any page is visible. Only touch the DOM of the page the
 // user is actually looking at; hidden pages are rendered when navigated to.
+// The sidebar engine card is the exception: it is visible on every page, so
+// it renders on every tick or its bars freeze off-Studio.
 function renderStudioLive() {
+  renderEngine();
   if (state.page !== "studio") return;
   renderStrip();
   renderWatchlist();
   renderSessions();
-  renderEngine();
   renderHero();
 }
 
