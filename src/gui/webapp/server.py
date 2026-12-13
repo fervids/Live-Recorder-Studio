@@ -1608,6 +1608,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": True})
             if path == "/api/update/check":
                 return self._json({"update": UPDATER.start_check(VERSION, force=True)})
+            if path == "/api/update/install":
+                return self._json({"update": UPDATER.start_install(VERSION)})
+            if path == "/api/update/restart":
+                return self._json({"update": UPDATER.request_restart()})
             if path == "/api/stop-all":
                 STATE.stop_all()
                 return self._json({"ok": True})

@@ -357,16 +357,91 @@ function applyUpdateStatus(update) {
   state.update = update;
   const banner = $("#updateBanner");
   if (!banner) return;
-  if (!update.available || updateDismissed) {
+  const active = ["downloading", "staging", "ready", "restarting"].includes(update.state);
+  // A release that exists but cannot be installed in-app ("unavailable", e.g.
+  // no published checksum) and a failure tied to a known release must stay
+  // visible; a bare failed check (offline startup) stays quiet.
+  const showForProblem = update.state === "unavailable"
+    || (update.state === "error" && !!update.error && (!!update.latest || !!update.tag));
+  if ((!update.available && !active && !showForProblem) || (updateDismissed && !active)) {
     banner.hidden = true;
     return;
   }
   banner.hidden = false;
-  banner.classList.remove("is-error");
-  $("#updateTitle").textContent = `New update: v${update.latest || update.tag || ""}`;
-  $("#updateDetail").textContent = "A newer version is available on GitHub.";
-  $("#updateOpenBtn").href = update.url
-    || "https://github.com/fervids/TikTokLiveRecorderStudio/releases/latest";
+  banner.classList.toggle("is-error", !!update.error && ["error", "available"].includes(update.state));
+  const version = update.latest || update.tag || "";
+  const pct = Math.max(0, Math.min(100, Number(update.progress) || 0));
+  const installBtn = $("#updateInstallBtn");
+  const restartBtn = $("#updateRestartBtn");
+  const openBtn = $("#updateOpenBtn");
+  const dismissBtn = $("#updateDismissBtn");
+  const progressWrap = $("#updateProgressWrap");
+  if (update.state === "downloading") {
+    $("#updateTitle").textContent = `Downloading update v${version}…`;
+    $("#updateDetail").textContent = "The download is verified against the release checksum before anything is staged.";
+  } else if (update.state === "staging") {
+    $("#updateTitle").textContent = `Staging update v${version}…`;
+    $("#updateDetail").textContent = "Checking the package contents before it is ready to install.";
+  } else if (update.state === "ready") {
+    $("#updateTitle").textContent = `Update v${version} ready`;
+    $("#updateDetail").textContent = update.error
+      || "Downloaded and verified. Restart to finish installing it — recordings and settings are untouched.";
+  } else if (update.state === "restarting") {
+    $("#updateTitle").textContent = "Restarting to install the update…";
+    $("#updateDetail").textContent = "The app is closing so the new files can be copied over, then it reopens by itself.";
+  } else if (update.state === "error") {
+    $("#updateTitle").textContent = version ? `New update: v${version}` : "Update";
+    $("#updateDetail").textContent = update.error || "Could not check for updates. Try again later.";
+  } else if (update.state === "unavailable") {
+    $("#updateTitle").textContent = `New update: v${version}`;
+    $("#updateDetail").textContent = update.error || "A newer version is available on GitHub.";
+  } else {
+    $("#updateTitle").textContent = `New update: v${version}`;
+    $("#updateDetail").textContent = update.error || (update.can_install
+      ? "A newer version is available. Update now downloads, checksum-verifies and stages it here; nothing is installed until you restart."
+      : "A newer version is available on GitHub.");
+  }
+  if (installBtn) installBtn.hidden = !(update.state === "available" && update.can_install);
+  if (restartBtn) restartBtn.hidden = update.state !== "ready";
+  if (openBtn) {
+    openBtn.hidden = active;
+    openBtn.href = update.url
+      || "https://github.com/fervids/Live-Recorder-Studio/releases/latest";
+    // One primary action at a time: Update now wins in the installed app,
+    // Open release is the primary action for source/manual installs.
+    const primary = !(update.can_install && update.state === "available");
+    openBtn.classList.toggle("btn-primary", primary);
+    openBtn.classList.toggle("btn-ghost", !primary);
+  }
+  if (dismissBtn) dismissBtn.hidden = active;
+  if (progressWrap) {
+    const showProgress = update.state === "downloading" || update.state === "staging";
+    progressWrap.hidden = !showProgress;
+    if (showProgress) {
+      const bar = $("#updateProgressBar");
+      if (bar) bar.style.width = `${pct}%`;
+      const text = $("#updateProgressText");
+      if (text) text.textContent = update.state === "staging" ? "Staging…" : `${pct}%`;
+    }
+  }
+}
+
+async function installUpdate() {
+  const btn = $("#updateInstallBtn");
+  if (btn) btn.disabled = true;
+  try {
+    applyUpdateStatus((await api("/api/update/install", { method: "POST" })).update);
+  } catch (e) { toast(e.message, "error"); }
+  if (btn) btn.disabled = false;
+}
+
+async function restartForUpdate() {
+  const btn = $("#updateRestartBtn");
+  if (btn) btn.disabled = true;
+  try {
+    applyUpdateStatus((await api("/api/update/restart", { method: "POST" })).update);
+  } catch (e) { toast(e.message, "error"); }
+  if (btn) btn.disabled = false;
 }
 
 async function refreshUpdateStatus() {
@@ -376,6 +451,21 @@ async function refreshUpdateStatus() {
 async function checkForUpdates() {
   try {
     applyUpdateStatus((await api("/api/update/check", { method: "POST" })).update);
+    // The endpoint answers immediately with "checking"; the verdict arrives
+    // over SSE. Poll briefly so an explicitly clicked check still ends in
+    // feedback (error / up-to-date) instead of silence.
+    for (let attempt = 0; attempt < 40; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const update = (await api("/api/update/status")).update;
+      if (!update || update.state === "checking") continue;
+      applyUpdateStatus(update);
+      if (update.state === "error") {
+        toast(update.error || "Could not check for updates. Try again later.", "error");
+      } else if (update.state === "up_to_date") {
+        toast(`You're up to date (v${update.version || ""}).`, "success");
+      }
+      break;
+    }
   } catch (e) { toast(e.message, "error"); }
 }
 
@@ -4166,6 +4256,10 @@ function handleEvent(msg) {
       applyUpdateStatus(msg.update);
       toast(`New update: v${msg.update?.latest || msg.update?.tag || ""}`, "success");
       break;
+    case "update_ready":
+      applyUpdateStatus(msg.update);
+      toast("Update downloaded and verified — restart to finish installing it.", "success");
+      break;
     case "log": {
       const log = msg.log;
       if (!log) break;
@@ -4188,7 +4282,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.4";
+    $("#version").textContent = data.version || "7.9.5";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     if (data.telemetry && data.telemetry.install_id) {
@@ -4859,6 +4953,8 @@ $("#resetSettings").addEventListener("click", async () => {
   await saveSettings("Settings reset to defaults");
 });
 $("#checkUpdateBtn").addEventListener("click", checkForUpdates);
+$("#updateInstallBtn").addEventListener("click", installUpdate);
+$("#updateRestartBtn").addEventListener("click", restartForUpdate);
 $("#updateDismissBtn").addEventListener("click", () => {
   updateDismissed = true;
   $("#updateBanner").hidden = true;

@@ -65,7 +65,7 @@
       <div class="engine-meta" id="engineMeta">0 recording · 0 live</div>
       <div class="engine-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     </div>
-    <div class="side-foot">Local only · v<span id="version">7.9.4</span>
+    <div class="side-foot">Local only · v<span id="version">7.9.5</span>
       <span class="test-tag" id="testBuildTag" hidden title="This is a test build">TEST BUILD</span>
     </div>
   </aside>
@@ -104,9 +104,15 @@
         <div class="update-banner-copy">
           <strong id="updateTitle">New update</strong>
           <span id="updateDetail">A newer version is available on GitHub.</span>
+          <div class="update-progress" id="updateProgressWrap" hidden>
+            <div class="update-progress-bar"><i id="updateProgressBar"></i></div>
+            <span id="updateProgressText"></span>
+          </div>
         </div>
         <div class="update-banner-actions">
-          <a class="btn btn-primary btn-sm" id="updateOpenBtn" href="https://github.com/fervids/TikTokLiveRecorderStudio/releases/latest" target="_blank" rel="noopener">Open release</a>
+          <button class="btn btn-primary btn-sm" id="updateInstallBtn" hidden>Update now</button>
+          <button class="btn btn-primary btn-sm" id="updateRestartBtn" hidden>Restart to finish</button>
+          <a class="btn btn-primary btn-sm" id="updateOpenBtn" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest" target="_blank" rel="noopener">Open release</a>
           <button class="btn btn-ghost btn-sm" id="updateDismissBtn">Later</button>
         </div>
       </div>

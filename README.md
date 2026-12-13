@@ -40,7 +40,7 @@ It's a one-person project, so things get added when I have time and bug reports 
 - All outbound requests behave like one coherent human browser session
 - Your recordings, accounts and cookies stay on your PC. The built-in server only listens on `127.0.0.1`
 - Anonymous telemetry (on by default, one checkbox to turn off — see [Privacy](#privacy)) feeding a private monitoring dashboard, so breakage gets spotted from real installs instead of waiting for bug reports
-- Shows a small "New update" notice when a newer release exists
+- Shows a small "New update" notice when a newer release exists, with one-click in-app updates (download, SHA-256 verification, staged restart)
 
 It opens in its own window like any other app. No browser tab.
 
@@ -96,7 +96,7 @@ If you ever get a build that is Authenticode-signed, you can also check **Proper
 
 Don't click "Run anyway" unless steps 1 to 3 check out. If you can't verify it, run from source instead.
 
-The in-app update check only reads GitHub's public release info over HTTPS. It never downloads or installs anything. The banner just opens the release page so you can do the checks above yourself.
+The in-app updater only talks to GitHub Releases over HTTPS and only from its allow-listed hosts. **Update now** streams the release zip into the per-user app-data folder while hashing it, and refuses to stage anything unless the SHA-256 matches the published `.zip.sha256` checksum and every archive entry passes a containment check. Nothing in your install folder is touched until you click **Restart to finish**, which copies the staged files over and relaunches the app. If you would rather do the checks above yourself, **Open release** still takes you to the release page.
 
 ## Cookies (required for reliable live detection)
 
@@ -189,9 +189,9 @@ Also on that page:
 
 The app checks GitHub Releases once at startup. If there's something newer you'll see a banner:
 
-> **New update: vX.Y.Z** · Open release
+> **New update: vX.Y.Z** · Update now · Open release · Later
 
-**Open release** opens the release page in your browser and you install it from there. The app never edits its own files. **Later** hides the banner until next launch. You can also check manually, or turn the startup check off, in Settings.
+**Update now** (installed Windows builds only) downloads the release zip in the background with a progress bar, verifies its SHA-256 against the published `.zip.sha256` checksum, and stages it under `%LOCALAPPDATA%\TikTokLiveRecorder\updates` — your install folder is not touched yet, and an unverified download is deleted, never staged. When it's ready the banner offers **Restart to finish**: the app closes, a small helper copies the staged files over your install folder, and the app relaunches by itself. Active recordings block both installing and restarting. **Open release** opens the release page in your browser if you prefer to download and extract it manually (that's also the only path from a source checkout, where in-app installs are disabled). **Later** hides the banner until next launch. You can also check manually, or turn the startup check off, in Settings.
 
 ## Privacy
 
@@ -309,7 +309,7 @@ Tests (from the repo root):
 
 **Code signing (optional):** add the base64 PFX and password as the `SIGNING_CERTIFICATE_BASE64` and `SIGNING_CERT_PASSWORD` repo secrets and CI will Authenticode-sign the exe. `scripts\set-signing-secrets.ps1` can set them from a local PFX if you have the GitHub CLI signed in. Without a cert, builds stay unsigned but still get Sigstore attestations.
 
-**Layout:** `src/gui/webapp/` has the loopback API (`server.py`), state (`state.py`, `storage.py`), paths (`paths.py`), launcher (`launcher.py`), guided cookie helper (`cookie_import.py`), the update checker (`updater.py`), anonymous telemetry (`telemetry.py`) and the web UI (`web/`). Trimming lives in `video_editor.py`. The private monitoring dashboard, telemetry Worker and D1 schema live in `admin/` (see `admin/README.md` for deployment).
+**Layout:** `src/gui/webapp/` has the loopback API (`server.py`), state (`state.py`, `storage.py`), paths (`paths.py`), launcher (`launcher.py`), guided cookie helper (`cookie_import.py`), the update checker/updater (`updater.py`), anonymous telemetry (`telemetry.py`) and the web UI (`web/`). Trimming lives in `video_editor.py`. The private monitoring dashboard, telemetry Worker and D1 schema live in `admin/` (see `admin/README.md` for deployment).
 
 **Dependencies:** `curl_cffi` and `requests` for HTTP, `pywebview` for the WebView2 window, `telethon` for optional Telegram upload, `ffmpeg-python` for some legacy conversion helpers.
 
@@ -319,7 +319,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.4** (current)
+**7.9.5** (current)
+- Restored automatic app updates (removed in 7.7.6, adapted from the 7.7.5 implementation): the "New update" banner again offers **Update now**, which streams the release zip, verifies its SHA-256 against the published `.zip.sha256` checksum, validates and stages the package under `%LOCALAPPDATA%`, and offers **Restart to finish** to copy it over the install folder and relaunch. Releases without a checksum are never installable, active recordings block install/restart, and source checkouts keep using **Open release**. Testing the updater end to end on Windows caught a restart helper that would never have copied anything, along with a robocopy case that could skip an exe; both are fixed. Read the full [v7.9.5 release notes](docs/releases/v7.9.5.md).
+
+**7.9.4**
 - The sidebar engine bars keep moving between live samples: each bar has its own silhouette with a travelling wave scaled by the activity level, so the row no longer flatlines at a steady recording. Taller bars with lit tips, a soft glow in each hue, a pulse and shine that pass across the row, a gentler halo in light theme, and reduced-motion support. Read the full [v7.9.4 release notes](docs/releases/v7.9.4.md).
 
 **7.9.3**
