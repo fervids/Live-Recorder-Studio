@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="111" height="32" viewBox="0 0 111 32" role="img" aria-label="GO 1.27+">
+  <rect x="0.5" y="0.5" width="110" height="31" rx="15.5" fill="#131720" stroke="#262D38"/>
+  <g transform="translate(13 9)" fill="none" stroke="#53C1DE" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.4"/><circle cx="7" cy="7" r="1.2" fill="#53C1DE" stroke="none"/><circle cx="11" cy="3" r="1.1" fill="#53C1DE" stroke="none"/></g>
+  <text x="34" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.6" fill="#8B949E" textLength="20" lengthAdjust="spacingAndGlyphs">GO</text>
+  <text x="64" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.3" fill="#53C1DE" textLength="34" lengthAdjust="spacingAndGlyphs">1.27+</text>
+</svg>

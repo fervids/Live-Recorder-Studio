@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="137" height="32" viewBox="0 0 137 32" role="img" aria-label="LICENSE MIT">
+  <rect x="0.5" y="0.5" width="136" height="31" rx="15.5" fill="#131720" stroke="#262D38"/>
+  <g transform="translate(13 9)" fill="none" stroke="#58A6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 1.8h4.6l2.6 2.6v7.8H3.4Z"/><path d="M8 1.8v2.6h2.6M5.6 7h2.8M5.6 9.4h2.8"/></g>
+  <text x="34" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.6" fill="#8B949E" textLength="56" lengthAdjust="spacingAndGlyphs">LICENSE</text>
+  <text x="100" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.3" fill="#58A6FF" textLength="24" lengthAdjust="spacingAndGlyphs">MIT</text>
+</svg>
