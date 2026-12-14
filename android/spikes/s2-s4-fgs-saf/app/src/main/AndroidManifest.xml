@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Spike S2+S4 manifest (docs/research-android-version.md §4.1, §4.2, §6).
+
+  FGS types (§4.1): apps targeting API 34+ must declare a type per service
+  plus the matching FOREGROUND_SERVICE_* permission, or startForeground()
+  throws. This SINGLE service declares all three candidate types and the
+  app passes exactly one at runtime (BuildConfig.FGS_TYPE, switchable with
+  -PfgsType=...; see app/build.gradle.kts). Order per §6 S2: specialUse
+  first, then dataSync / mediaProcessing (both 6h-capped on Android 15).
+  https://developer.android.com/about/versions/14/changes/fgs-types-required
+  https://developer.android.com/develop/background-work/services/fgs/service-types
+  https://developer.android.com/about/versions/15/behavior-changes-15
+
+  WAKE_LOCK is deliberately NOT declared (§4.1): "Doze ignores wake locks"
+  and §6 S2 says do not paper over a fail with wake-lock folklore. Doze
+  defers network/jobs/alarms; the thing under test is whether the FGS +
+  persistent notification keeps the writer alive screen-off, not a wake
+  lock. Adding WAKE_LOCK would confound the result and prove nothing.
+  https://developer.android.com/training/monitoring-device-state/doze-standby
+
+  RECEIVE_BOOT_COMPLETED is deliberately NOT declared and there is NO boot
+  receiver (§6 S2 design): a boot receiver cannot legitimately start an FGS
+  on Android 12+ anyway (background-start restrictions, §4.1), and silently
+  resuming a recording after reboot would be wrong. Recording starts only
+  from (a) the user in the UI, or (b) the WorkManager poll probe, whose
+  outcome (expected: denied/deferred from background) is logged.
+  Surviving REBOOT in S4 means the SAF grant + recording metadata survive
+  (persisted URI permission + SharedPreferences), NOT that recording
+  auto-resumes. See README reboot protocol.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- POST_NOTIFICATIONS: runtime permission on Android 13+ (§4.1).
+         FGS notifications are non-exempt for posting but the service may
+         still start without it; the app requests it at runtime and logs
+         denial instead of assuming. https://developer.android.com/develop/ui/views/notifications/notification-permission -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Base FGS permission + one per candidate type (§4.1). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+
+    <!-- Only for the optional real-URL source. Synthetic mode needs no network. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+    <!--
+      Deliberately ABSENT (scoped storage, §4.2):
+      * WRITE_EXTERNAL_STORAGE — has no effect for apps targeting 11+.
+      * READ_MEDIA_* — own-media writes need no permission; we never read
+        other apps' media. SAF grants cover the user-chosen folder.
+      * WAKE_LOCK / RECEIVE_BOOT_COMPLETED — see header comment.
+    -->
+
+    <application
+        android:label="S2S4 FGS/SAF Spike"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <service
+            android:name=".RecorderService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|dataSync|mediaProcessing">
+            <!--
+              specialUse justification (§4.1, CONFIRMED): specialUse "covers
+              any valid foreground service use cases that aren't covered by
+              the other foreground service types" and REQUIRES this property.
+              Justification: a user-initiated, continuous, multi-hour live
+              download-to-disk with screen off, driven by the user pressing
+              Record in the app. dataSync/mediaProcessing are capped at
+              6h/24h on Android 15+ (§4.1), so they cannot legitimately
+              cover an open-ended user-requested recording. Whether
+              specialUse actually survives >6h on Android 15/16 is
+              UNVERIFIED and is exactly Spike S2's job (§4.1 INFERENCE).
+              Sideload spike only — Play's specialUse declaration/review
+              is a separate, unverified step (§9 Q7) and out of scope.
+            -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-initiated continuous live-stream recording to disk while screen is off, started explicitly by the user in-app. No other foreground service type covers an open-ended user-requested recording: dataSync and mediaProcessing are capped at 6 hours per 24 hours on Android 15+. Spike S2 (docs/research-android-version.md SS4.1/SS6) tests whether specialUse survives long recordings on real devices." />
+        </service>
+
+    </application>
+</manifest>

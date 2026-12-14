@@ -13,14 +13,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/windows-10%2F11-0078D4?style=flat" alt="Windows 10/11">
   <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat" alt="Python 3.11+">
-  <a href="#android"><img src="https://img.shields.io/badge/android-in%20development-f2c94c?style=flat&logo=android&logoColor=white" alt="Android port in development"></a>
+  <a href="#android"><img src="https://img.shields.io/badge/android-paused-lightgrey?style=flat&logo=android&logoColor=white" alt="Android port paused"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20release-2ea043?style=for-the-badge&logo=github&logoColor=white" alt="Download the latest release"></a>
 </p>
 
-<p align="center"><sub>Windows 10/11 · Android port is still in development, <a href="#android">beta testers welcome</a></sub></p>
+<p align="center"><sub>Windows 10/11 · Android port paused (no testers) — <a href="#android">details</a></sub></p>
 
 <p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="720"></p>
 
@@ -297,9 +297,15 @@ Raise the poll interval, keep the rate-limit saver on, and lower concurrent chec
 
 ## Android
 
-There's an Android build in progress, but no beta yet. When it's ready I'll want a few people to try it on their own phones and tell me what breaks.
+**Android development is paused until further notice.** The maintainer does not have an Android device to test on, and the port cannot move forward without one: the make-or-break questions (whether TikTok accepts an Android TLS identity, whether a phone survives a 3-hour background recording, whether on-device FLV to MP4 conversion works) all need a real device, and there are zero testers available right now.
 
-If you're interested, open an [issue](https://github.com/fervids/Live-Recorder-Studio/issues) with your phone model and Android version, and I'll reply there once there's a build to try. You don't need to be a developer. "I expected X, got Y" is plenty, and screenshots help a lot. I read everything myself, so give me a day or two.
+The work done so far is not being thrown away. If you want to pick it up, everything you need is in the repo:
+
+- **`docs/research-android-version.md`** — the full plan: goal and non-goals, current-state inventory of the Windows app, feature-parity matrix, architecture comparison (Native Kotlin vs Flutter vs Capacitor vs Python-reuse) with a single recommended stack, module-by-module port map, phased plan, testing strategy, risks, and an open-questions list.
+- **`docs/android-spike-results.md`** — what the spikes proved and what they did not. The timestamp normaliser logic (the part most likely to be wrong) is verified on desktop in both Python and Kotlin. The TLS-identity, background-recording, and on-device conversion questions are still open and need a real phone.
+- **`android/spikes/`** — three throwaway spike projects with their own READMEs and pass/fail criteria: `s1-okhttp/` (TLS identity, runnable on a phone today), `s2-s4-fgs-saf/` (foreground-service recording plus scoped storage, builds to an APK), and `s3-flv/` (FLV demux and timestamp normalisation).
+
+If you have an Android phone and want to continue, open an [issue](https://github.com/fervids/Live-Recorder-Studio/issues) with your phone model and Android version, and the maintainer will point you at the spikes. You do not need to be a developer; running a spike and reporting "I expected X, got Y" with a screenshot is enough. A weekend with one device unblocks the whole port.
 
 ## Development
 

@@ -1,0 +1,6 @@
+build/
+.gradle/
+.gradle-home/
+.gradle-dist/
+.tools/
+*.local

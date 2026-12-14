@@ -1,0 +1,150 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Spike UI: deliberately plain Views. Correctness of service/storage paths
+     is the point; this layout is not a product UI. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="S2 (FGS recorder) + S4 (MediaStore/SAF) spike — ugly on purpose"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/statusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="status: (not refreshed yet)" />
+
+        <EditText
+            android:id="@+id/creatorInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:hint="Creator name (subfolder / MediaStore relative path)"
+            android:text="spike_creator" />
+
+        <EditText
+            android:id="@+id/urlInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Optional source URL (blank = synthetic generator, default)"
+            android:inputType="textUri" />
+
+        <EditText
+            android:id="@+id/targetMiBInput"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Target size in MiB (S4: use 500; soak: leave large)"
+            android:inputType="numberDecimal"
+            android:text="20" />
+
+        <CheckBox
+            android:id="@+id/fastCheckBox"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Synthetic FAST mode (no pacing; unchecked = ~64 KiB per 250 ms, soak-like)" />
+
+        <RadioGroup
+            android:id="@+id/storageModeGroup"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp">
+
+            <RadioButton
+                android:id="@+id/radioMediaStore"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="MediaStore: Movies/TikTokLiveRecorder/&lt;creator&gt;/ (no permission, §4.2)" />
+
+            <RadioButton
+                android:id="@+id/radioSaf"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="SAF: user-chosen folder via OPEN_DOCUMENT_TREE (§4.2)" />
+        </RadioGroup>
+
+        <Button
+            android:id="@+id/pickSafButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="1. Pick SAF folder (persist permission)" />
+
+        <Button
+            android:id="@+id/notifButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Request POST_NOTIFICATIONS (Android 13+)" />
+
+        <Button
+            android:id="@+id/startButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="2. START recording (foreground service)" />
+
+        <Button
+            android:id="@+id/stopButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="STOP recording (graceful finalize)" />
+
+        <Button
+            android:id="@+id/pollOnceButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Enqueue ONE-TIME WorkManager poll probe, then background/lock the phone" />
+
+        <Button
+            android:id="@+id/pollPeriodicButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enqueue PERIODIC (15 min) WorkManager poll probe" />
+
+        <Button
+            android:id="@+id/refreshButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Refresh status / recordings / log / worker result" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Recordings (persisted metadata; Delete uses the path it was written by)"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:id="@+id/recordsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:text="Spike log tail (filesDir/spike-log.txt)"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/logText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFamily="monospace"
+            android:textSize="11sp" />
+
+    </LinearLayout>
+</ScrollView>
