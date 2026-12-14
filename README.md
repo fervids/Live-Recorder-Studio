@@ -446,6 +446,10 @@ Tests (from the repo root):
 
 **Earlier:** multiview, filmstrip scrubber, in-app cookie profiles, webhooks, retention cleanup, alternate-CDN failover.
 
+## Documentation
+
+A full wiki lives in the [`wiki/`](wiki/) folder (start at [`wiki/Home.md`](wiki/Home.md)): installation, quick start, the UI pages, recording, player and trimming, cookies, settings, Discord Rich Presence, updates, privacy and telemetry, troubleshooting, development, architecture, the paused Android port, and contributing.
+
 ## Contributing
 
 Bug reports, ideas and PRs all go in [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). See [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) and [SECURITY.md](SECURITY.md).

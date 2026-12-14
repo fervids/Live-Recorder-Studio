@@ -1,0 +1,18 @@
+### Navigation
+
+- [Home](Home.md)
+- [Installation](Installation.md)
+- [Quick start](Quick-Start.md)
+- [The pages](UI-Pages.md)
+- [Recording](Recording.md)
+- [Player and trimming](Player-and-Trimming.md)
+- [Cookies](Cookies.md)
+- [Settings](Settings.md)
+- [Discord Rich Presence](Discord-Rich-Presence.md)
+- [Updates](Updates.md)
+- [Privacy and telemetry](Privacy-and-Telemetry.md)
+- [Troubleshooting](Troubleshooting.md)
+- [Development](Development.md)
+- [Architecture](Architecture.md)
+- [Android port](Android.md)
+- [Contributing](Contributing.md)

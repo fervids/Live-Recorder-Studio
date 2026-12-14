@@ -1,0 +1,40 @@
+# Recording
+
+## Starting a recording
+
+From Studio: preview a live, then hit **Record**. The Activity page shows what's going on. Hit **Stop** when done. The file is converted to MP4, gets a thumbnail, and appears under Recordings.
+
+## Auto-record
+
+- **Auto-record** master switch in Settings records live accounts whose per-account toggle is also on.
+- Auto-record accounts are checked roughly every 60 s (regular accounts follow the poll interval, default 90 s).
+- The rate-limit saver backs off offline regular accounts; auto-record accounts still run full checks.
+
+## Concurrency and folders
+
+- Record several streams at once, up to **Max concurrent** (default 9).
+- Output goes into per-creator folders under the output folder (default `Videos\TikTokRecorder`).
+- Exclusive output-path reservations prevent same-second overwrites.
+
+## Resilience
+
+- Handles reconnects, timestamp jumps, and ~250 ms network blips while recording.
+- Dead time from a disconnect is cut, so the video can be shorter than the real stream.
+- When a creator ends their live abruptly, the CDN drops the stream URL (HTTP 404 on reconnect) — those recordings now finish and convert to MP4 instead of being stranded as unlisted `.flv` files.
+- HTTP 403/429/5xx rotate CDNs and still convert whatever was captured if every candidate fails.
+- Recording status is pushed when capture actually starts.
+
+## Conversion and FFmpeg
+
+- Recording writes the stream to disk and normalizes timestamps before FFmpeg converts to MP4.
+- If no encoder is available, only conversion breaks; preview keeps working.
+- Failed conversions keep raw footage as a plain `.flv` instead of an `_flv.mp4`.
+- FFmpeg lookup order: `ffmpeg_path` in settings, then `ffmpeg` on `PATH`, then a bundled or standard install (including `imageio-ffmpeg` if present). An explicit setting always wins.
+
+## Disk safety
+
+- **Min free disk** (default 5 GB) stops recording before the disk fills.
+
+## Retention
+
+- **Retention** deletes recordings older than N days. Retention cleanup ignores unrelated `.json` sidecars instead of deleting a fresh video because of an ancient timestamp next to it.
