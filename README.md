@@ -9,15 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/fervids/Live-Recorder-Studio?style=flat" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/windows-10%2F11-0078D4?style=flat" alt="Windows 10/11">
-  <img src="https://img.shields.io/badge/go-1.27%2B-00ADD8?style=flat" alt="Go 1.27+">
-  <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-MyGo-6C3CE9?style=flat" alt="Built with MyGo"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/fervids/Live-Recorder-Studio?style=for-the-badge&logo=github&logoColor=white&labelColor=161b22&color=2ea043" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3fb950?style=for-the-badge&logo=opensourceinitiative&logoColor=white&labelColor=161b22" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white&labelColor=161b22" alt="Windows 10/11">
+  <img src="https://img.shields.io/badge/Go-1.27%2B-00ADD8?style=for-the-badge&logo=go&logoColor=white&labelColor=161b22" alt="Go 1.27+">
+  <a href="https://github.com/egoist/mygo"><img src="https://img.shields.io/badge/built%20with-MyGo-6C3CE9?style=for-the-badge&labelColor=161b22" alt="Built with MyGo"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20release-2ea043?style=for-the-badge&logo=github&logoColor=white" alt="Download the latest release"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="https://img.shields.io/badge/Download-Latest%20release%20for%20Windows-2ea043?style=for-the-badge&logo=windows&logoColor=white&labelColor=161b22" alt="Download the latest release"></a>
 </p>
 
 <p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="960"></p>
