@@ -127,7 +127,9 @@ class ReadmeTests(unittest.TestCase):
         self.assertIn("`ffmpeg_path` in settings", section)
         self.assertIn("`ffmpeg` on `path`", section)
         self.assertIn("bundled or standard", section)
-        self.assertIn("imageio-ffmpeg", section)
+        # The Go resolver has no imageio-ffmpeg fallback (that was a
+        # Python-only crutch); the bundle beside the exe covers it.
+        self.assertNotIn("imageio-ffmpeg", section)
 
     def test_documents_how_to_set_ffmpeg_path(self):
         self.assertIn("settings → ffmpeg_path", self.lower)

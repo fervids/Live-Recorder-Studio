@@ -17,15 +17,17 @@ Every release also carries a free Sigstore build-provenance attestation. Verify
 it with the GitHub CLI:
 
 ```powershell
-gh attestation verify TikTokLiveRecorder-vX.Y.Z-win64.zip --repo fervids/TikTokLiveRecorderStudio
+gh attestation verify TikTokLiveRecorder-vX.Y.Z-win64.zip --repo fervids/Live-Recorder-Studio
 ```
 
 See [Verifying downloads](README.md#verifying-downloads) for the full checklist,
 including how to read the SmartScreen "Unknown publisher" warning and how to
-check a digital signature when one is present. The in-app updater only
-announces a newer release and links to it; it does not download or install
-packages, so verify any manually downloaded release as described above
-before running it. Unsigned builds keep the
+check a digital signature when one is present. The in-app updater downloads
+signed delta updates from GitHub Releases, verifies the signature against
+the project update key before applying anything, and refuses updates that
+fail verification. Manual downloads (installer or portable zip) are not
+covered by that signature check, so verify any manually downloaded release
+as described above before running it. Unsigned builds keep the
 SmartScreen warning until a paid Authenticode certificate is configured.
 
 ## Reporting a vulnerability

@@ -165,10 +165,13 @@ class UpdateUiTests(unittest.TestCase):
         ):
             self.assertIn(marker, self.index)
 
-    def test_script_opens_release_instead_of_installing(self):
+    def test_script_installs_signed_update_with_release_fallback(self):
+        # The banner calls the signed-update endpoint (Go build) and falls
+        # back to opening the release page when the build cannot install.
         self.assertIn("New update:", self.script)
         self.assertIn('case "update_available"', self.script)
-        self.assertNotIn("/api/update/install", self.script)
+        self.assertIn("/api/update/install", self.script)
+        self.assertIn("window.open", self.script)
         self.assertNotIn("/api/update/restart", self.script)
         self.assertNotIn("update_ready", self.script)
         self.assertIn("update_check_enabled:", self.script)

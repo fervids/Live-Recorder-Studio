@@ -372,14 +372,17 @@ class LiveInfoUnknownTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------
-# 6. Docs must not claim a removed in-app installer
+# 6. Docs must describe the updater accurately. The old in-app installer was
+# removed in 7.9.7 (this section originally guarded that), then the Go port
+# adopted MyGo signed delta updates by maintainer decision, so the README
+# now correctly claims install-and-restart.
 # --------------------------------------------------------------------------
 class DocsUpdaterClaimTests(unittest.TestCase):
     def setUp(self):
         self.readme = (Path(ROOT) / "README.md").read_text(encoding="utf-8")
         self.security = (Path(ROOT) / "SECURITY.md").read_text(encoding="utf-8")
 
-    def test_readme_does_not_claim_in_app_install(self):
+    def test_readme_describes_signed_install_and_restart(self):
         self.assertNotIn(
             "with one-click in-app updates (download, SHA-256 verification, staged restart)",
             self.readme,
@@ -392,13 +395,14 @@ class DocsUpdaterClaimTests(unittest.TestCase):
             "**Update now** (installed Windows builds only) downloads the release zip",
             self.readme,
         )
-        self.assertIn("does not download", self.readme)
+        self.assertIn("Install and restart", self.readme)
+        self.assertIn("signed delta", self.readme)
 
-    def test_security_does_not_claim_updater_installs(self):
+    def test_security_describes_signature_verification(self):
         self.assertNotIn(
             "verifies the checksum and refuses to install", self.security
         )
-        self.assertIn("does not download or install", self.security)
+        self.assertIn("verifies the signature", self.security)
 
 
 if __name__ == "__main__":
