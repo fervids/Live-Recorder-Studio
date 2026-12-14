@@ -21,6 +21,10 @@ import (
 
 const CurrentSchemaVersion = 1
 
+// ErrClosed is returned by Load/Save after Close (late background saves
+// racing shutdown must fail soft, not dereference a nil *sql.DB).
+var ErrClosed = errors.New("store is closed")
+
 var tableDDL = []string{
 	`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -161,6 +165,9 @@ func (s *Store) Load() (Payload, error) {
 	fail := func(err error) (Payload, error) {
 		s.LastLoadError = err
 		return DefaultPayload(), err
+	}
+	if s.db == nil {
+		return fail(ErrClosed)
 	}
 	version := s.versionLocked()
 	if version > CurrentSchemaVersion {
@@ -313,6 +320,9 @@ func (s *Store) hasRowsLocked() bool {
 func (s *Store) HasSavedAccounts() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.db == nil {
+		return false
+	}
 	var one int
 	return s.db.QueryRow(`SELECT 1 FROM accounts LIMIT 1`).Scan(&one) == nil
 }
@@ -322,6 +332,9 @@ func (s *Store) Save(p Payload) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.db == nil {
+		return ErrClosed
+	}
 	if p.SchemaVersion > CurrentSchemaVersion {
 		return fmt.Errorf("%w: %d", ErrSchemaTooNew, p.SchemaVersion)
 	}

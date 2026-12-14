@@ -242,3 +242,31 @@ func TestPhase5CorruptFileNotSilentlyDeleted(t *testing.T) {
 		t.Errorf("corrupt file content changed to %q, want the original bytes preserved", data)
 	}
 }
+
+// Use-after-close must fail soft, not panic: background job events can
+// reach Save after test/app shutdown closed the store (CI panic,
+// 2026-12-14: nil *sql.DB in versionLocked via onJobEvent).
+func TestPhase5UseAfterCloseFailsSoft(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "s.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(phase5Payload("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Save(phase5Payload("y")); err != ErrClosed {
+		t.Errorf("Save after Close = %v, want ErrClosed", err)
+	}
+	if _, err := st.Load(); err != ErrClosed {
+		t.Errorf("Load after Close = %v, want ErrClosed", err)
+	}
+	if st.HasSavedAccounts() {
+		t.Error("HasSavedAccounts after Close = true, want false")
+	}
+	if err := st.Close(); err != nil {
+		t.Errorf("second Close = %v, want nil", err)
+	}
+}

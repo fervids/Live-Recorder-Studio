@@ -316,10 +316,28 @@ func resolvePathForCompare(p string) string {
 	if err != nil {
 		abs = p
 	}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		return resolved
+	// EvalSymlinks fails for paths that do not exist yet (trim candidates
+	// usually do not), while the folder beside them resolves fine. On
+	// runners where a parent is a junction or differs in case, comparing
+	// resolved-folder against unresolved-candidate then looks like an
+	// escape. Resolve the longest existing prefix and rejoin the rest.
+	rest := []string{}
+	cur := abs
+	for {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := append([]string{resolved}, rest...)
+			out := filepath.Join(parts...)
+			// EvalSymlinks may return a \\?\ extended-length prefix.
+			out = strings.TrimPrefix(out, `\\?\`)
+			return out
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return abs
+		}
+		rest = append([]string{filepath.Base(cur)}, rest...)
+		cur = parent
 	}
-	return abs
 }
 
 func isWithinResolved(path, root string) bool {
