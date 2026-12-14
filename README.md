@@ -107,7 +107,7 @@ Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy 
 
 ## Releases
 
-**v8.0.1** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.1](docs/releases/v8.0.1.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
+**v8.0.2** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.2](docs/releases/v8.0.2.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
 
 ## Help and contributing
 

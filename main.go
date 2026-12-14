@@ -216,6 +216,19 @@ func main() {
 				win.Hide()
 			}
 		})
+		// An app quit must close windows for real, not hide them: MyGo
+		// runs OnBeforeQuit before closing windows as part of Quit and
+		// Relaunch (the post-update restart). Without this, the
+		// hide-on-close handler above vetoes the quit, Relaunch silently
+		// does nothing, and the old version keeps running in the tray
+		// with the new binary sitting unlaunched on disk. A cancelled
+		// quit restores hide-on-close.
+		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+			quitting = true
+		})
+		mygo.App.OnQuitCanceled(func() {
+			quitting = false
+		})
 		tray, err := mygo.NewTray(mygo.TrayOptions{
 			Icon:    trayIconPNG,
 			ToolTip: "TikTok Live Recorder — running in background",

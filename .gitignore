@@ -44,6 +44,9 @@ resources/**/ffmpeg.exe
 resources/**/test_build
 spikes/**/*.exe
 
+# Tooling scratch dirs
+.bug-hunter/
+
 # Editor / OS
 .env
 .idea/
