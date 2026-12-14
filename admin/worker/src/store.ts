@@ -266,9 +266,12 @@ export class D1Store implements Store {
   }
 
   async series(since: number, bucketSeconds: number): Promise<SeriesRow[]> {
+    // CASTs are load-bearing: D1 binds JS numbers as REAL, so without them
+    // occurred_at / ? is float division and the bucket is the raw timestamp,
+    // which never matches the aligned buckets the handler zero-fills.
     const { results } = await this.db
       .prepare(
-        `SELECT (occurred_at / ?) * ? AS bucket,
+        `SELECT CAST(occurred_at / ? AS INTEGER) * CAST(? AS INTEGER) AS bucket,
            COUNT(*) AS total,
            COUNT(DISTINCT install_id) AS active_installs,
            COALESCE(SUM(event_type = 'recording_started'), 0) AS recordings_started,

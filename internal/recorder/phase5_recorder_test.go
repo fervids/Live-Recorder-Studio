@@ -958,3 +958,77 @@ func TestPhase5RecordLagChunkContinuesSameCandidate(t *testing.T) {
 		t.Errorf("tried = %v, want only a.flv (lag on a healthy segment must continue, not rotate/end)", fake.tried)
 	}
 }
+
+// Maintainer-reported live bug (2026-12-14): a session kept showing
+// RECORDING (and kept writing at full bitrate) long after the creator
+// ended the live. The CDN never EOFs and never stalls in that state, so
+// only the periodic liveness verification can finish it. Two consecutive
+// known-ended checks must stop the emit loop even though chunks keep
+// flowing; an unknown (error) check must never end a healthy stream.
+func TestPhase5RecordPeriodicCheckEndsFlowingStream(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "capture_flv.mp4")
+	emitted := 0
+	fake := &phase5DownloadFake{resolveAlive: true}
+	fake.download = func(_ string, emit func([]byte) bool) error {
+		for i := 0; i < 2000; i++ {
+			if i == 20 {
+				fake.resolveAlive = false // creator ended; CDN keeps sending
+			}
+			if !emit(bytes.Repeat([]byte("x"), 5000)) {
+				emitted = i + 1
+				return nil
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		emitted = 2000
+		return nil
+	}
+	job := NewJob(&Job{Username: "creator", StallTimeout: 600, LiveCheckInterval: 0.05, FFmpegPath: phase5MissingFFmpeg(t)})
+	job.recordStream(fake, "creator", "123", []string{"https://cdn/a.flv"}, out)
+	if emitted >= 2000 {
+		t.Fatalf("download ran to its 2000-chunk cap; periodic check never ended the flowing stream")
+	}
+	if emitted > 200 {
+		t.Errorf("emitted = %d chunks, want the session to finish shortly after the room ended", emitted)
+	}
+	if len(fake.tried) != 1 {
+		t.Errorf("tried = %v, want a single download attempt", fake.tried)
+	}
+}
+
+func TestPhase5RecordPeriodicCheckKeepsLiveAndUnknownStreams(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		resolveErr  error
+		resolveLive bool
+	}{
+		{"still live", nil, true},
+		{"status unknown", errors.New("room check failed"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			out := filepath.Join(dir, "capture_flv.mp4")
+			emitted := 0
+			fake := &phase5DownloadFake{resolveAlive: tc.resolveLive, resolveErr: tc.resolveErr}
+			fake.download = func(_ string, emit func([]byte) bool) error {
+				for i := 0; i < 40; i++ {
+					if !emit(bytes.Repeat([]byte("x"), 5000)) {
+						return nil
+					}
+					emitted++
+					time.Sleep(5 * time.Millisecond)
+				}
+				return nil
+			}
+			job := NewJob(&Job{Username: "creator", StallTimeout: 600, LiveCheckInterval: 0.05, FFmpegPath: phase5MissingFFmpeg(t)})
+			job.recordStream(fake, "creator", "123", []string{"https://cdn/a.flv"}, out)
+			if emitted != 40 {
+				t.Errorf("emitted = %d chunks, want all 40 (periodic check must not end this stream)", emitted)
+			}
+			if fake.resolveCalls.Load() == 0 {
+				t.Errorf("periodic liveness check never ran")
+			}
+		})
+	}
+}

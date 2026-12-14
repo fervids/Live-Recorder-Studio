@@ -1,21 +1,14 @@
-# Python
-__pycache__/
-*.py[cod]
-.venv/
-*.egg-info/
-
 # Build artifacts
 dist/
 build/
-*.whl
 *.tar.gz
 *.zip
 
+# Node (admin/ has its own .gitignore; this catches any other spike/webapp)
+node_modules/
+.kotlin/
+
 # Tool caches
-.pytest_cache/
-.ruff_cache/
-.coverage
-htmlcov/
 .unslop-anything/
 .unslopovich/
 
@@ -25,15 +18,10 @@ gui_state.sqlite3
 gui_state.sqlite3-*
 *.sqlite3-wal
 *.sqlite3-shm
-src/cookies.json
-src/cookies-*.json
 *.log
 
-# Local test captures
-baseline_tests.txt
-
-# Test-build marker baked into bundles (see build.spec / server.py)
-src/gui/webapp/test_build
+# Test-build marker baked into bundles (see testBuild() in main.go)
+test_build
 
 # Recordings
 *.mp4

@@ -28,6 +28,12 @@ const (
 	// superseding the Python finish-on-stall semantics).
 	maxStallReconnects = 5
 	maxEOFReconnects   = 5
+	// Periodic liveness verification while chunks are flowing: a CDN can
+	// keep delivering bytes (e.g. an ended-room slate) long after the
+	// creator went offline, and neither EOF nor stall handling ever fires
+	// then. Two consecutive known-ended checks finish the session, so one
+	// glitchy room-info response cannot kill a healthy recording.
+	maxEndedLiveChecks = 2
 	recordFlushBytes   = 128 * 1024
 	reconnectBaseS     = 0.1
 	reconnectMaxS      = 2.0
@@ -75,6 +81,9 @@ type Job struct {
 	Encoder      string
 	DurationSec  int
 	StallTimeout float64 // seconds; 0 → 30
+	// LiveCheckInterval is how often the recorder re-verifies that the
+	// room is still live while streaming (seconds; 0 → 30).
+	LiveCheckInterval float64
 
 	PrefetchedStreams []tiktok.Stream
 	PrefetchedAt      float64
@@ -103,6 +112,9 @@ type Job struct {
 func NewJob(j *Job) *Job {
 	if j.StallTimeout <= 0 {
 		j.StallTimeout = 30
+	}
+	if j.LiveCheckInterval <= 0 {
+		j.LiveCheckInterval = 30
 	}
 	if j.Mode == "" {
 		j.Mode = "manual"

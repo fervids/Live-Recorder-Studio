@@ -1054,7 +1054,7 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		Username:          acc.Username,
 		RoomID:            acc.RoomID,
 		Mode:              "manual",
-		OutputDir:         settingStr(settingsSnap, "output_dir", ""),
+		OutputDir:         outputFolder,
 		Proxy:             proxyStr,
 		Bitrate:           settingStr(settingsSnap, "bitrate", ""),
 		FFmpegPath:        settingOr(settingStr(settingsSnap, "ffmpeg_path", ""), "ffmpeg"),

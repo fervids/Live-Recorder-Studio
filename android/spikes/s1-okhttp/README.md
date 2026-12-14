@@ -6,6 +6,11 @@ this repo's Python browser identity byte-for-byte at the header-map level,
 plus an indicative network probe against the same TikTok endpoints the
 Windows app uses.
 
+> The Python golden generators that used to live in `tools/` were removed
+> in the Go-only cleanup. `src/test/resources/golden-headers.json` is
+> committed as-is and remains the parity fixture (generators recoverable
+> from git history).
+
 ## Classification (read this first)
 
 | Claim | Verdict |

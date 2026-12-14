@@ -34,8 +34,8 @@ import (
 //go:embed all:web
 var webEmbed embed.FS
 
-// trayIconPNG is the 32x32 tray icon (scripts/make_mygo_icon.py). Without
-// TrayOptions.Icon, Windows shows a blank slot in the overflow tray.
+// trayIconPNG is the 32x32 tray icon. Without TrayOptions.Icon, Windows
+// shows a blank slot in the overflow tray.
 //
 //go:embed assets/tray-icon.png
 var trayIconPNG []byte

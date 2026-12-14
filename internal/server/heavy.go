@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 )
@@ -72,19 +73,24 @@ func (s *Server) submitHeavy(key string, work func() map[string]any) (map[string
 		}
 	}
 	if len(s.heavy) >= 200 {
-		// Prune oldest finished beyond 150 retained.
-		finished := []string{}
-		for tok, job := range s.heavy {
+		// Prune oldest finished first (mirror Python _heavy_submit): retain
+		// the newest 150 finished jobs so a just-finished job the UI is
+		// polling is never the one evicted. Unfinished jobs are never
+		// pruned (they may be the in-flight dedup targets).
+		finished := []*heavyJob{}
+		for _, job := range s.heavy {
 			if job.Finished != nil {
-				finished = append(finished, tok)
+				finished = append(finished, job)
 			}
 		}
-		// Insertion order fallback: tokens are random; prune arbitrary finished.
-		for _, tok := range finished {
-			if len(s.heavy) < 150 {
-				break
+		sort.Slice(finished, func(i, j int) bool {
+			if *finished[i].Finished != *finished[j].Finished {
+				return *finished[i].Finished < *finished[j].Finished
 			}
-			delete(s.heavy, tok)
+			return finished[i].Created < finished[j].Created
+		})
+		for _, job := range finished[:max(0, len(finished)-150)] {
+			delete(s.heavy, job.Token)
 		}
 	}
 	job := &heavyJob{

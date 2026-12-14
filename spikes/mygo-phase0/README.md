@@ -4,6 +4,10 @@ Throwaway de-risking spikes for `docs/research-mygo-port.md` (Option B: Go
 backend + existing web frontend). Results are recorded in that document;
 this folder is the evidence and the rerun recipe. Nothing here ships.
 
+> Python tooling removed in the Go-only cleanup: the `pyprobe.py`,
+> `difftest.py` and `pyserver.py` probes referenced below no longer exist
+> (recoverable from git history). The Go probes in each subfolder remain.
+
 | Folder | Spike | Run |
 |---|---|---|
 | `s1-impersonate/` | TLS/browser impersonation vs TikTok | `python pyprobe.py --cookies biggest`, then build `s1probe.exe` and run `-mode utls/-mode std` with/without `-cookies biggest|none`, `-headers none`, `-roomid <id>` |

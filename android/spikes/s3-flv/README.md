@@ -8,6 +8,11 @@ FLV demuxing, the Windows timestamp-normalisation rules, A/V sync maths,
 and stream-copy payload integrity. Everything that needs a device is
 labelled **BLOCKED-no-device** and is never claimed as passed.
 
+> The Python reference tools (`tools/flv_ref.py`, `tools/verify.py`,
+> `tools/make_damaged.py`) were removed in the Go-only cleanup; the
+> fixtures and recorded results below are retained as evidence (tools
+> recoverable from git history).
+
 ## What ran, what didn't (read this first)
 
 | Artifact | Status |

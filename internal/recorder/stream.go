@@ -66,6 +66,8 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		stopThis := false
 		stallReconnects := 0
 		eofReconnects := 0
+		lastLiveCheck := candidateStart
+		endedLiveChecks := 0
 		var ioErr error
 		var streamErr error
 
@@ -94,12 +96,12 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			return true
 		}
 
-		roomStillLive := func() (alive bool, known bool) {
+		roomStillLive := func(appendFresh bool) (alive bool, known bool) {
 			aliveRes, _, streams, err := api.ResolveStream(context.Background(), roomID, user)
 			if err != nil {
 				return false, false
 			}
-			if aliveRes && len(streams) > 0 {
+			if appendFresh && aliveRes && len(streams) > 0 {
 				fresh := usableFromStreams(streams)
 				tried := map[string]bool{}
 				for _, u := range liveURLs[:index] {
@@ -122,7 +124,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		}
 
 		markStalled := func() bool {
-			alive, known := roomStillLive()
+			alive, known := roomStillLive(true)
 			if known && !alive {
 				streamDead = true
 				j.emit("log", "Live stream ended — saving the recording…")
@@ -255,6 +257,28 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					} else if len(chunk) > 0 {
 						stallReconnects = 0
 						eofReconnects = 0
+						// Chunks flowing proves only that the CDN is
+						// sending, not that the creator is still live
+						// (ended rooms can keep delivering a slate at
+						// full bitrate, and the poller skips recording
+						// accounts). Re-verify liveness periodically;
+						// finish only on consecutive known-ended
+						// checks, never on an unknown (error) result.
+						if time.Since(lastLiveCheck) >= time.Duration(j.LiveCheckInterval*float64(time.Second)) {
+							lastLiveCheck = time.Now()
+							alive, known := roomStillLive(false)
+							if known && !alive {
+								endedLiveChecks++
+								if endedLiveChecks >= maxEndedLiveChecks {
+									streamDead = true
+									stopThis = true
+									j.emit("log", "Live stream ended — saving the recording…")
+									return false
+								}
+							} else if known && alive {
+								endedLiveChecks = 0
+							}
+						}
 					}
 					if len(chunk) > 0 {
 						fixed := normalizer.Feed(chunk)
@@ -350,7 +374,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					if !streamedLongEnough || eofReconnects >= maxEOFReconnects {
 						break
 					}
-					alive, known := roomStillLive()
+					alive, known := roomStillLive(true)
 					if known && !alive {
 						streamDead = true
 						j.emit("log", "Live stream ended — saving the recording…")
