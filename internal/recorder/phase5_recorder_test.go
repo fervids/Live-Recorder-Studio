@@ -904,3 +904,57 @@ func TestPhase5RecordTLSFailureRefreshesSessions(t *testing.T) {
 		t.Errorf("RefreshSessions calls = %d, want 1 (refreshed before the TLS retry)", got)
 	}
 }
+
+// Maintainer-reported live bug (2026-12-14): a recording ended after ~97s
+// because the CDN closed the connection (clean EOF) while the creator was
+// still live; the session converted instead of reconnecting. A candidate
+// that streamed a usable segment for a while now verifies liveness on EOF
+// and reconnects the same session; it only finishes when the room check
+// confirms the live ended.
+func TestPhase5RecordEOFReconnectsWhileLive(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "capture_flv.mp4")
+	attempts := 0
+	fake := &phase5DownloadFake{resolveAlive: true}
+	fake.download = func(_ string, emit func([]byte) bool) error {
+		attempts++
+		emit(bytes.Repeat([]byte("x"), 5000))
+		if attempts == 1 {
+			// Simulate a long-lived segment the CDN then closes cleanly.
+			time.Sleep(5100 * time.Millisecond)
+			return nil
+		}
+		// Second segment: the live has now really ended.
+		fake.resolveAlive = false
+		return nil
+	}
+	job := NewJob(&Job{Username: "creator", StallTimeout: 600, FFmpegPath: phase5MissingFFmpeg(t)})
+	job.recordStream(fake, "creator", "123", []string{"https://cdn/a.flv"}, out)
+	if attempts != 2 {
+		t.Fatalf("download attempts = %d, want 2 (EOF must reconnect while live, then finish on confirmed end)", attempts)
+	}
+}
+
+// A late chunk after a lag on an already-healthy segment must be absorbed
+// by the same candidate (the normaliser splices the jump), not end the
+// session. The no-usable-segment case still rotates (see
+// TestPhase5RecordStallRotatesCDN).
+func TestPhase5RecordLagChunkContinuesSameCandidate(t *testing.T) {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "capture_flv.mp4")
+	fake := &phase5DownloadFake{resolveAlive: true, download: func(url string, emit func([]byte) bool) error {
+		if strings.HasSuffix(url, "a.flv") {
+			emit(bytes.Repeat([]byte("x"), 5000))
+			time.Sleep(800 * time.Millisecond)
+			emit(bytes.Repeat([]byte("x"), 5000))
+			return nil
+		}
+		emit(bytes.Repeat([]byte("x"), 5000))
+		return nil
+	}}
+	job := NewJob(&Job{Username: "creator", StallTimeout: 0.25, FFmpegPath: phase5MissingFFmpeg(t)})
+	job.recordStream(fake, "creator", "123", []string{"https://cdn/a.flv", "https://cdn/b.flv"}, out)
+	if len(fake.tried) != 1 || !strings.HasSuffix(fake.tried[0], "a.flv") {
+		t.Errorf("tried = %v, want only a.flv (lag on a healthy segment must continue, not rotate/end)", fake.tried)
+	}
+}

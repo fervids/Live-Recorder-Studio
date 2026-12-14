@@ -22,10 +22,16 @@ const (
 	maxNetworkRetries = 5
 	maxStallUnknown   = 2
 	maxStallAlive     = 3
-	recordFlushBytes  = 128 * 1024
-	reconnectBaseS    = 0.1
-	reconnectMaxS     = 2.0
-	minStreamBytes    = 4096
+	// In-place reconnect budgets for a candidate that already delivered a
+	// usable segment: a lag or a clean CDN EOF should not end a recording
+	// whose creator is still live (maintainer decision 2026-12-14,
+	// superseding the Python finish-on-stall semantics).
+	maxStallReconnects = 5
+	maxEOFReconnects   = 5
+	recordFlushBytes   = 128 * 1024
+	reconnectBaseS     = 0.1
+	reconnectMaxS      = 2.0
+	minStreamBytes     = 4096
 )
 
 // API is the subset of tiktok.API the recorder needs (test seam).

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
@@ -40,7 +41,11 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 	exhausted := true // for-else equivalent
 	fatalHandled := false
 
-	for idx0, liveURL := range liveURLs {
+	// Index-based, not range: roomStillLive may append freshly signed
+	// candidate URLs mid-session and those must be visited (Python parity;
+	// a Go range loop would never see them).
+	for idx0 := 0; idx0 < len(liveURLs); idx0++ {
+		liveURL := liveURLs[idx0]
 		index := idx0 + 1
 		if j.isStopped() {
 			exhausted = false
@@ -54,10 +59,13 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		reconnectsBefore := normalizer.reconnects
 		avcChangedBefore := normalizer.avcConfigChanged
 		lastChunk := time.Now()
+		candidateStart := time.Now()
 		networkRetries := 0
 		retryCapHit := false
 		rotateToNext := false
 		stopThis := false
+		stallReconnects := 0
+		eofReconnects := 0
 		var ioErr error
 		var streamErr error
 
@@ -177,7 +185,19 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			}
 			j.emit("log", fmt.Sprintf("%s — reconnecting… (%d/%d)", label, networkRetries, maxNetworkRetries))
 			if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
-				if !markStalled() {
+				dead := markStalled()
+				if !dead && !streamDead && cdnBytesWritten >= minStreamBytes && stallReconnects < maxStallReconnects {
+					// Lagging CDN, live creator, healthy segment already
+					// captured: reconnect this candidate in place and keep
+					// the session instead of converting mid-live.
+					stallReconnects++
+					j.emit("log", fmt.Sprintf("Stream stalled but still live — reconnecting… (%d/%d)", stallReconnects, maxStallReconnects))
+					if j.waitJittered(reconnectDelay(networkRetries), 0.5, 0.75) {
+						stopThis = true
+					}
+					return
+				}
+				if !dead {
 					j.emit("log", "Stream stalled — trying next stream…")
 				}
 				stopThis = true
@@ -215,12 +235,26 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						stopThis = true
 						return false
 					}
-					if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
-						if !markStalled() {
-							j.emit("log", fmt.Sprintf("No data for %ds — trying next stream…", int(j.StallTimeout)))
+					gap := time.Since(lastChunk)
+					if gap >= time.Duration(j.StallTimeout*float64(time.Second)) {
+						dead := markStalled()
+						if dead || streamDead {
+							stopThis = true
+							return false
 						}
-						stopThis = true
-						return false
+						if cdnBytesWritten < minStreamBytes {
+							j.emit("log", fmt.Sprintf("No data for %ds — trying next stream…", int(j.StallTimeout)))
+							stopThis = true
+							return false
+						}
+						// Late chunk on a healthy segment: the connection is
+						// alive and the creator is still live, so absorb the
+						// lag and keep recording (the normaliser splices the
+						// timestamp jump) instead of ending the session.
+						j.emit("log", fmt.Sprintf("Stream lagged %ds — still live, continuing.", int(gap.Seconds())))
+					} else if len(chunk) > 0 {
+						stallReconnects = 0
+						eofReconnects = 0
 					}
 					if len(chunk) > 0 {
 						fixed := normalizer.Feed(chunk)
@@ -261,6 +295,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					}
 					dctx, cancel := context.WithCancel(context.Background())
 					doneWatch := make(chan struct{})
+					var stallFired atomic.Bool
 					go func() {
 						ticker := time.NewTicker(200 * time.Millisecond)
 						defer ticker.Stop()
@@ -270,6 +305,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 								return
 							case <-ticker.C:
 								if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
+									stallFired.Store(true)
 									cancel()
 									return
 								}
@@ -287,6 +323,12 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						if handleHTTPStatus(derr) {
 							continue
 						}
+						if stallFired.Load() {
+							// Our stall watcher canceled this attempt: a
+							// lagging CDN on a live room, not a fatal error.
+							handleNetworkError(derr)
+							continue
+						}
 						if !isRetryableNetworkError(derr) {
 							streamErr = derr
 							break
@@ -294,7 +336,33 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						handleNetworkError(derr)
 						continue
 					}
-					break
+					// Clean EOF: the CDN closed the connection. Python
+					// finishes the session here; that ended recordings
+					// mid-live when the CDN rotated connections (observed
+					// 2026-12-14: EOF at 97s, room still live, preview
+					// unaffected). If the room is still live and this
+					// candidate already streamed a while, reconnect the
+					// same session instead of converting.
+					if j.isStopped() || stopThis {
+						break
+					}
+					streamedLongEnough := cdnBytesWritten >= minStreamBytes && time.Since(candidateStart) >= 5*time.Second
+					if !streamedLongEnough || eofReconnects >= maxEOFReconnects {
+						break
+					}
+					alive, known := roomStillLive()
+					if known && !alive {
+						streamDead = true
+						j.emit("log", "Live stream ended — saving the recording…")
+						break
+					}
+					eofReconnects++
+					j.emit("log", fmt.Sprintf("Stream ended — reconnecting… (%d/%d)", eofReconnects, maxEOFReconnects))
+					if j.waitJittered(reconnectDelay(eofReconnects), 0.5, 0.75) {
+						stopThis = true
+						break
+					}
+					continue
 				}
 
 				// Tail flush (mirror finally block).
