@@ -16,17 +16,19 @@
     -webkit-font-smoothing: antialiased;
   }
   .boot {
-    width: min(360px, 86vw); text-align: center;
+    width: min(520px, 92vw); text-align: center;
     animation: fade .35s ease;
   }
-  .logo {
-    width: 72px; height: 72px; margin: 0 auto 20px;
-    display: grid; place-items: center;
-    border-radius: 18px; background: #15171a;
-    border: 1px solid #232529;
+  .banner-img {
+    display: block; width: min(480px, 86vw); aspect-ratio: 16 / 9;
+    object-fit: cover; margin: 0 auto 20px;
+    border-radius: 14px; border: 1px solid #232529; background: #0b0c10;
     box-shadow: 0 16px 40px rgba(0,0,0,.45);
   }
-  .logo img { width: 46px; height: 46px; }
+  .banner-img.fallback {
+    width: 72px; height: 72px; aspect-ratio: auto; object-fit: contain;
+    padding: 12px; border-radius: 18px; background: #15171a;
+  }
   h1 { margin: 0 0 8px; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
   p { margin: 0; font-size: 12px; color: #8a8f98; min-height: 18px; }
   .bar {
@@ -59,7 +61,8 @@
 </head>
 <body>
   <div class="boot" role="status" aria-live="polite">
-    <div class="logo"><img src="__FAVICON__" alt="" /></div>
+    <img class="banner-img" src="__BANNER__" alt="Live Recorder Studio"
+         onerror="this.onerror=null;this.src='__FAVICON__';this.classList.add('fallback')" />
     <h1 id="title">Starting Studio…</h1>
     <p id="status">Preparing local services</p>
     <div class="bar"><i></i></div>

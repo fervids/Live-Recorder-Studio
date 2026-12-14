@@ -97,9 +97,12 @@ def _boot_url(api_url: str) -> tuple[str, Path]:
     """
     web_dir = Path(__file__).resolve().parent / "web"
     template = web_dir / "loading.html"
+    banner = web_dir / "banner.png"
     html = (template.read_text(encoding="utf-8")
             .replace("__API_BASE__", api_url.rstrip("/"))
-            .replace("__FAVICON__", (web_dir / "favicon.svg").as_uri()))
+            .replace("__FAVICON__", (web_dir / "favicon.svg").as_uri())
+            .replace("__BANNER__", banner.as_uri() if banner.is_file()
+                     else (web_dir / "favicon.svg").as_uri()))
     # Bake the test-build notice into the boot page as well: the Studio page
     # cannot show its banner until the API answers inside the window.
     if test_build():

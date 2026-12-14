@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/live-recorder-studio-logo.png" alt="Live Recorder Studio" width="110">
+  <img src="assets/live-recorder-studio-banner.png" alt="Live Recorder Studio" width="720">
 </p>
 
 <h1 align="center">TikTok Live Recorder Studio</h1>

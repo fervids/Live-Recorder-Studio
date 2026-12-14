@@ -1356,7 +1356,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/loading":
                 return self._static("loading.html")
             if path.startswith("/vendor/") or path in (
-                "/app.js", "/styles.css", "/favicon.svg",
+                "/app.js", "/styles.css", "/favicon.svg", "/banner.png",
                 "/glass.css", "/glass.js",  # optional Liquid Glass theme
                 "/mica.css",  # optional Mica (Windows-style) theme
             ):
