@@ -36,6 +36,7 @@ from gui.webapp.state import (
     unlink_with_retry,
     scrub_proxy_path,
     scrub_proxy_ready,
+    normalise_window_material,
 )
 from gui.webapp import stream as stream_mod
 from gui.webapp.updater import UPDATER
@@ -119,7 +120,8 @@ TRIM_MAX_WAIT_S = 7200
 _STRING_SETTINGS = {
     "output_dir", "bitrate", "ffmpeg_path", "theme", "preview_quality",
     "proxy", "webhook_url", "encoder", "fingerprint_profile", "locale",
-    "tls_version", "jitter_profile", "telemetry_endpoint",
+    "tls_version", "jitter_profile", "telemetry_endpoint", "window_material",
+    "discord_client_id",
 }
 _ENCODER_CHOICES = {
     "auto", "libx264", "h264_nvenc", "h264_qsv", "h264_amf", "h264_mf",
@@ -1356,6 +1358,7 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith("/vendor/") or path in (
                 "/app.js", "/styles.css", "/favicon.svg",
                 "/glass.css", "/glass.js",  # optional Liquid Glass theme
+                "/mica.css",  # optional Mica (Windows-style) theme
             ):
                 return self._static(path.lstrip("/"))
             if path == "/api/bootstrap":
@@ -2301,6 +2304,11 @@ class Handler(BaseHTTPRequestHandler):
                         valid = False
                     if not valid:
                         raise _RequestError("Invalid webhook_url")
+                if "discord_client_id" in data and data["discord_client_id"]:
+                    if not re.fullmatch(r"\d{17,20}", str(data["discord_client_id"]).strip()):
+                        raise _RequestError(
+                            "discord_client_id must be the numeric Discord Application ID"
+                        )
                 if "ffmpeg_path" in data and not _valid_ffmpeg_path(data["ffmpeg_path"]):
                     raise _RequestError(
                         "ffmpeg_path must be a PATH name such as ffmpeg.exe "
@@ -2318,6 +2326,7 @@ class Handler(BaseHTTPRequestHandler):
                     "notify_on_live", "notify_on_start", "notify_on_finish",
                     "notify_on_error", "notify_sound", "rate_saver",
                     "update_check_enabled", "telemetry_enabled", "liquid_glass",
+                    "discord_presence",
                 )
                 numeric = {}
                 for key, default, minimum, maximum, integer in (
@@ -2343,6 +2352,23 @@ class Handler(BaseHTTPRequestHandler):
                 updates.update(numeric)
                 if updates.get("theme", STATE.settings.get("theme")) not in ("dark", "light"):
                     updates["theme"] = "dark"
+                # One window material at a time. An explicit window_material
+                # wins; a payload carrying only the legacy liquid_glass
+                # flag (older clients/backups) derives the material from
+                # it. normalise_* re-syncs the liquid_glass mirror; only
+                # write the keys back when the payload touched either one
+                # so unrelated saves leave the stored choice untouched.
+                if "window_material" in updates or "liquid_glass" in updates:
+                    merged = dict(STATE.settings)
+                    merged.update(updates)
+                    if "window_material" not in updates:
+                        # Legacy-only payload (liquid_glass flag): derive
+                        # the material from it instead of keeping the
+                        # currently stored material.
+                        merged.pop("window_material", None)
+                    normalise_window_material(merged)
+                    updates["window_material"] = merged["window_material"]
+                    updates["liquid_glass"] = merged["liquid_glass"]
                 with STATE.lock:
                     STATE.settings.update(updates)
                     STATE.save()
@@ -2351,6 +2377,11 @@ class Handler(BaseHTTPRequestHandler):
                 # Apply a telemetry on/off or endpoint change immediately.
                 try:
                     STATE.refresh_telemetry()
+                except Exception:
+                    pass
+                # Same for the Discord Rich Presence opt-in/client id.
+                try:
+                    STATE.refresh_discord_presence()
                 except Exception:
                     pass
                 return self._json({"settings": settings})
@@ -2384,6 +2415,9 @@ class Handler(BaseHTTPRequestHandler):
             "telemetry": STATE.telemetry_public()
             if callable(getattr(STATE, "telemetry_public", None))
             else {"enabled_setting": STATE.settings.get("telemetry_enabled", True)},
+            "discord": STATE.discord_public()
+            if callable(getattr(STATE, "discord_public", None))
+            else {"enabled": False, "state": "off", "connected": False},
         }
 
     def _static(self, rel: str):
@@ -2482,6 +2516,11 @@ class Handler(BaseHTTPRequestHandler):
             idx = 0
         idx = max(0, min(idx, len(streams) - 1))
         sel = streams[idx]
+        # Let the Discord status follow what is being previewed.
+        try:
+            STATE.note_preview(acc["username"])
+        except Exception:
+            pass
         if sel.get("format") == "hls":
             url = f"/hls/{quote(acc['username'])}/playlist.m3u8?q={idx}"
             mode = "hls"

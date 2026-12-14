@@ -193,7 +193,7 @@ class StorageBytesTests(unittest.TestCase):
 
 
 class ResetSettingsTests(unittest.TestCase):
-    """Reset-to-defaults must include telemetry and liquid glass."""
+    """Reset-to-defaults must include telemetry and the window material."""
 
     def setUp(self):
         self.js = _read("app.js")
@@ -204,7 +204,7 @@ class ResetSettingsTests(unittest.TestCase):
 
     def test_reset_sets_telemetry_and_liquid_glass(self):
         self.assertIn('$("#setTelemetry").checked = true;', self.reset_body)
-        self.assertIn('$("#setLiquidGlass").checked = false;', self.reset_body)
+        self.assertIn('$("#setWindowMaterial").value = "flat";', self.reset_body)
 
     def test_reset_clears_telemetry_endpoint_via_state(self):
         # There is no endpoint DOM field; saveSettings carries the endpoint
@@ -218,6 +218,7 @@ class ResetSettingsTests(unittest.TestCase):
 
         self.assertIs(DEFAULT_SETTINGS["telemetry_enabled"], True)
         self.assertIs(DEFAULT_SETTINGS["liquid_glass"], False)
+        self.assertEqual(DEFAULT_SETTINGS["window_material"], "flat")
         self.assertEqual(DEFAULT_SETTINGS["telemetry_endpoint"], "")
 
 

@@ -1,0 +1,255 @@
+/* =====================================================================
+   MICA
+   A Windows 11 Fluent material adapted to the web, like glass.css is an
+   iOS 26 material. Where Liquid Glass refracts a colourful field with
+   specular rims and a pointer highlight, Mica is the opposite temperament:
+   an opaque, calm window background tinted by the accent colour, a fine
+   grain over a very soft luminance drift, and flat layered surfaces
+   floating on top with hairline borders and no shadows of their own.
+
+   This is a CSS material, not the native DWM system backdrop: a WebView2
+   child window covers the whole client area, so the OS backdrop would
+   sit hidden underneath it (and the Edge/Chrome fallback window could
+   not show one at all). Painting the material in CSS keeps it identical
+   in every window, switchable instantly, and free of the transparency
+   hacks that can blank hardware-accelerated video. Nothing animates, so
+   reduced-motion needs no special case.
+
+   Opt-in only: app.js attaches this file when Settings → Window material
+   is set to Mica (body[data-mica="on"]). Mutually exclusive with
+   glass.css. Video stages stay opaque, exactly as in the flat theme.
+   ===================================================================== */
+body[data-mica="on"] {
+  --mica-layer:      rgba(255, 255, 255, 0.07);   /* cards, tiles */
+  --mica-layer-2:    rgba(255, 255, 255, 0.05);   /* controls, chips */
+  --mica-strong:     rgba(43, 43, 47, 0.97);      /* dialogs, toasts */
+  --mica-border:     rgba(255, 255, 255, 0.14);
+  --mica-border-2:   rgba(255, 255, 255, 0.09);
+  --mica-flyout-shadow: 0 8px 32px rgba(0, 0, 0, .45);
+  --mica-noise-opacity: .05;
+}
+body[data-mica="on"][data-theme="light"] {
+  --mica-layer:      rgba(255, 255, 255, 0.78);
+  --mica-layer-2:    rgba(255, 255, 255, 0.52);
+  --mica-strong:     rgba(255, 255, 255, 0.97);
+  --mica-border:     rgba(0, 0, 0, 0.16);
+  --mica-border-2:   rgba(0, 0, 0, 0.09);
+  --mica-flyout-shadow: 0 8px 32px rgba(30, 40, 70, .18);
+  --mica-noise-opacity: .04;
+}
+
+/* The material itself: a heavily softened accent tint over a neutral
+   field, with a barely-there vertical luminance drift. Deliberately
+   desaturated and low-contrast — content on it must stay the focus. */
+body[data-mica="on"] {
+  background:
+    radial-gradient(85% 65% at 12% 0%,   rgba(94, 106, 210, .17), transparent 62%),
+    radial-gradient(60% 50% at 100% 18%, rgba(0, 160, 190, .10), transparent 58%),
+    radial-gradient(75% 60% at 88% 112%, rgba(150, 95, 205, .10), transparent 60%),
+    linear-gradient(180deg, #26282e, #212228);
+}
+body[data-mica="on"][data-theme="light"] {
+  background:
+    radial-gradient(85% 65% at 12% 0%,   rgba(94, 106, 210, .13), transparent 62%),
+    radial-gradient(60% 50% at 100% 18%, rgba(0, 170, 195, .10), transparent 58%),
+    radial-gradient(75% 60% at 88% 112%, rgba(165, 110, 215, .10), transparent 60%),
+    linear-gradient(180deg, #f3f3f3, #eceef2);
+}
+
+/* The grain. Real Mica carries a 1px noise texture so broad flat areas
+   never band; an inline SVG turbulence tile gives the same effect at a
+   few percent opacity, under every surface. */
+body[data-mica="on"]::before {
+  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
+  opacity: var(--mica-noise-opacity);
+  background-image: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='160' height='160' filter='url(%23n)' opacity='0.55'/></svg>");
+}
+body[data-mica="on"]::after { content: none; }
+body[data-mica="on"] .app { position: relative; z-index: 1; }
+
+/* Window chrome shows the material through; there is no surface of
+   their own, only the hairline that separates them from the page. */
+body[data-mica="on"] .sidebar {
+  background: transparent;
+  border-right: 1px solid var(--mica-border-2);
+  box-shadow: none;
+}
+body[data-mica="on"] .topbar {
+  background: transparent;
+  border-bottom: 1px solid var(--mica-border-2);
+  box-shadow: none;
+}
+
+/* Cards and their kin are solid layers floating on the material:
+   flat fill, hairline border, no shadow, no highlight. */
+body[data-mica="on"] .card,
+body[data-mica="on"] .engine-card,
+body[data-mica="on"] .tile:not(.video) {
+  background: var(--mica-layer);
+  border: 1px solid var(--mica-border-2);
+  box-shadow: none;
+}
+body[data-mica="on"] .card:hover { border-color: var(--mica-border); }
+body[data-mica="on"] .tile:hover { border-color: var(--mica-border); transform: none; }
+
+/* Navigation: the selected item is a quiet filled pill (an inset ring,
+   so selecting never shifts the layout by a pixel). */
+body[data-mica="on"] .nav-item:hover { background: var(--mica-layer-2); color: var(--text); }
+body[data-mica="on"] .nav-item.active {
+  background: var(--mica-layer);
+  box-shadow: inset 0 0 0 1px var(--mica-border-2);
+  color: var(--text);
+}
+body[data-mica="on"] .nav-badge,
+body[data-mica="on"] .brand-mark {
+  background: var(--mica-layer-2);
+  border: 1px solid var(--mica-border-2);
+}
+
+/* Controls sit one layer down from cards. Focus is a plain accent
+   border — Fluent draws no glow ring around text fields. */
+body[data-mica="on"] .quick-add, body[data-mica="on"] .mv-add,
+body[data-mica="on"] .seg, body[data-mica="on"] .input,
+body[data-mica="on"] textarea.input, body[data-mica="on"] .select-wrap select {
+  background: var(--mica-layer-2);
+  border: 1px solid var(--mica-border-2);
+  box-shadow: none;
+  color: var(--text);
+}
+body[data-mica="on"] .quick-add:focus-within,
+body[data-mica="on"] .mv-add:focus-within,
+body[data-mica="on"] .input:focus {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+body[data-mica="on"] .quick-add kbd {
+  background: var(--mica-layer);
+  border-color: var(--mica-border-2);
+}
+body[data-mica="on"] .seg-btn.active {
+  background: var(--mica-layer);
+  box-shadow: inset 0 0 0 1px var(--mica-border-2);
+  color: var(--text);
+}
+body[data-mica="on"] .btn-ghost, body[data-mica="on"] .mini-btn,
+body[data-mica="on"] .icon-btn {
+  background: var(--mica-layer-2);
+  border: 1px solid var(--mica-border-2);
+  box-shadow: none;
+  color: var(--text-2);
+}
+body[data-mica="on"] .btn-ghost:hover, body[data-mica="on"] .mini-btn:hover,
+body[data-mica="on"] .icon-btn:hover {
+  background: var(--mica-layer);
+  border-color: var(--mica-border);
+  color: var(--text);
+  transform: none;
+  box-shadow: none;
+}
+body[data-mica="on"] .btn:active { transform: none; }
+/* Primary and Record stay flat accent/live solids from styles.css;
+   just make sure no material sheen ever creeps back onto them. */
+body[data-mica="on"] .btn-primary,
+body[data-mica="on"] .btn-record { background-image: none; box-shadow: none; }
+
+/* Chips, toggles and small cells take the control layer. */
+body[data-mica="on"] .pill, body[data-mica="on"] .status-chip,
+body[data-mica="on"] .live-pill, body[data-mica="on"] .request-cell,
+body[data-mica="on"] .chart, body[data-mica="on"] .cookie-row {
+  background: var(--mica-layer-2);
+  border: 1px solid var(--mica-border-2);
+}
+/* Thin tracks take the fill only — a border would eat their inner bar. */
+body[data-mica="on"] .session-bar,
+body[data-mica="on"] .timeline-track, body[data-mica="on"] .compare-bar {
+  background: var(--mica-layer-2);
+}
+body[data-mica="on"] .live-pill.on, body[data-mica="on"] .status-chip.live {
+  background: rgba(255, 59, 92, .14);
+  border-color: rgba(255, 59, 92, .35);
+}
+body[data-mica="on"] .switch i {
+  background: var(--mica-layer-2);
+  border: 1px solid var(--mica-border);
+}
+body[data-mica="on"] .switch input:checked + i {
+  background: var(--accent);
+  border-color: transparent;
+}
+body[data-mica="on"] .form label.check input[type="checkbox"] {
+  background: var(--mica-layer-2);
+  border: 1px solid var(--mica-border);
+}
+body[data-mica="on"] .form label.check input[type="checkbox"]:checked {
+  background: var(--accent);
+  border-color: transparent;
+}
+
+/* Flyouts are the one place Mica allows elevation: near-opaque layer,
+   hairline border, and a soft shadow. The dim behind a dialog stays a
+   plain dim — there is no backdrop blur in this material. */
+body[data-mica="on"] .modal-backdrop {
+  background: rgba(0, 0, 0, .45);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+body[data-mica="on"] .player-dialog, body[data-mica="on"] .editor-dialog,
+body[data-mica="on"] .cookie-gate-dialog {
+  background: var(--mica-strong);
+  border: 1px solid var(--mica-border);
+  box-shadow: var(--mica-flyout-shadow);
+}
+body[data-mica="on"] .toast {
+  background: var(--mica-strong);
+  border: 1px solid var(--mica-border);
+  box-shadow: var(--mica-flyout-shadow);
+}
+body[data-mica="on"] .edit-tooltip, body[data-mica="on"] .scrub-tooltip,
+body[data-mica="on"] .zoom-group {
+  background: var(--mica-strong);
+  border: 1px solid var(--mica-border-2);
+  box-shadow: var(--mica-flyout-shadow);
+}
+body[data-mica="on"] .update-banner {
+  background: var(--mica-layer);
+  border: 1px solid var(--mica-border);
+  box-shadow: none;
+}
+body[data-mica="on"] .update-banner.is-error { background: rgba(235, 87, 87, .12); }
+body[data-mica="on"] .update-banner.is-warn { background: rgba(242, 148, 76, .12); }
+
+body[data-mica="on"] ::-webkit-scrollbar-thumb { background: rgba(140, 148, 165, .35); }
+body[data-mica="on"] ::-webkit-scrollbar-thumb:hover { background: rgba(140, 148, 165, .55); }
+body[data-mica="on"] :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Light theme: the flat theme's light rules paint several surfaces
+   near-white with their own colours. Restate the touched ones at
+   mica scope so the material wins there too (same specificity as the
+   light rules, later stylesheet). */
+body[data-mica="on"][data-theme="light"] .btn-ghost,
+body[data-mica="on"][data-theme="light"] .mini-btn,
+body[data-mica="on"][data-theme="light"] .input,
+body[data-mica="on"][data-theme="light"] .quick-add,
+body[data-mica="on"][data-theme="light"] .mv-add,
+body[data-mica="on"][data-theme="light"] .select-wrap select,
+body[data-mica="on"][data-theme="light"] .seg,
+body[data-mica="on"][data-theme="light"] .seg-btn.active,
+body[data-mica="on"][data-theme="light"] .pill,
+body[data-mica="on"][data-theme="light"] .status-chip,
+body[data-mica="on"][data-theme="light"] .toast,
+body[data-mica="on"][data-theme="light"] .request-cell,
+body[data-mica="on"][data-theme="light"] .chart,
+body[data-mica="on"][data-theme="light"] .cookie-row {
+  background-color: var(--mica-layer-2);
+  color: var(--text);
+  border-color: var(--mica-border-2);
+}
+body[data-mica="on"][data-theme="light"] .card,
+body[data-mica="on"][data-theme="light"] .engine-card,
+body[data-mica="on"][data-theme="light"] .tile:not(.video) {
+  background-color: var(--mica-layer);
+}
+body[data-mica="on"][data-theme="light"] .nav-item:hover { background-color: var(--mica-layer-2); }
+body[data-mica="on"][data-theme="light"] .nav-item.active { background-color: var(--mica-layer); }
+body[data-mica="on"][data-theme="light"] .live-pill.on,
+body[data-mica="on"][data-theme="light"] .status-chip.live { background-color: rgba(255, 59, 92, .12); }

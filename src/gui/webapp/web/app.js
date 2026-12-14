@@ -3927,20 +3927,46 @@ function renderLogs() {
 }
 
 /* ---------------------------------------------------------------- settings */
-/* Liquid Glass is an opt-in addition: the original theme stays the default
-   and the glass stylesheet is only attached when the setting is enabled. */
-function applyLiquidGlass(enabled) {
-  document.body.dataset.glass = enabled ? "on" : "off";
-  let link = document.getElementById("liquidGlassCss");
-  if (enabled && !link) {
-    link = document.createElement("link");
-    link.id = "liquidGlassCss";
-    link.rel = "stylesheet";
-    link.href = "/glass.css";
-    document.head.appendChild(link);
-  } else if (!enabled && link) {
-    link.remove();
+/* Window material is an opt-in addition: the original flat theme stays
+   the default and exactly one material stylesheet (Liquid Glass or Mica)
+   is attached, only while that material is selected. The dataset flags
+   also gate the material scripts (glass.js pointer tracking stays inert
+   unless dataset.glass is "on"). */
+const WINDOW_MATERIAL_CSS = { liquid_glass: "/glass.css", mica: "/mica.css" };
+
+function materialFromSettings(s) {
+  const m = s && s.window_material;
+  if (m === "liquid_glass" || m === "mica" || m === "flat") return m;
+  return s && s.liquid_glass ? "liquid_glass" : "flat";
+}
+
+function applyWindowMaterial(material) {
+  document.body.dataset.glass = material === "liquid_glass" ? "on" : "off";
+  document.body.dataset.mica = material === "mica" ? "on" : "off";
+  let link = document.getElementById("windowMaterialCss");
+  const href = WINDOW_MATERIAL_CSS[material] || null;
+  if (!href) {
+    if (link) link.remove();
+    return;
   }
+  if (!link) {
+    link = document.createElement("link");
+    link.id = "windowMaterialCss";
+    link.rel = "stylesheet";
+    document.head.appendChild(link);
+  }
+  if (link.getAttribute("href") !== href) link.setAttribute("href", href);
+}
+
+function renderDiscordStatus() {
+  const el = $("#discordStatus");
+  if (!el) return;
+  const d = state.discord || {};
+  if (!d.enabled) { el.textContent = ""; return; }
+  if (d.state === "connected") el.textContent = "Connected to Discord.";
+  else if (d.state === "invalid") el.textContent = "Discord rejected that Application ID — double-check the ID above.";
+  else if (d.state === "no-id") el.textContent = "No Discord app is configured in this build yet — paste an Application ID above to switch the status on.";
+  else el.textContent = "Waiting for Discord — the status connects automatically when Discord is running.";
 }
 
 function fillSettings() {
@@ -3961,6 +3987,9 @@ function fillSettings() {
   $("#setUseTikrec").checked = s.use_tikrec !== false;
   $("#setProxy").value = s.proxy || "";
   $("#setWebhook").value = s.webhook_url || "";
+  $("#setDiscordPresence").checked = !!s.discord_presence;
+  $("#setDiscordClientId").value = s.discord_client_id || "";
+  renderDiscordStatus();
   $("#setNotifyLive").checked = s.notify_on_live !== false;
   $("#setNotifyStart").checked = !!s.notify_on_start;
   $("#setNotifyFinish").checked = s.notify_on_finish !== false;
@@ -3991,8 +4020,9 @@ function fillSettings() {
   $("#setTelemetry").checked = s.telemetry_enabled !== false;
   $("#setTheme").value = s.theme || "dark";
   document.body.dataset.theme = s.theme || "dark";
-  $("#setLiquidGlass").checked = !!s.liquid_glass;
-  applyLiquidGlass(!!s.liquid_glass);
+  const windowMaterial = materialFromSettings(s);
+  $("#setWindowMaterial").value = windowMaterial;
+  applyWindowMaterial(windowMaterial);
 }
 
 function _numValue(id, fallback, lo, hi) {
@@ -4042,6 +4072,8 @@ async function saveSettings(savedMessage = "Settings saved") {
     use_tikrec: $("#setUseTikrec").checked,
     proxy: ($("#setProxy").value || "").trim(),
     webhook_url: ($("#setWebhook").value || "").trim(),
+    discord_presence: $("#setDiscordPresence").checked,
+    discord_client_id: ($("#setDiscordClientId").value || "").trim(),
     notify_on_live: $("#setNotifyLive").checked,
     notify_on_start: $("#setNotifyStart").checked,
     notify_on_finish: $("#setNotifyFinish").checked,
@@ -4071,7 +4103,8 @@ async function saveSettings(savedMessage = "Settings saved") {
     telemetry_enabled: $("#setTelemetry").checked,
     telemetry_endpoint: ((state.settings && state.settings.telemetry_endpoint) || ""),
     theme: $("#setTheme").value === "light" ? "light" : "dark",
-    liquid_glass: $("#setLiquidGlass").checked,
+    window_material: $("#setWindowMaterial").value,
+    liquid_glass: $("#setWindowMaterial").value === "liquid_glass",
   };
   // Safety net: never leave the button wedged on "Saving…" if a request hangs.
   const guard = setTimeout(() => {
@@ -4323,6 +4356,7 @@ async function bootstrap() {
     $("#version").textContent = data.version || "7.9.10";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
+    state.discord = data.discord || {};
     if (data.telemetry && data.telemetry.install_id) {
       const el = $("#telemetryStatus");
       if (el) el.textContent = `Installation ID ${data.telemetry.install_id.slice(0, 8)}… · ${data.telemetry.queued || 0} queued`;
@@ -4970,6 +5004,8 @@ $("#resetSettings").addEventListener("click", async () => {
   $("#setUseTikrec").checked = true;
   $("#setProxy").value = "";
   $("#setWebhook").value = "";
+  $("#setDiscordPresence").checked = false;
+  $("#setDiscordClientId").value = "";
   $("#setNotifyLive").checked = true;
   $("#setNotifyStart").checked = false;
   $("#setNotifyFinish").checked = true;
@@ -5001,7 +5037,7 @@ $("#resetSettings").addEventListener("click", async () => {
   // from state.settings, so clearing it there is what resets it.
   if (state.settings) state.settings.telemetry_endpoint = "";
   $("#setTheme").value = "dark";
-  $("#setLiquidGlass").checked = false;
+  $("#setWindowMaterial").value = "flat";
   await saveSettings("Settings reset to defaults");
 });
 $("#checkUpdateBtn").addEventListener("click", checkForUpdates);

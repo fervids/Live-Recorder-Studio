@@ -447,13 +447,26 @@ DEFAULT_SETTINGS = {
     "retention_days": 0,
     "max_recording_seconds": 0,
     "theme": "dark",
-    # Optional iOS 26-style glass look. Off by default: the original flat
-    # theme stays the default and glass is loaded only when enabled.
+    # Window material behind the flat theme: "flat" (default), the optional
+    # iOS 26-style "liquid_glass", or the Windows 11-style "mica". Only one
+    # material stylesheet is attached at a time, selected in the UI; the
+    # flat theme stays the default. ``liquid_glass`` is kept as a synced
+    # legacy mirror (true exactly when the material is liquid glass) so
+    # settings/backups written before window_material existed still work.
+    "window_material": "flat",
     "liquid_glass": False,
     "use_tikrec": True,
     "check_concurrency": 3,
     "proxy": "",
     "webhook_url": "",
+    # Discord Rich Presence ("now playing" status). Opt-in and off by
+    # default: the status is visible to the user's Discord friends.
+    # Blank client id uses the project's built-in Discord app
+    # (discord_rpc.SHARED_CLIENT_ID) so users need no developer app of
+    # their own; a pasted id overrides it (public identifier, not a
+    # secret). Discord rejects unregistered ids at handshake.
+    "discord_presence": False,
+    "discord_client_id": "",
     "notify_on_live": True,
     "notify_on_start": False,
     "notify_on_finish": True,
@@ -493,6 +506,26 @@ DEFAULT_SETTINGS = {
     "telemetry_enabled": True,
     "telemetry_endpoint": "",
 }
+
+
+# The one window material in use at a time (Settings → Window material).
+WINDOW_MATERIALS = ("flat", "liquid_glass", "mica")
+
+
+def normalise_window_material(settings: dict) -> dict:
+    """Canonicalise the window-material keys of a settings dict in place.
+
+    A valid ``window_material`` wins. Anything else (missing key in a
+    pre-material backup, or a bogus value from a hand-edited file) falls
+    back to the legacy ``liquid_glass`` flag, then to ``"flat"``. The
+    ``liquid_glass`` mirror is then re-synced so both keys always agree.
+    """
+    material = settings.get("window_material")
+    if material not in WINDOW_MATERIALS:
+        material = "liquid_glass" if settings.get("liquid_glass") else "flat"
+    settings["window_material"] = material
+    settings["liquid_glass"] = material == "liquid_glass"
+    return settings
 
 
 _USERNAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -1251,6 +1284,14 @@ class AppState:
         # Created lazily by start(); importing state must never spawn network
         # work or write a telemetry install id.
         self._telemetry_client = None
+        # Discord Rich Presence client, likewise created lazily on first
+        # use (and only when the opt-in setting is on). _boot_at anchors
+        # the idle elapsed timer; _preview_activity tracks the last
+        # previewed creator for the "Watching @…" status (90 s TTL in
+        # _discord_activity).
+        self._discord_client = None
+        self._boot_at = time.time()
+        self._preview_activity = None
         self._telemetry_session = {"completed": 0, "failed": 0, "errors": 0}
         self._last_persist_error = 0.0
         # Set during _load() when the database fell back to the clean-shutdown
@@ -1643,6 +1684,14 @@ class AppState:
             for key, value in settings_raw.items():
                 if key in DEFAULT_SETTINGS:
                     self.settings[key] = value
+        # Settings saved before window_material existed carry only the
+        # legacy liquid_glass flag; derive the material from it (and
+        # sanitise any bogus stored value) so the two keys never disagree.
+        # The seeded "flat" default must not count as an explicit choice
+        # here, or it would shadow a stored liquid_glass=true.
+        if not (isinstance(settings_raw, dict) and "window_material" in settings_raw):
+            self.settings.pop("window_material", None)
+        normalise_window_material(self.settings)
 
         accounts_raw = raw.get("accounts")
         if isinstance(accounts_raw, list):
@@ -2030,6 +2079,127 @@ class AppState:
                 or str(self.settings.get("telemetry_endpoint") or "")
             ),
         }
+
+    # ----------------------------------------------------- Discord presence
+    def _discord(self):
+        """The lazy Discord RPC client (created on first use only)."""
+        client = getattr(self, "_discord_client", None)
+        if client is None:
+            from gui.webapp.discord_rpc import DiscordRpc
+
+            client = DiscordRpc(log=self.log)
+            self._discord_client = client
+        return client
+
+    def _effective_discord_client_id(self) -> str:
+        """Per-user override from Settings, else the built-in app id."""
+        override = str(self.settings.get("discord_client_id") or "").strip()
+        if override:
+            return override
+        try:
+            from gui.webapp.discord_rpc import SHARED_CLIENT_ID
+
+            return str(SHARED_CLIENT_ID or "").strip()
+        except Exception:
+            return ""
+
+    def refresh_discord_presence(self) -> None:
+        """Re-sync the Discord client after a settings save/start."""
+        try:
+            if not self.settings.get("discord_presence") \
+                    and getattr(self, "_discord_client", None) is None:
+                return
+            client = self._discord()
+            client.configure(
+                bool(self.settings.get("discord_presence")),
+                self._effective_discord_client_id(),
+            )
+            self._push_discord_activity()
+        except Exception:
+            pass
+
+    def discord_public(self) -> dict:
+        """Local-only Discord status for the Settings page."""
+        enabled = bool(self.settings.get("discord_presence"))
+        client = getattr(self, "_discord_client", None)
+        if client is None:
+            return {
+                "enabled": enabled,
+                "state": "off" if not enabled else "no-id",
+                "has_client_id": bool(self._effective_discord_client_id()),
+                "connected": False,
+            }
+        try:
+            return client.status()
+        except Exception:
+            return {"enabled": enabled, "state": "off",
+                    "has_client_id": False, "connected": False}
+
+    def note_preview(self, username: str) -> None:
+        """Remember a preview the UI just started (server preview route)."""
+        name = str(username or "").strip()
+        if not name:
+            return
+        now = time.time()
+        prev = self._preview_activity
+        if prev and prev.get("username") == name:
+            prev["seen"] = now
+        else:
+            self._preview_activity = {
+                "username": name, "since": now, "seen": now,
+            }
+        self._push_discord_activity()
+
+    def _push_discord_activity(self) -> None:
+        """Publish the current activity if presence is switched on."""
+        try:
+            if not self.settings.get("discord_presence") \
+                    and getattr(self, "_discord_client", None) is None:
+                return
+            self._discord().update(self._discord_activity())
+        except Exception:
+            pass
+
+    def _discord_activity(self):
+        """Current Rich Presence payload, or None when presence is off."""
+        if not self.settings.get("discord_presence"):
+            return None
+        from gui.webapp.discord_rpc import build_activity
+
+        recordings, converting = [], []
+        for key, job in list(self.jobs.items()):
+            try:
+                if not job.is_running():
+                    continue
+            except Exception:
+                continue
+            acc = self.accounts.get(key) or {}
+            stats = getattr(job, "stats", None)
+            item = (
+                acc.get("username") or key,
+                _finite_number(getattr(stats, "started_at", 0)),
+                str(getattr(stats, "status", "") or ""),
+            )
+            if item[2] == "converting":
+                converting.append(item)
+            else:
+                recordings.append(item)
+        now = time.time()
+        watching = None
+        prev = self._preview_activity
+        if prev and prev.get("username") \
+                and now - _finite_number(prev.get("seen")) <= 90:
+            watching = (prev["username"], _finite_number(prev.get("since")) or now)
+        live_count = sum(1 for a in self.accounts.values() if a.get("live"))
+        return build_activity(
+            recordings=recordings,
+            converting=converting,
+            watching=watching,
+            live_count=live_count,
+            max_concurrent=max(1, _integer(self.settings.get("max_concurrent"), 9)),
+            boot_at=_finite_number(getattr(self, "_boot_at", 0)),
+            now=now,
+        )
 
     def log(self, level: str, message: str):
         text = str(message)
@@ -2990,6 +3160,7 @@ class AppState:
             "start",
             "notify_on_start",
         )
+        self._push_discord_activity()
         return self.public_account(key)
 
     def stop_recording(self, name: str):
@@ -3015,6 +3186,7 @@ class AppState:
         self.log("info", f"Stopping @{username}…")
         self.broadcast("job", {"username": username, "job": asdict(job.stats)})
         self.broadcast("accounts", {"accounts": self.accounts_public(include_streams=False)})
+        self._push_discord_activity()
         threading.Thread(
             target=self._stop_watchdog, args=(key, job, username), daemon=True
         ).start()
@@ -3264,6 +3436,7 @@ class AppState:
             self.broadcast("stats", {"stats": self.stats_public()})
             if not superseded:
                 self.broadcast("accounts", {"accounts": self.accounts_public(include_streams=False)})
+        self._push_discord_activity()
 
     # ------------------------------------------------------------------- stats
     def stats_public(self) -> dict:
@@ -4242,6 +4415,12 @@ class AppState:
                 client.app_started()
         except Exception:
             pass
+        # Same for Rich Presence: connect in the background when the
+        # opt-in setting is on; never block or fail startup.
+        try:
+            self.refresh_discord_presence()
+        except Exception:
+            pass
         return True
 
     def _start_watcher(self):
@@ -4265,6 +4444,9 @@ class AppState:
                 cycle = 1 + int((time.time() - started) // interval)
                 full_sweep = (cycle % 10 == 0) and (cycle != last_sweep_cycle)
                 try:
+                    # Keep the Discord status in step with job/preview
+                    # changes even when no event fired (dedupe inside).
+                    self._push_discord_activity()
                     if cycle != last_cleanup_cycle:
                         last_cleanup_cycle = cycle
                         self.cleanup_retention()
@@ -4290,6 +4472,14 @@ class AppState:
         self._watcher.start()
 
     def shutdown(self):
+        # Clear the Discord status first so it does not linger after exit.
+        try:
+            discord = getattr(self, "_discord_client", None)
+            if discord is not None:
+                discord.shutdown()
+                self._discord_client = None
+        except Exception:
+            pass
         try:
             client = self._telemetry()
             if client is not None:

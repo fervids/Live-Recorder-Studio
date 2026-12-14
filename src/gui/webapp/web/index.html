@@ -468,6 +468,21 @@
               <label>Webhook URL <span class="muted">(Discord-compatible)</span>
                 <input class="input" id="setWebhook" placeholder="https://discord.com/api/webhooks/..." spellcheck="false" />
               </label>
+              <label class="check" title="Shows a Discord Rich Presence (“now playing”) status while the app is open: what you are recording or previewing, with a GitHub button. Visible to your Discord friends. Off by default.">
+                <input type="checkbox" id="setDiscordPresence" /> Discord Rich Presence status (now playing, optional)
+              </label>
+              <label>Discord Application ID <span class="muted">(optional — the built-in app is used by default)</span>
+                <input class="input" id="setDiscordClientId" inputmode="numeric" autocomplete="off" placeholder="Leave blank to use the built-in app" spellcheck="false" />
+              </label>
+              <div class="muted">
+                Just tick the box above — the status uses the project's built-in
+                Discord app, so there is nothing to register. Paste an ID here
+                only if you registered your own Discord app and want the status
+                under its name and artwork instead. The status only ever shows
+                public creator handles — never stream URLs, filenames or paths —
+                and connects automatically whenever Discord is running.
+                <span id="discordStatus"></span>
+              </div>
               <label class="check"><input type="checkbox" id="setNotifyLive" /> Notify when an account goes live</label>
               <label class="check"><input type="checkbox" id="setNotifyStart" /> Notify when recording starts</label>
               <label class="check"><input type="checkbox" id="setNotifyFinish" /> Notify when a recording is saved</label>
@@ -476,8 +491,13 @@
               <label>Theme
                 <select class="input" id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
               </label>
-              <label class="check" title="Optional translucent glass look. Off by default — the original theme is used until you enable this.">
-                <input type="checkbox" id="setLiquidGlass" /> Liquid Glass UI (translucent, optional)
+              <label title="Optional window material layered over the flat theme. Liquid Glass is translucent with a pointer highlight; Mica is the calm Windows 11-style tinted material. Switching back to Flat restores the original theme right away.">
+                Window material
+                <select class="input" id="setWindowMaterial">
+                  <option value="flat">Flat (default)</option>
+                  <option value="liquid_glass">Liquid Glass UI (translucent, optional)</option>
+                  <option value="mica">Mica UI (Windows-style, optional)</option>
+                </select>
               </label>
               <label class="check">
                 <input type="checkbox" id="setUpdateCheck" />

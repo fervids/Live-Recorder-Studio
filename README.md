@@ -179,11 +179,23 @@ Also on that page:
 | Min free disk | 5 GB | Stops recording before the disk fills |
 | Retention | Off | Delete recordings older than N days |
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
+| Discord Rich Presence | Off | Optional "now playing" Discord status (recording/previewing + elapsed timer + GitHub button), using the built-in app — see [Discord Rich Presence](#discord-rich-presence) |
 | Theme | Dark | Dark or light |
+| Window material | Flat | Flat (default), Liquid Glass (translucent blur with a pointer highlight), or Mica (calm Windows 11-style tinted material with flat layered surfaces). One material at a time; applies in the native window and the browser fallback alike |
 | Update check on startup | On | |
 | Anonymous telemetry | On | App version, launches/heartbeats, tracked creator usernames, recording counts & durations, coarse error types with a short error code (never the error text). Never stream URLs, filenames, cookies or content. Turn off in Settings or with `TLR_TELEMETRY=0` |
 
 **Settings → Backup** exports your settings as JSON. Be careful sharing it, it can contain proxy or webhook URLs.
+
+## Discord Rich Presence
+
+With **Settings → Discord Rich Presence status** on, the app publishes a Discord "now playing" activity through the desktop client's local IPC socket — no Discord token, no bot, nothing leaves the PC except what Discord itself sends to its own servers. Friends see what you're doing in the Studio: browsing, watching a live preview (`Watching @creator`), or recording (`Recording @creator`, with an elapsed timer and a small LIVE-style badge), plus a **GitHub repository** button linking to this repo (and a TikTok profile button while recording or previewing one creator). It auto-connects whenever Discord is running and reconnects if Discord restarts. The Settings page shows whether Discord accepted it (`Connected to Discord`, `Waiting for Discord`, or `Discord rejected that Application ID`).
+
+No per-user setup: Discord only accepts statuses from a registered application, so the project ships with its own — builds carry the maintainer's Application ID in `SHARED_CLIENT_ID` (`src/gui/webapp/discord_rpc.py`; an Application ID is a public identifier, not a secret), and users just tick the box. Power users who registered their own Discord app can paste its Application ID into Settings instead, and the status then appears under their app's name and artwork.
+
+**Maintainer setup (once):** create the application at the [Discord Developer Portal](https://discord.com/developers/applications) (its name becomes the "Playing …" title), upload `assets/live-recorder-studio-logo.png` from this repo as an artwork asset named **`logo`** plus a small red-dot image named **`live`** for the recording badge, then paste the Application ID into `SHARED_CLIENT_ID`.
+
+The status only ever contains public TikTok handles — never stream URLs, filenames, paths, or cookies — and turning the setting off (or closing the app) clears it immediately.
 
 ## Updates
 
