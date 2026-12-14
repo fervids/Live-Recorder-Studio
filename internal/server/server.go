@@ -71,7 +71,10 @@ type Server struct {
 	heavySem      chan struct{}
 
 	// Phase 4: cookie import session, trim job manager, update notifier.
-	Updater        *updater.Manager
+	Updater *updater.Manager
+	// OnShowWindow brings the app window forward (single-instance second
+	// launch); nil in headless mode.
+	OnShowWindow   func()
 	cookieImporter *cookiehelper.Importer
 	importMu       sync.Mutex
 	trimManager    *videoedit.Manager
@@ -990,6 +993,18 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			s.fail(w, r, rerr)
 			return
 		}
+		s.TouchUI()
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/ui/show":
+		if _, rerr := body(); rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		if s.OnShowWindow == nil {
+			s.writeError(w, r, "No window to show", 503)
+			return
+		}
+		s.OnShowWindow()
 		s.TouchUI()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
 	case p == "/api/cookie-gate/ack":

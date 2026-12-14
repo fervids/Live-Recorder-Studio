@@ -36,6 +36,7 @@ var webEmbed embed.FS
 
 // trayIconPNG is the 32x32 tray icon (scripts/make_mygo_icon.py). Without
 // TrayOptions.Icon, Windows shows a blank slot in the overflow tray.
+//
 //go:embed assets/tray-icon.png
 var trayIconPNG []byte
 
@@ -62,6 +63,32 @@ func main() {
 	log.SetFlags(log.LstdFlags)
 
 	dataDir := paths.EnsureAppDataDir()
+	// Single instance per data dir: a second launch signals the running
+	// instance to show its window instead of opening another window (and
+	// a second writer on the same database). Post-update relaunches may
+	// overlap the old process's exit, so they retry briefly for the lock.
+	releaseLock, acquired, lockErr := acquireInstanceLock(dataDir)
+	if lockErr != nil {
+		log.Printf("single-instance lock unavailable (%v); continuing without it", lockErr)
+		releaseLock, acquired = nil, false
+	}
+	if releaseLock == nil && !acquired && lockErr == nil {
+		if os.Getenv("TLR_RELAUNCH") == "1" {
+			_ = os.Unsetenv("TLR_RELAUNCH")
+			deadline := time.Now().Add(10 * time.Second)
+			for time.Now().Before(deadline) && !acquired {
+				time.Sleep(250 * time.Millisecond)
+				releaseLock, acquired, _ = acquireInstanceLock(dataDir)
+			}
+		}
+		if !acquired {
+			signalExistingInstance(dataDir)
+			return
+		}
+	}
+	if releaseLock != nil {
+		defer releaseLock()
+	}
 	st, err := store.Open(paths.StateDBPath())
 	if err != nil {
 		log.Fatalf("open state store: %v", err)
@@ -74,6 +101,14 @@ func main() {
 		log.Fatalf("web assets: %v", err)
 	}
 	srv := server.New(appState, webFS, testBuild(), appRoot())
+	var showWindowFn func()
+	if os.Getenv("TLR_HEADLESS") != "1" {
+		srv.OnShowWindow = func() {
+			if showWindowFn != nil {
+				showWindowFn()
+			}
+		}
+	}
 	upd := updater.NewManager(state.Version)
 	upd.OnBroadcast = func(kind string, payload map[string]any) {
 		appState.Broadcast(kind, payload)
@@ -113,6 +148,9 @@ func main() {
 	headless := os.Getenv("TLR_HEADLESS") == "1"
 	upd.OnInstalled = func() {
 		if !headless {
+			// The relaunched instance may start before this process has
+			// released the single-instance lock; the marker tells it to wait.
+			_ = os.Setenv("TLR_RELAUNCH", "1")
 			mygo.App.Relaunch()
 		}
 	}
@@ -130,6 +168,10 @@ func main() {
 		log.Fatalf("listen: %v", err)
 	}
 	url := "http://" + ln.Addr().String() + "/"
+	if tcpAddr, ok := ln.Addr().(*net.TCPAddr); ok {
+		writeInstanceInfo(dataDir, tcpAddr.Port)
+		defer removeInstanceInfo(dataDir)
+	}
 	go func() {
 		if err := httpServer.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Printf("http serve: %v", err)
@@ -166,6 +208,7 @@ func main() {
 			MinHeight:       600,
 			BackgroundColor: "#101827",
 		})
+		showWindowFn = func() { win.Show(); win.Focus() }
 		quitting := false
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting {
