@@ -9,6 +9,12 @@ on:
       - 'testing'
   workflow_dispatch:
 
+# Superseded test builds on the testing branch are wasted minutes; cancel
+# them. Tag release builds each get their own ref group and never cancel.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name == 'testing' }}
+
 permissions:
   contents: write
   # Free Sigstore-backed build provenance (public repos on all current plans).
@@ -54,6 +60,19 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # setup-go caches the module cache, not compiler outputs. Cache the
+      # Go build cache too: without it every run recompiles all packages
+      # (modernc.org/sqlite's generated C is the slow part) for both the
+      # test and build steps. Entries are content-addressed by Go itself,
+      # so a go.sum-keyed cache with prefix restore is safe across commits.
+      - name: Cache Go build cache
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\go-build
+          key: ${{ runner.os }}-gocache-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gocache-
+
       # setup-go already caches the module cache; this caches the MyGo CLI
       # binary installed below so repeat runs skip the `go install`.
       - name: Cache MyGo CLI
@@ -82,6 +101,16 @@ jobs:
             Write-Host 'Restored cached MyGo CLI from ~/go/bin.'
           }
 
+      # Only when the FFmpeg bundle is pinned by hash: the cache key is the
+      # expected SHA-256, so a hit is the exact verified zip. Unpinned runs
+      # (latest builds) skip the cache entirely rather than pinning stale bytes.
+      - name: Cache FFmpeg zip
+        if: vars.FFMPEG_SHA256 != ''
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}\ffmpeg-essentials.zip
+          key: ffmpeg-${{ vars.FFMPEG_SHA256 }}
+
       - name: Download FFmpeg (Gyan essentials, GPL)
         shell: pwsh
         run: |
@@ -103,6 +132,10 @@ jobs:
           }
           $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-essentials.zip'
           $downloaded = $false
+          if (Test-Path -LiteralPath $zip) {
+            Write-Host 'Restored cached FFmpeg zip; skipping download (hash verified below).'
+            $downloaded = $true
+          } else {
           foreach ($source in $sources) {
             for ($attempt = 1; $attempt -le 3; $attempt++) {
               if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -117,6 +150,7 @@ jobs:
               }
             }
             if ($downloaded) { break }
+          }
           }
           if (-not $downloaded) { throw 'FFmpeg download failed from all mirrors' }
           if ($expected) {
