@@ -1555,7 +1555,7 @@ function buildAccountRow(acc, idx) {
            title="${Number(acc.last_checked) ? esc(new Date(Number(acc.last_checked) * 1000).toLocaleString()) : "Never checked"}">${fmtLastChecked(acc.last_checked)}</div>
       <div class="acc-sub account-details" tabindex="0" role="button"
            title="${esc(acc.notes || "")}${acc.notes ? " · " : ""}Double-click to edit tags, notes &amp; priority"
-           aria-label="Edit tags, notes and priority for @${esc(acc.username)}">${esc((acc.tags || []).join(" · ") || "no tags")} · P${Number(acc.priority || 0)} · CP${Number(acc.cookie_profile ?? 0)} <span class="edit-hint">✎</span></div>
+           aria-label="Edit tags, notes and priority for @${esc(acc.username)}">${esc((acc.tags || []).join(" · ") || "no tags")} · P${Number(acc.priority || 0)} · CP${Number(acc.cookie_profile ?? 0)} <span class="acc-edit-hint">✎</span></div>
       <div>
         <label class="switch${anyAuto && !master && acc.auto_record ? " warn" : ""}"
                title="${anyAuto && !master && acc.auto_record ? "Master auto-record is OFF in Settings — this toggle will not record" : "Auto-record when live"}">

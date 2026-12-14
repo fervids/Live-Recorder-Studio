@@ -1169,10 +1169,12 @@ body[data-theme="light"] .engine-bars i { background: var(--border); }
 .mv-add { display: none; }
 body.mv .mv-add { display: inline-flex; }
 
-/* Discoverable account details editor. */
+/* Discoverable account details editor. (Not .edit-hint: that class is the
+   trim editor's absolutely positioned overlay pill, and reusing it here
+   stacked every row's pencil at the card's bottom-left corner.) */
 .account-details { cursor: pointer; }
-.edit-hint { opacity: .35; margin-left: 4px; }
-.account-details:hover .edit-hint, .account-details:focus-visible .edit-hint { opacity: 1; color: var(--accent-hover); }
+.acc-edit-hint { opacity: .35; margin-left: 4px; }
+.account-details:hover .acc-edit-hint, .account-details:focus-visible .acc-edit-hint { opacity: 1; color: var(--accent-hover); }
 .switch.warn i { background: #4a3a1c; box-shadow: inset 0 0 0 1px var(--warn); }
 .switch.warn i::after { background: var(--warn); }
 
