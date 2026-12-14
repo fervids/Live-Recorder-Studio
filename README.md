@@ -23,7 +23,7 @@
 
 <p align="center"><sub>Windows 10/11 · Android port paused (no testers) · <a href="#android">details</a></sub></p>
 
-<p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="720"></p>
+<p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="960"></p>
 
 I wanted to save streams without signing up for a service or sending my viewing habits to someone's server, so I wrote this. You add the creators you follow, it watches for them to go live, and you can preview the stream and record it to a normal MP4. Afterwards you can play it back, trim it, or just leave it alone.
 
@@ -136,7 +136,7 @@ Settings is where you change the save folder, turn on auto-record, or change qua
 | Activity | `Alt+6` | Live log of checks, recordings, reconnects, errors |
 | Settings | `Alt+7` | Folders, notifications, rate-limit saver, updates, theme, limits |
 
-<p align="center"><img src="assets/screenshots/03-recordings.png" alt="Recordings page" width="720"></p>
+<p align="center"><img src="assets/screenshots/03-recordings.png" alt="Recordings page" width="960"></p>
 
 ## Player and trimming
 
