@@ -88,11 +88,17 @@ class BuildActivityTests(unittest.TestCase):
         self.assertEqual(both["details"], "Recording @alice")
 
     def test_idle_states(self):
+        # Idle card is just the app name (set by Discord from the portal
+        # registration) plus the state line: no repeated details line
+        # and no elapsed timer.
         idle = discord_rpc.build_activity(boot_at=NOW - 3600, now=NOW)
-        self.assertEqual(idle["details"], "TikTok Live Recorder Studio")
+        self.assertNotIn("details", idle)
+        self.assertNotIn("details_url", idle)
+        self.assertNotIn("timestamps", idle)
         self.assertEqual(idle["state"], "Browsing the Studio")
-        self.assertEqual(idle["timestamps"], {"start": int((NOW - 3600) * 1000)})
+        self.assertEqual(idle["status_display_type"], 1)
         self.assertEqual(idle["buttons"][0]["url"], discord_rpc.REPO_URL)
+        self.assertEqual(idle["assets"]["large_text"], "Live Recorder Studio")
 
         one_live = discord_rpc.build_activity(live_count=1, boot_at=NOW, now=NOW)
         self.assertEqual(one_live["state"], "1 creator live now")
@@ -106,6 +112,36 @@ class BuildActivityTests(unittest.TestCase):
         self.assertLessEqual(len(activity["details"].encode("utf-8")), 128)
         for button in activity["buttons"]:
             self.assertLessEqual(len(button["label"].encode("utf-8")), 32)
+
+    def test_clickable_fields_and_type_are_set(self):
+        # Buttons never render on the owner's own profile (Discord docs),
+        # so the repo link also rides on the documented clickable fields:
+        # type/status_display_type explicit, state links to the repo,
+        # details links to the creator (or the repo when idle/multi),
+        # and the artwork links to the repo.
+        repo = discord_rpc.REPO_URL
+        cases = [
+            ({"recordings": [("alice", NOW, "recording")]},
+             "https://www.tiktok.com/@alice"),
+            ({"recordings": [("a", NOW, "recording"), ("b", NOW, "recording")]}, repo),
+            ({"converting": [("carol", NOW, "converting")]},
+             "https://www.tiktok.com/@carol"),
+            ({"watching": ("dave", NOW)}, "https://www.tiktok.com/@dave"),
+            ({}, None),  # idle: no details line at all
+            ({"live_count": 2}, None),
+        ]
+        for kwargs, expected_details_url in cases:
+            activity = discord_rpc.build_activity(now=NOW, **kwargs)
+            self.assertEqual(activity["type"], 0, kwargs)
+            if expected_details_url is None:
+                self.assertNotIn("details_url", activity, kwargs)
+                self.assertEqual(activity["status_display_type"], 1, kwargs)
+            else:
+                self.assertEqual(activity["status_display_type"], 2, kwargs)
+                self.assertEqual(activity["details_url"], expected_details_url, kwargs)
+            self.assertEqual(activity["state_url"], repo, kwargs)
+            self.assertEqual(activity["assets"]["large_url"], repo, kwargs)
+            self.assertEqual(activity["buttons"][0]["url"], repo, kwargs)
 
     def test_github_button_is_always_present(self):
         for kwargs in (
@@ -278,7 +314,7 @@ class StateActivityTests(unittest.TestCase):
 
         self.state._preview_activity["seen"] = time.time() - 3600
         activity = self.state._discord_activity()
-        self.assertNotEqual(activity["details"], "Watching @bob")
+        self.assertNotEqual(activity.get("details"), "Watching @bob")
 
 
 class EffectiveClientIdTests(unittest.TestCase):

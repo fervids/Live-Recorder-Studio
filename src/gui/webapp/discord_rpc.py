@@ -37,7 +37,7 @@ import uuid
 
 REPO_URL = "https://github.com/fervids/TikTokLiveRecorderStudio"
 
-# The project's own Discord application ("TikTok Live Recorder Studio"),
+# The project's own Discord application ("Live Recorder Studio"),
 # registered once by the maintainer at
 # https://discord.com/developers/applications with artwork assets named
 # ``logo`` (and optionally ``live``) uploaded to it. An Application ID is
@@ -97,7 +97,11 @@ def _buttons(*buttons):
 def _assets(small_text=None):
     assets = {
         "large_image": "logo",
-        "large_text": "TikTok Live Recorder Studio",
+        "large_text": "Live Recorder Studio",
+        # Clickable artwork: viewers land on the repo from the logo too.
+        # Documented Activity asset field (see
+        # docs/research-discord-rich-presence-buttons.md).
+        "large_url": REPO_URL,
     }
     if small_text:
         assets["small_image"] = "live"
@@ -119,57 +123,89 @@ def build_activity(*, recordings=(), converting=(), watching=None,
     now = float(now or time.time())
     github = ("GitHub repository", REPO_URL)
 
+    def _base(details, state, details_url):
+        # type 0 (Playing) is the documented SET_ACTIVITY default other
+        # clients send explicitly; status_display_type 2 puts `details`
+        # (the clickable line) in the member-list status text instead of
+        # the plain app name. details_url/state_url make the text itself
+        # link out, which also covers surfaces where custom buttons do
+        # not render (they never show on the owner's own profile).
+        # `details` may be None (idle): Discord already shows the app
+        # name ("Live Recorder Studio"), so repeating it as details only
+        # clutters the card.
+        activity = {
+            "type": 0,
+            "status_display_type": 2,
+            "state": _truncate(state),
+            "state_url": REPO_URL,
+            "instance": False,
+        }
+        if details:
+            activity["details"] = _truncate(details)
+            activity["details_url"] = details_url
+        return activity
+
     def _sorted(items):
         return sorted(items, key=lambda item: float(item[1] or 0) or now)
+
+    def _tiktok(username):
+        return f"https://www.tiktok.com/@{username}"
 
     rec = _sorted(recordings)
     if rec:
         username, started, _status = rec[0]
-        activity = {
-            "details": _truncate(f"Recording @{username}"),
-            "state": _truncate("Capturing the stream"),
-            "timestamps": _timestamps(started or now),
-            "assets": _assets("Recording"),
-            "buttons": _buttons(
+        if len(rec) == 1:
+            activity = _base(
+                f"Recording @{username}", "Capturing the stream", _tiktok(username)
+            )
+            activity["buttons"] = _buttons(
                 github,
-                (f"View @{username} on TikTok", f"https://www.tiktok.com/@{username}"),
-            ) if len(rec) == 1 else _buttons(github),
-            "instance": False,
-        }
-        if len(rec) > 1:
-            activity["details"] = _truncate(f"Recording {len(rec)} creators")
-            activity["state"] = _truncate("Multi-recording session")
+                (f"View @{username} on TikTok", _tiktok(username)),
+            )
+        else:
+            activity = _base(
+                f"Recording {len(rec)} creators",
+                "Multi-recording session",
+                REPO_URL,
+            )
+            activity["buttons"] = _buttons(github)
             activity["party"] = {
                 "id": "tiktok-live-recorder-recordings",
                 "size": [len(rec), max(len(rec), int(max_concurrent or len(rec)))],
             }
+        activity.update({
+            "timestamps": _timestamps(started or now),
+            "assets": _assets("Recording"),
+        })
         return activity
 
     conv = _sorted(converting)
     if conv:
         username, started, _status = conv[0]
-        return {
-            "details": _truncate(f"Converting @{username}'s recording"),
-            "state": _truncate("Finishing the MP4"),
+        activity = _base(
+            f"Converting @{username}'s recording",
+            "Finishing the MP4",
+            _tiktok(username),
+        )
+        activity.update({
             "timestamps": _timestamps(started or now),
             "assets": _assets("Converting"),
             "buttons": _buttons(github),
-            "instance": False,
-        }
+        })
+        return activity
 
     if watching:
         username, since = watching
-        return {
-            "details": _truncate(f"Watching @{username}"),
-            "state": _truncate("Live preview"),
+        activity = _base(f"Watching @{username}", "Live preview", _tiktok(username))
+        activity.update({
             "timestamps": _timestamps(since or now),
             "assets": _assets(),
             "buttons": _buttons(
                 github,
-                (f"View @{username} on TikTok", f"https://www.tiktok.com/@{username}"),
+                (f"View @{username} on TikTok", _tiktok(username)),
             ),
-            "instance": False,
-        }
+        })
+        return activity
 
     if live_count:
         state = (
@@ -178,14 +214,15 @@ def build_activity(*, recordings=(), converting=(), watching=None,
         )
     else:
         state = "Browsing the Studio"
-    return {
-        "details": _truncate("TikTok Live Recorder Studio"),
-        "state": _truncate(state),
-        "timestamps": _timestamps(boot_at or now),
+    # Idle: app name line + state only, no details repeat and no elapsed
+    # timer (there is nothing playing yet). Member list shows the state.
+    activity = _base(None, state, None)
+    activity["status_display_type"] = 1
+    activity.update({
         "assets": _assets(),
         "buttons": _buttons(github),
-        "instance": False,
-    }
+    })
+    return activity
 
 
 def _pipe_paths():

@@ -195,7 +195,7 @@ No per-user setup: Discord only accepts statuses from a registered application, 
 
 **Maintainer setup (once):** create the application at the [Discord Developer Portal](https://discord.com/developers/applications) (its name becomes the "Playing …" title), upload `assets/live-recorder-studio-logo.png` from this repo as an artwork asset named **`logo`** plus a small red-dot image named **`live`** for the recording badge, then paste the Application ID into `SHARED_CLIENT_ID`.
 
-The status only ever contains public TikTok handles — never stream URLs, filenames, paths, or cookies — and turning the setting off (or closing the app) clears it immediately.
+The status only ever contains public TikTok handles — never stream URLs, filenames, paths, or cookies — and turning the setting off (or closing the app) clears it immediately. One quirk worth knowing: Discord shows the activity buttons to other people viewing your profile, not on your own profile, so check the status from a friend's account (or a second account) to see the GitHub button. The status text and artwork link to the repository as well, and the member-list line shows the status details. Background and sources: [`docs/research-discord-rich-presence-buttons.md`](docs/research-discord-rich-presence-buttons.md).
 
 ## Updates
 
