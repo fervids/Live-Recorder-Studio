@@ -31,7 +31,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/updater"
 )
 
-//go:embed all:src/gui/webapp/web
+//go:embed all:web
 var webEmbed embed.FS
 
 // trayIconPNG is the 32x32 tray icon (scripts/make_mygo_icon.py). Without
@@ -96,7 +96,7 @@ func main() {
 	defer st.Close()
 
 	appState := state.New(st, dataDir, paths.CookiesPath())
-	webFS, err := fs.Sub(webEmbed, "src/gui/webapp/web")
+	webFS, err := fs.Sub(webEmbed, "web")
 	if err != nil {
 		log.Fatalf("web assets: %v", err)
 	}

@@ -375,12 +375,24 @@ jobs:
             throw 'No signed attestation was produced; refusing to publish'
           }
           if (-not $installer) { throw 'No installer asset was staged in dist; refusing to publish a partial release' }
+          # Signed-update feed: installed apps read update-<target>.json and
+          # the archive it names from this release. Without them the release
+          # cannot be updated to, so publishing partial files is refused.
+          $updateManifest = Get-ChildItem -Path 'build' -Recurse -Filter 'update-windows-amd64.json' -ErrorAction SilentlyContinue | Select-Object -First 1
+          $updateArchive = Get-ChildItem -Path 'build' -Recurse -Filter '*-windows-amd64.tar.gz' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $updateManifest -or -not $updateArchive) {
+            throw 'Signed update manifest/archive missing from build output; refusing to publish a release installed apps cannot update to'
+          }
           $expected = (Get-Content -LiteralPath $checksum -Raw).Trim().Split()[0]
           $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
           if ($actual -ne $expected.ToLowerInvariant()) {
             throw 'Release checksum does not match the archive; refusing to publish'
           }
-          $releaseAssets = @($asset, $checksum, $attestation, $installer.FullName)
+          $releaseAssets = @($asset, $checksum, $attestation, $installer.FullName, $updateManifest.FullName, $updateArchive.FullName)
+          # Delta files (if a previous release exists to delta against) ship too.
+          Get-ChildItem -Path 'build' -Recurse -Filter '*.delta' -ErrorAction SilentlyContinue | ForEach-Object {
+            $releaseAssets += $_.FullName
+          }
           # Curated, user-friendly notes live in docs/releases/<tag>.md.
           # Fall back to GitHub's generated notes when a tag has no file.
           $notesFile = Join-Path (Get-Location) "docs/releases/$tag.md"
