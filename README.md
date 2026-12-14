@@ -333,7 +333,10 @@ Tests (from the repo root):
 
 ## Changelog
 
-**7.9.10** (current)
+**7.9.11** (current)
+- A Mica window material joins Liquid Glass in Settings (Window material: Flat, Liquid Glass, or Mica), and the app can publish a Discord Rich Presence status showing whether you are browsing, watching, or recording, with a GitHub button linking to this repo. The status uses the project's built-in Discord app, so there is nothing for users to register. The new banner artwork heads the README, fills the startup screen, and sits behind the empty Studio player. This release also rolls in the audit fixes prepared for 7.9.10, which never shipped on their own. Read the full [v7.9.11 release notes](docs/releases/v7.9.11.md).
+
+**7.9.10**
 - A round of fixes from a full audit of the recorder, the local server and the UI. CDN rotation now works after a usable segment has been captured (an expired signature used to end the recording after the first second of footage), the timestamp normalizer stops pushing equal audio/video timestamps apart, failed conversions keep raw footage as a plain `.flv` instead of an `_flv.mp4`, cookie profile edits and additions no longer disturb the other profiles, a blocked live check is no longer reported as offline, and the browser fallback window survives a WebView2 failure instead of closing at once. Read the full [v7.9.10 release notes](docs/releases/v7.9.10.md).
 
 **7.9.9**

@@ -4353,7 +4353,7 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
-    $("#version").textContent = data.version || "7.9.10";
+    $("#version").textContent = data.version || "7.9.11";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.discord = data.discord || {};

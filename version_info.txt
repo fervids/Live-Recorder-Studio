@@ -28,12 +28,12 @@ VSVersionInfo(
         '040904b0',
         [StringStruct('CompanyName', 'TikTok Live Recorder'),
         StringStruct('FileDescription', 'TikTok Live Recorder — Studio'),
-        StringStruct('FileVersion', '7.9.10.0'),
+        StringStruct('FileVersion', '7.9.11.0'),
         StringStruct('InternalName', 'TikTokLiveRecorder'),
         StringStruct('LegalCopyright', 'MIT License'),
         StringStruct('OriginalFilename', 'TikTokLiveRecorder.exe'),
         StringStruct('ProductName', 'TikTok Live Recorder'),
-        StringStruct('ProductVersion', '7.9.10.0')])
+        StringStruct('ProductVersion', '7.9.11.0')])
       ]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
