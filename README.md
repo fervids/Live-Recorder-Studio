@@ -12,7 +12,7 @@
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="https://img.shields.io/github/v/release/fervids/Live-Recorder-Studio?style=flat" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green?style=flat" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/windows-10%2F11-0078D4?style=flat" alt="Windows 10/11">
-  <img src="https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat" alt="Python 3.11+">
+  <img src="https://img.shields.io/badge/go-1.27%2B-00ADD8?style=flat" alt="Go 1.27+">
   <a href="#android"><img src="https://img.shields.io/badge/android-paused-lightgrey?style=flat&logo=android&logoColor=white" alt="Android port paused"></a>
 </p>
 
@@ -40,7 +40,7 @@ It's a one-person project, so things get added when I have time and bug reports 
 - All outbound requests behave like one coherent human browser session
 - Your recordings, accounts and cookies stay on your PC. The built-in server only listens on `127.0.0.1`
 - Anonymous telemetry (on by default, one checkbox to turn off — see [Privacy](#privacy)) feeding a private monitoring dashboard, so breakage gets spotted from real installs instead of waiting for bug reports
-- Shows a small "New update" notice when a newer release exists, with a link to the GitHub release page (downloading and installing updates is manual — the app does not download or install anything itself)
+- Checks for updates at startup and, when a newer signed release exists, offers a one-click install-and-restart in the banner (signed delta updates via the MyGo updater)
 
 It opens in its own window like any other app. No browser tab.
 
@@ -48,29 +48,30 @@ It opens in its own window like any other app. No browser tab.
 
 You need Windows 10/11 and the WebView2 Runtime (most machines already have it because Edge ships with it).
 
-1. Grab `TikTokLiveRecorder-vX.Y.Z-win64.zip` from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
-2. Unzip it. You get one `TikTokLiveRecorder-vX.Y.Z-win64` folder; move or keep it anywhere, e.g. `C:\Tools\TikTokLiveRecorder`. No Python needed.
-3. Run `TikTokLiveRecorder.exe`.
+Each release ships two artifacts — pick either one, both only from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest):
 
-Keep the folder together: the exe needs `_internal`, and `licenses` holds the app, FFmpeg and third-party notices. `README.txt` inside the folder is a compact quick start. To uninstall, delete the folder.
+- **The Windows installer** (`tiktok-live-recorder-studio-setup-<version>-amd64.exe`) — run it and follow the prompts. It installs the app, and the app then offers signed auto-updates (see [Updates](#updates)).
+- **Portable zip** — `TikTokLiveRecorder-vX.Y.Z-win64.zip`, with a matching `.zip.sha256` next to it. Unzip it and you get one `TikTokLiveRecorder-vX.Y.Z-win64` folder; move or keep it anywhere, e.g. `C:\Tools\TikTokLiveRecorder`. No Python needed. Run `TikTokLiveRecorder.exe` from the folder.
 
-FFmpeg is bundled in the release zips. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself or point to it in **Settings → ffmpeg_path** (spaces in the path are fine).
+Keep the portable folder together: `TikTokLiveRecorder.exe` (a Go binary) sits at the folder root next to the bundled `ffmpeg.exe`, `licenses\` holds the app, FFmpeg and third-party notices, and `README.txt` inside the folder is a compact quick start. To uninstall the portable build, delete the folder; the installer build uninstalls like any other Windows app.
+
+FFmpeg is bundled in the release zip and installed by the installer. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself or point to it in **Settings → ffmpeg_path** (spaces in the path are fine).
 
 > **Only download from this repo's Releases page.** Lookalike sites and "mirror" download buttons are a common way to spread malware. See [Verifying downloads](#verifying-downloads) below, it takes about a minute.
 
 ### Running from source
 
+Needs Go 1.27.5 or newer:
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe gui.py
+go run .
 ```
 
-Needs Python 3.11 or newer.
+Set `TLR_HEADLESS=1` to run without a window (tests, scripting). See [Development](#development) for tests and the parity/gate scripts.
 
 ## Verifying downloads
 
-The exe isn't code-signed (I don't have a certificate), so Windows SmartScreen will show "Unknown publisher". That doesn't mean it's malware, but it also doesn't prove it's safe. Here's how to check you've got the real file:
+The exe isn't code-signed (no certificate yet) — it's now a Go binary, but unsigned is unsigned — so Windows SmartScreen will show "Unknown publisher". That doesn't mean it's malware, but it also doesn't prove it's safe. Here's how to check you've got the real file:
 
 **1. Check the URL.** It should start with `github.com/fervids/Live-Recorder-Studio/releases`. If you got here from an ad or a forum post, go to the repo directly.
 
@@ -96,7 +97,7 @@ If you ever get a build that is Authenticode-signed, you can also check **Proper
 
 Don't click "Run anyway" unless steps 1 to 3 check out. If you can't verify it, run from source instead.
 
-The in-app updater only talks to GitHub Releases over HTTPS and only from its allow-listed hosts, to check whether a newer release exists. It announces the update in a banner with an **Open release** link; it does not download, verify, stage, or install anything. Downloading and installing are manual: use **Open release** (or the Releases page), run the verification checks above on the zip yourself, then extract it over your existing folder.
+The in-app updater (MyGo) only talks to GitHub Releases over HTTPS and only from its allow-listed hosts. When a newer release exists it offers an install-and-restart in the banner: it downloads a signed delta update, verifies the signature against the project update key before applying anything, and restarts into the new version. Those signatures are the project's update key, not Authenticode — there is no code-signing certificate yet, so SmartScreen may still warn on a first download. Updates you install yourself (installer or portable zip) should still pass the verification checks above first.
 
 ## Cookies (required for reliable live detection)
 
@@ -191,7 +192,7 @@ Also on that page:
 
 With **Settings → Discord Rich Presence status** on, the app publishes a Discord "now playing" activity through the desktop client's local IPC socket — no Discord token, no bot, nothing leaves the PC except what Discord itself sends to its own servers. Friends see what you're doing in the Studio: browsing, watching a live preview (`Watching @creator`), or recording (`Recording @creator`, with an elapsed timer and a small LIVE-style badge), plus a **GitHub repository** button linking to this repo (and a TikTok profile button while recording or previewing one creator). It auto-connects whenever Discord is running and reconnects if Discord restarts. The Settings page shows whether Discord accepted it (`Connected to Discord`, `Waiting for Discord`, or `Discord rejected that Application ID`).
 
-No per-user setup: Discord only accepts statuses from a registered application, so the project ships with its own — builds carry the maintainer's Application ID in `SHARED_CLIENT_ID` (`src/gui/webapp/discord_rpc.py`; an Application ID is a public identifier, not a secret), and users just tick the box. Power users who registered their own Discord app can paste its Application ID into Settings instead, and the status then appears under their app's name and artwork.
+No per-user setup: Discord only accepts statuses from a registered application, so the project ships with its own — builds carry the maintainer's Application ID in `SharedDiscordClientID` (`internal/state/state.go`; an Application ID is a public identifier, not a secret), and users just tick the box. Power users who registered their own Discord app can paste its Application ID into Settings instead, and the status then appears under their app's name and artwork.
 
 **Maintainer setup (once):** create the application at the [Discord Developer Portal](https://discord.com/developers/applications) (its name becomes the "Playing …" title), upload `assets/live-recorder-studio-logo.png` from this repo as an artwork asset named **`logo`** plus a small red-dot image named **`live`** for the recording badge, then paste the Application ID into `SHARED_CLIENT_ID`.
 
@@ -199,11 +200,11 @@ The status only ever contains public TikTok handles — never stream URLs, filen
 
 ## Updates
 
-The app checks GitHub Releases once at startup. If there's something newer you'll see a banner:
+The app checks for updates once at startup. If there's something newer you'll see a banner:
 
-> **New update: vX.Y.Z** · Open release · Later
+> **New update: vX.Y.Z** · Install and restart · Later
 
-The app does not download or install updates itself — there is no in-app installer. **Open release** opens the release page in your browser; download the zip there, verify its SHA-256 against the published `.zip.sha256` checksum (and the build attestation) as described in [Verifying downloads](#verifying-downloads), then extract it over your existing folder and relaunch. **Later** hides the banner until next launch. You can also check manually, or turn the startup check off, in Settings.
+Choosing **Install and restart** downloads a signed delta update via the MyGo updater, verifies its signature against the project update key before applying anything, applies it and restarts into the new version. Releases are signed with that project update key — not Authenticode, since there is no code-signing certificate yet, so SmartScreen may still warn on a first download. **Later** hides the banner until next launch. You can also check for updates yourself, or turn the startup check off, in Settings. Manual installs from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest) (installer or portable zip) stay available either way — verify those downloads as described in [Verifying downloads](#verifying-downloads) first.
 
 ## Privacy
 
@@ -217,7 +218,7 @@ Sent: a random installation ID (generated once, stored only on this PC), a per-l
 
 The app itself never sends an IP address, but the collector server necessarily sees your public IP when the app connects; it stores the last-seen public IP and country code on that installation's row, visible only in the maintainer's authenticated admin dashboard, and erases them with everything else when you turn telemetry off. (Rate-limit counters separately keep only a salted hash of the IP, transiently.)
 
-**Never sent:** stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, your hostname or OS account name, local/LAN IP or MAC address, or any recording content. The exact field allowlist is enforced in `src/gui/webapp/telemetry.py` and re-validated server-side in `admin/worker/src/validate.ts`; events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
+**Never sent:** stream/profile URLs, room IDs, recording filenames or paths, cookies or credentials, account notes/tags, dialog/message text, your hostname or OS account name, local/LAN IP or MAC address, or any recording content. The exact field allowlist is enforced in `internal/telemetry/` and re-validated server-side in `admin/worker/src/validate.ts`; the snapshot's `python_version` field now carries the Go runtime version, keeping the same field name for collector compatibility. events are queued on disk when offline and retried later. Telemetry runs on a background thread with short timeouts and can never block a recording — if the collector is down, nothing happens. Events are kept for 90 days, then deleted.
 
 | Where | What |
 |---|---|
@@ -243,7 +244,7 @@ Preview still works, but recordings stay as raw `.flv` until FFmpeg is available
 
 The native window needs the WebView2 Runtime. Install it from Microsoft if you don't have it. If the native window still fails, the app falls back to an Edge/Chrome app window. Set `TLR_ALLOW_BROWSER_FALLBACK=0` if you don't want that.
 
-If nothing happens after extracting the zip and the log says `Failed to resolve Python.Runtime.Loader.Initialize`, Windows probably blocked the extracted DLLs. Once you've [verified the zip](#verifying-downloads):
+If nothing happens after extracting the zip, Windows may have blocked the extracted files (downloaded files carry a mark). Once you've [verified the zip](#verifying-downloads), unblock the folder:
 
 ```powershell
 Get-ChildItem "C:\Path\To\TikTokLiveRecorder-vX.Y.Z-win64" -Recurse -File | Unblock-File
@@ -309,31 +310,42 @@ If you have an Android phone and want to continue, open an [issue](https://githu
 
 ## Development
 
+Needs Go 1.27.5 or newer (see `go.mod`).
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe gui.py
+go run .
+```
+
+Set `TLR_HEADLESS=1` to serve the loopback API without opening a window — handy for tests, the parity oracle and scripting:
+
+```powershell
+$env:TLR_HEADLESS = "1"
+go run .
 ```
 
 Tests (from the repo root):
 
 ```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -t .
+go test ./...
 ```
 
-**Building:** `scripts\build.bat` makes `dist\TikTokLiveRecorder-vX.Y.Z-win64\`, a matching zip and a `.zip.sha256`. The folder is deliberately minimal: `TikTokLiveRecorder.exe`, `README.txt`, `licenses\` and `_internal\`. The zip contains that folder itself, so extracting it never scatters files. It's a one-folder PyInstaller build, so ship the whole folder. A build gains the test-build marker only from the `testing` branch or an explicit `TLR_TEST_BUILD=1`, and between staging the bundle the script verifies the marker agrees with the build kind, so an official release can never pick the notice up by accident.
+**Parity checks:** the cross-backend parity oracle and live gate scripts live under `scripts/` — `mygo-parity-oracle.py`, plus `mygo-live-gate.py`, `mygo-preview-gate.py`, `mygo-autorecord-gate.py` and `mygo-check-user.py`. They run the Go build headless, compare it against the Python implementation, and exercise live checks, preview, recording and auto-record.
 
-**Test builds:** builds made from the `testing` branch, and anything built with `TLR_TEST_BUILD=1`, say so explicitly inside the app: the window title, the boot screen, a sidebar badge and a persistent banner all read **TEST BUILD**. They are staged under `dist\TikTokLiveRecorder-TESTING-vX.Y.Z-win64\` and CI ships `testing`-branch output as download artifacts only; those builds never reach Releases. Set `TLR_TEST_BUILD=0` to keep the notice off a `testing`-branch build.
+**Building:** `go build -o TikTokLiveRecorder.exe .` produces the single Go binary (the web UI is embedded). Release packaging bundles that exe with `ffmpeg.exe`, `licenses\` and `README.txt` at the folder root into the portable zip, and builds the Windows installer from the same exe. A build gains the test-build marker only from an explicit `TLR_TEST_BUILD=1` (or a `test_build` marker file beside the exe), so an official release can never pick the notice up by accident.
 
-**Releasing:** bump the version in `pyproject.toml`, `version_info.txt`, `src/utils/enums.py`, `scripts/build.bat`, `src/gui/webapp/web/index.html`, and `src/gui/webapp/web/app.js`, update `README.md` and add `docs/releases/vX.Y.Z.md`, commit, and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
+**Test builds:** anything built with `TLR_TEST_BUILD=1` says so explicitly inside the app: the window title, the boot screen, a sidebar badge and a persistent banner all read **TEST BUILD**. Set `TLR_TEST_BUILD=0` to keep the notice off a local build. Official release builds never carry the TEST BUILD tag.
 
-**Code signing (optional):** add the base64 PFX and password as the `SIGNING_CERTIFICATE_BASE64` and `SIGNING_CERT_PASSWORD` repo secrets and CI will Authenticode-sign the exe. `scripts\set-signing-secrets.ps1` can set them from a local PFX if you have the GitHub CLI signed in. Without a cert, builds stay unsigned but still get Sigstore attestations.
+**Releasing:** bump `Version` in `internal/state/state.go` (or stamp it at build time with `-ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z"`), update `README.md` and add `docs/releases/vX.Y.Z.md`, commit, and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
 
-**Layout:** `src/gui/webapp/` has the loopback API (`server.py`), state (`state.py`, `storage.py`), paths (`paths.py`), launcher (`launcher.py`), guided cookie helper (`cookie_import.py`), the update checker/updater (`updater.py`), anonymous telemetry (`telemetry.py`) and the web UI (`web/`). Trimming lives in `video_editor.py`. The private monitoring dashboard, telemetry Worker and D1 schema live in `admin/` (see `admin/README.md` for deployment).
+**Code signing (optional):** there is no Authenticode certificate yet, so release exes stay unsigned (SmartScreen warns on first download) while still getting Sigstore attestations and update-key signatures. If a certificate is added later, the `SIGNING_CERTIFICATE_BASE64` / `SIGNING_CERT_PASSWORD` repo-secrets flow (`scripts\set-signing-secrets.ps1`) can Authenticode-sign the exe.
 
-**Dependencies:** `curl_cffi` and `requests` for HTTP, `pywebview` for the WebView2 window, `telethon` for optional Telegram upload, `ffmpeg-python` for some legacy conversion helpers.
+**Layout:** `main.go` is the entry point: it embeds the web UI (`src/gui/webapp/web/`), opens the SQLite state store and serves the loopback API in a MyGo window. Go packages live under `internal/` — `server/` (loopback HTTP API), `state/` + `store/` (state and SQLite persistence), `tiktok/`, `recorder/`, `scheduler/` and `liveinfo/` (TikTok API, capture and auto-record), `stream/` (stream/proxy helpers, HLS rewriting), `videoedit/` (trimming, optimize, repair), `cookiehelper/`, `updater/` (signed MyGo auto-updates), `telemetry/`, `discordrpc/`, plus `paths/`, `ffconv/`, `recordings/`, `httpclient/`, `fingerprint/`, `pacing/` and `metrics/`. The private monitoring dashboard, telemetry Worker and D1 schema live in `admin/` (see `admin/README.md` for deployment).
 
-**FFmpeg lookup order:** `ffmpeg_path` in settings, then `ffmpeg` on `PATH`, then a bundled or standard install (including `imageio-ffmpeg` if present). An explicit setting always wins.
+**Dependencies:** the Go modules in `go.mod` — MyGo for the window, tray and updater, `modernc.org/sqlite` for state, `utls` / `golang.org/x/net` for the browser-identity HTTP layer. FFmpeg runs as a bundled subprocess (`ffmpeg.exe`).
+
+**Python fallback:** the previous Python implementation remains in-tree as a fallback until one release after Go parity is confirmed in the wild, and will then be removed. Until then, `scripts\build.bat` still builds the Python app for comparison/oracle use.
+
+**FFmpeg lookup order:** `ffmpeg_path` in settings, then `ffmpeg` on `PATH`, then a bundled or standard install. An explicit setting always wins.
 
 **Preview pipeline:** the preview plays the CDN rendition directly in WebView2 using HLS/mpegts.js. Recording writes the stream to disk and normalizes timestamps before FFmpeg converts to MP4. If no encoder is available only conversion breaks, preview keeps working.
 

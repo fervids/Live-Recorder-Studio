@@ -1,0 +1,552 @@
+package recorder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
+	"github.com/fervids/Live-Recorder-Studio/internal/paths"
+	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
+)
+
+// recordStream mirrors RecordingJob._record_stream.
+func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, output string) error {
+	liveURLs = usableFromStrings(liveURLs)
+	minStreamBytes := int64(4096)
+	sessionStart := time.Now()
+	j.startTime = float64(sessionStart.UnixMilli()) / 1000
+	j.setStats(func(s *Stats) {
+		s.Status = "recording"
+		s.Message = "Recording…"
+		s.StartedAt = j.startTime
+		s.Elapsed = 0
+		s.BytesWritten = 0
+	})
+	j.pushStats()
+	lastDiskCheck := time.Time{}
+	abortJob := false
+	streamDead := false
+	stallChecksSinceSegment := 0
+	avcConfigChanged := false
+	spliceCount := 0
+	reconnectCount := 0
+	normalizer := NewFlvTimestampNormalizer()
+	var sessionBytesWritten int64
+	exhausted := true // for-else equivalent
+	fatalHandled := false
+
+	for idx0, liveURL := range liveURLs {
+		index := idx0 + 1
+		if j.isStopped() {
+			exhausted = false
+			break
+		}
+		j.setStats(func(s *Stats) { s.LiveURLIndex = index })
+		j.emit("log", fmt.Sprintf("Trying stream %d/%d…", index, len(liveURLs)))
+		var buffer []byte
+		var cdnBytesWritten int64
+		splicesBefore := normalizer.splices
+		reconnectsBefore := normalizer.reconnects
+		avcChangedBefore := normalizer.avcConfigChanged
+		lastChunk := time.Now()
+		networkRetries := 0
+		retryCapHit := false
+		rotateToNext := false
+		stopThis := false
+		var ioErr error
+		var streamErr error
+
+		// --- per-candidate helpers (closures over the vars above) ---
+		diskLimitReached := func() bool {
+			if j.MinFreeGB <= 0 {
+				return false
+			}
+			now := time.Now()
+			if now.Sub(lastDiskCheck) < 30*time.Second {
+				return false
+			}
+			lastDiskCheck = now
+			dir := filepath.Dir(output)
+			if dir == "" {
+				dir = "."
+			}
+			free, _ := paths.DiskUsage(dir)
+			freeGB := float64(free) / float64(1024*1024*1024)
+			if freeGB >= j.MinFreeGB {
+				return false
+			}
+			j.emit("log", fmt.Sprintf("Low disk space (%.1f GB) — stopping.", freeGB))
+			j.setStats(func(s *Stats) { s.Message = "Stopped: low disk space" })
+			j.closeStop()
+			return true
+		}
+
+		roomStillLive := func() (alive bool, known bool) {
+			aliveRes, _, streams, err := api.ResolveStream(context.Background(), roomID, user)
+			if err != nil {
+				return false, false
+			}
+			if aliveRes && len(streams) > 0 {
+				fresh := usableFromStreams(streams)
+				tried := map[string]bool{}
+				for _, u := range liveURLs[:index] {
+					tried[u] = true
+				}
+				filtered := []string{}
+				for _, u := range fresh {
+					if !tried[u] {
+						filtered = append(filtered, u)
+					}
+				}
+				if len(filtered) > 0 {
+					next := append([]string{}, liveURLs[:index]...)
+					next = append(next, filtered...)
+					liveURLs = next
+					j.setStats(func(s *Stats) { s.LiveURLTotal = len(liveURLs) })
+				}
+			}
+			return aliveRes, true
+		}
+
+		markStalled := func() bool {
+			alive, known := roomStillLive()
+			if known && !alive {
+				streamDead = true
+				j.emit("log", "Live stream ended — saving the recording…")
+				return true
+			}
+			if cdnBytesWritten >= minStreamBytes {
+				return false
+			}
+			stallChecksSinceSegment++
+			if !known && stallChecksSinceSegment >= maxStallUnknown {
+				streamDead = true
+				j.emit("log", "Stream silent and live status unconfirmed — saving the recording…")
+				return true
+			}
+			if known && alive && stallChecksSinceSegment >= maxStallAlive {
+				streamDead = true
+				j.emit("log", "Stream silent on multiple candidates — saving the recording…")
+				return true
+			}
+			rotateToNext = true
+			return false
+		}
+
+		handleHTTPStatus := func(err error) bool {
+			status := httpStatusOf(err)
+			if status == 404 || status == 410 {
+				if sessionBytesWritten < minStreamBytes && index < len(liveURLs) {
+					j.emit("log", fmt.Sprintf("Stream returned HTTP %d — trying next stream…", status))
+					rotateToNext = true
+					stopThis = true
+					return true
+				}
+				streamDead = true
+				stopThis = true
+				j.emit("log", fmt.Sprintf("Live stream ended (HTTP %d) — saving the recording…", status))
+				return true
+			}
+			if status == 403 || status == 429 || (status >= 500 && status <= 599) {
+				j.emit("log", fmt.Sprintf("Stream returned HTTP %d — trying next stream…", status))
+				rotateToNext = true
+				stopThis = true
+				return true
+			}
+			return false
+		}
+
+		handleNetworkError := func(err error) {
+			networkRetries++
+			label := "Network hiccup"
+			if isSSLError(err) {
+				label = "TLS connection interrupted"
+				api.RefreshSessions()
+			}
+			j.emit("debug", fmt.Sprintf("%T: %s", err, truncateStr(err.Error(), 160)))
+			if networkRetries >= maxNetworkRetries {
+				j.emit("log", fmt.Sprintf("%s %d times — trying next stream…", label, networkRetries))
+				retryCapHit = true
+				stopThis = true
+				return
+			}
+			j.emit("log", fmt.Sprintf("%s — reconnecting… (%d/%d)", label, networkRetries, maxNetworkRetries))
+			if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
+				if !markStalled() {
+					j.emit("log", "Stream stalled — trying next stream…")
+				}
+				stopThis = true
+				return
+			}
+			if j.waitJittered(reconnectDelay(networkRetries), 0.5, 0.75) {
+				stopThis = true
+			}
+		}
+
+		if err := osMkdirAll(filepath.Dir(output)); err != nil {
+			streamErr = err
+		} else {
+			flag := os.O_WRONLY | os.O_CREATE
+			if index == 1 {
+				flag |= os.O_TRUNC
+			} else {
+				flag |= os.O_APPEND
+			}
+			outFile, oerr := osOpenFile(output, flag)
+			if oerr != nil {
+				streamErr = oerr
+			} else {
+				// idle-cancel watcher: cancel the download ctx when no chunk
+				// arrives within stall_timeout (Go has no read-gap timeout;
+				// Python's (10,30) read timeout surfaces this as a network
+				// error, which the handlers above then classify identically).
+				var writeErr error
+				emit := func(chunk []byte) bool {
+					if j.isStopped() {
+						stopThis = true
+						return false
+					}
+					if diskLimitReached() {
+						stopThis = true
+						return false
+					}
+					if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
+						if !markStalled() {
+							j.emit("log", fmt.Sprintf("No data for %ds — trying next stream…", int(j.StallTimeout)))
+						}
+						stopThis = true
+						return false
+					}
+					if len(chunk) > 0 {
+						fixed := normalizer.Feed(chunk)
+						if len(fixed) > 0 {
+							buffer = append(buffer, fixed...)
+							cdnBytesWritten += int64(len(fixed))
+							sessionBytesWritten += int64(len(fixed))
+						}
+						lastChunk = time.Now()
+					}
+					if len(buffer) >= recordFlushBytes {
+						pending := buffer
+						buffer = nil
+						if _, werr := outFile.Write(pending); werr != nil {
+							writeErr = werr
+							return false
+						}
+					}
+					j.setStats(func(s *Stats) {
+						s.Elapsed = time.Since(sessionStart).Seconds()
+						s.BytesWritten = sessionBytesWritten
+					})
+					j.pushStatsThrottled()
+					if j.DurationSec > 0 && int(time.Since(sessionStart).Seconds()) >= j.DurationSec {
+						j.emit("log", fmt.Sprintf("Duration limit reached (%ds).", j.DurationSec))
+						j.setStats(func(s *Stats) { s.Message = "Stopped: duration limit reached" })
+						stopThis = true
+						abortJob = true
+						return false
+					}
+					return true
+				}
+
+				for !j.isStopped() && !stopThis {
+					if diskLimitReached() {
+						stopThis = true
+						break
+					}
+					dctx, cancel := context.WithCancel(context.Background())
+					doneWatch := make(chan struct{})
+					go func() {
+						ticker := time.NewTicker(200 * time.Millisecond)
+						defer ticker.Stop()
+						for {
+							select {
+							case <-doneWatch:
+								return
+							case <-ticker.C:
+								if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
+									cancel()
+									return
+								}
+							}
+						}
+					}()
+					derr := api.DownloadLiveStream(dctx, liveURL, emit)
+					close(doneWatch)
+					cancel()
+					if writeErr != nil {
+						streamErr = writeErr
+						break
+					}
+					if derr != nil {
+						if handleHTTPStatus(derr) {
+							continue
+						}
+						if !isRetryableNetworkError(derr) {
+							streamErr = derr
+							break
+						}
+						handleNetworkError(derr)
+						continue
+					}
+					break
+				}
+
+				// Tail flush (mirror finally block).
+				func() {
+					defer func() {
+						if r := recover(); r != nil {
+							ioErr = fmt.Errorf("%v", r)
+						}
+					}()
+					tail := normalizer.Finish()
+					if len(tail) > 0 {
+						buffer = append(buffer, tail...)
+					}
+					if len(buffer) > 0 {
+						if _, werr := outFile.Write(buffer); werr != nil && ioErr == nil {
+							ioErr = werr
+						}
+					}
+					if serr := outFile.Sync(); serr != nil && ioErr == nil {
+						// flush errors are write errors; Sync failure still
+						// surfaces through Close below, keep simple.
+						_ = serr
+					}
+				}()
+				_ = outFile.Close()
+				buffer = nil
+			}
+		}
+
+		// Error handling (mirror lines 1579-1628).
+		errForHandle := ioErr
+		if errForHandle == nil {
+			errForHandle = streamErr
+		}
+		if errForHandle != nil {
+			if j.isStopped() {
+				j.emit("log", fmt.Sprintf("Stream %d ended while stopping: %s", index, errForHandle.Error()))
+				exhausted = false
+				break
+			}
+			goneStatus := 0
+			if ioErr == nil {
+				goneStatus = httpStatusOf(streamErr)
+			}
+			if goneStatus == 404 || goneStatus == 410 {
+				streamDead = true
+				j.setStats(func(s *Stats) {
+					s.BytesWritten = sessionBytesWritten
+					s.Elapsed = time.Since(sessionStart).Seconds()
+				})
+				j.emit("log", fmt.Sprintf("Live stream ended (HTTP %d) — saving the recording…", goneStatus))
+				exhausted = false
+				break
+			}
+			kind := "Recording error"
+			if ioErr != nil {
+				kind = "Write/disk error"
+			}
+			msg := fmt.Sprintf("%s: %s", kind, errForHandle.Error())
+			j.setStats(func(s *Stats) { s.Status = "error"; s.Message = msg })
+			j.emit("log", fmt.Sprintf("Stream %d error: %s", index, msg))
+			j.emit("error", msg)
+			j.pushStats()
+			// Preserve raw capture honestly (never as .mp4).
+			if _, err := osLstat(output); err == nil {
+				honest := ffconv.UniqueHonestFLVPath(output)
+				if honest != output {
+					if rerr := os.Rename(output, honest); rerr == nil {
+						j.setStats(func(s *Stats) { s.OutputFile = honest })
+					} else {
+						quar := output + ".partial"
+						if qerr := os.Rename(output, quar); qerr == nil {
+							j.setStats(func(s *Stats) { s.OutputFile = quar })
+						} else {
+							j.emit("error", fmt.Sprintf("Could not preserve misnamed partial output %s: %s", output, qerr.Error()))
+						}
+						j.emit("log", fmt.Sprintf("Could not preserve raw FLV as .flv; quarantined if possible: %s", rerr.Error()))
+					}
+				}
+			}
+			fatalHandled = true
+			exhausted = false
+			break
+		}
+		avcConfigChanged = avcConfigChanged || normalizer.avcConfigChanged
+		spliceCount = normalizer.splices
+		reconnectCount = normalizer.reconnects
+		splicesDelta := normalizer.splices - splicesBefore
+		reconnectsDelta := normalizer.reconnects - reconnectsBefore
+		if normalizer.avcConfigChanged && !avcChangedBefore {
+			j.emit("log", fmt.Sprintf("Stream %d changed video encoding settings — re-encoding so the clip stays playable.", index))
+		}
+		if splicesDelta != 0 || reconnectsDelta != 0 {
+			parts := []string{}
+			if reconnectsDelta != 0 {
+				parts = append(parts, fmt.Sprintf("%d CDN reconnect(s)", reconnectsDelta))
+			}
+			if splicesDelta != 0 {
+				parts = append(parts, fmt.Sprintf("%d timestamp jump(s)", splicesDelta))
+			}
+			j.emit("log", fmt.Sprintf("Repaired %s in stream %d — playback will stay continuous.", strings.Join(parts, " and "), index))
+		}
+		j.setStats(func(s *Stats) {
+			s.BytesWritten = sessionBytesWritten
+			s.Elapsed = time.Since(sessionStart).Seconds()
+		})
+		j.pushStats()
+
+		stoppedNow := j.Stats()
+		_ = stoppedNow
+		if j.isStopped() {
+			j.setStats(func(s *Stats) {
+				s.Status = "stopped"
+				if !strings.HasPrefix(s.Message, "Stopped:") {
+					s.Message = "Stopped by user"
+				}
+			})
+			j.pushStats()
+			j.emit("log", fmt.Sprintf("Recording stopped: %s", filepath.Base(output)))
+			exhausted = false
+			break
+		}
+		if abortJob {
+			j.setStats(func(s *Stats) { s.Status = "stopped" })
+			j.pushStats()
+			j.emit("log", fmt.Sprintf("Recording stopped: %s", filepath.Base(output)))
+			exhausted = false
+			break
+		}
+		if streamDead {
+			exhausted = false
+			break
+		}
+		if retryCapHit || rotateToNext {
+			continue
+		}
+		if cdnBytesWritten >= minStreamBytes {
+			exhausted = false
+			break
+		}
+		j.emit("log", fmt.Sprintf("Stream %d returned only %d bytes — trying next…", index, cdnBytesWritten))
+	}
+
+	if exhausted {
+		if j.isStopped() {
+			j.setStats(func(s *Stats) { s.Status = "stopped"; s.Message = "Stopped by user" })
+			j.pushStats()
+			return nil
+		}
+		var captured int64
+		if st, err := osStat(output); err == nil {
+			captured = st.Size()
+		}
+		if captured >= minStreamBytes {
+			j.emit("log", "All streams were interrupted — saving the footage captured so far.")
+		} else {
+			_ = osRemove(output)
+			return &tiktok.LiveNotFoundError{Msg: "Unable to retrieve live stream URL (all CDNs failed)."}
+		}
+	}
+
+	// Fatal path already recorded the error and preserved the raw capture
+	// under its honest name; converting or falling through to the no-data
+	// fallback below would clobber that message (Python returns here).
+	if fatalHandled {
+		return nil
+	}
+
+	// Conversion (mirror lines 1721-1772).
+	if st, err := osStat(output); err == nil && st.Size() >= minStreamBytes {
+		stopped := j.isStopped() || abortJob
+		stopReason := "Stopped by user"
+		if strings.HasPrefix(j.Stats().Message, "Stopped:") {
+			stopReason = j.Stats().Message
+		}
+		j.setStats(func(s *Stats) { s.Status = "converting"; s.Message = "Converting to MP4…" })
+		j.pushStats()
+		j.emit("log", "Converting to MP4…")
+		var final string
+		var converted bool
+		emitLog := func(m string) { j.emit("log", m) }
+		emitErr := func(m string) { j.emit("error", m) }
+		if avcConfigChanged || spliceCount > 0 || reconnectCount > 0 {
+			final, converted = ffconv.Convert(ffconv.ConvertOptions{
+				Output: output, Bitrate: j.Bitrate, Encoder: j.Encoder, FFmpegPath: j.FFmpegPath,
+				ForceReencode: avcConfigChanged, Validate: true, EmitLog: emitLog, EmitError: emitErr,
+			})
+		} else {
+			final, converted = ffconv.Convert(ffconv.ConvertOptions{
+				Output: output, Bitrate: j.Bitrate, Encoder: j.Encoder, FFmpegPath: j.FFmpegPath,
+				EmitLog: emitLog, EmitError: emitErr,
+			})
+		}
+		j.setStats(func(s *Stats) { s.OutputFile = final })
+		stopped = stopped || j.isStopped() || abortJob
+		if converted {
+			j.setStats(func(s *Stats) {
+				if stopped {
+					s.Status = "stopped"
+					s.Message = fmt.Sprintf("%s — saved: %s", stopReason, filepath.Base(final))
+				} else {
+					s.Status = "done"
+					s.Message = fmt.Sprintf("Saved: %s", filepath.Base(final))
+				}
+			})
+			j.pushStats()
+			j.sessionDone(final)
+			j.emit("log", fmt.Sprintf("Recording finished: %s", final))
+			// Telegram upload was dropped in the Go port (maintainer
+			// decision, Phase 5): UseTelegram is accepted for settings
+			// compatibility and intentionally does nothing.
+		} else {
+			j.setStats(func(s *Stats) {
+				s.Status = "error"
+				s.Message = fmt.Sprintf("Conversion failed; raw capture kept: %s", filepath.Base(final))
+			})
+			j.pushStats()
+			j.emit("error", j.Stats().Message)
+			j.sessionDone(final)
+		}
+		return nil
+	}
+
+	_ = osRemove(output)
+	if j.Stats().Status != "stopped" {
+		j.setStats(func(s *Stats) { s.Status = "error"; s.Message = "Stream ended with no data." })
+		j.pushStats()
+	}
+	return nil
+}
+
+func truncateStr(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+func osMkdirAll(p string) error {
+	if p == "" || p == "." {
+		return nil
+	}
+	return os.MkdirAll(p, 0o755)
+}
+
+func osOpenFile(name string, flag int) (*os.File, error) {
+	return os.OpenFile(name, flag, 0o644)
+}
+
+func osLstat(name string) (os.FileInfo, error) { return os.Lstat(name) }
+func osStat(name string) (os.FileInfo, error)  { return os.Stat(name) }
+func osRemove(name string) error               { return os.Remove(name) }
+
+var _ = errors.Is

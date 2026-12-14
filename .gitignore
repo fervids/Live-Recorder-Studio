@@ -40,6 +40,22 @@ src/gui/webapp/test_build
 *.flv
 *.session
 
+# Go port (Phase 1+) build artifacts
+tlr-phase1.exe
+*.test
+coverage.out
+
+# MyGo packaging (Phase 5): dev builds, update signing keys (NEVER commit
+# the secret key - CI uses the MYGO_UPDATER_PRIVATE_KEY secret instead),
+# and the ffmpeg.exe staged into resources/ for the installer/portable zip.
+# build/ and dist/ are already ignored above.
+.mygo/
+**/mygo-update*.key
+**/mygo-update*.pub
+resources/**/ffmpeg.exe
+resources/**/test_build
+spikes/**/*.exe
+
 # Editor / OS
 .env
 .idea/

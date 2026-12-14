@@ -1,0 +1,415 @@
+package tiktok
+
+import (
+	"context"
+	"encoding/json"
+	"html"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
+	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
+)
+
+// --- room-id resolution chain (mirror get_room_id_from_user) ---------------
+
+func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (string, error) {
+	metrics.Bump("room_lookup_tiktok", 1)
+	identity := a.BrowserIdentity()
+	params := url.Values{}
+	params.Set("aid", "1988")
+	params.Set("app_language", identity["locale"])
+	params.Set("app_name", "tiktok_web")
+	params.Set("browser_language", identity["locale"])
+	params.Set("browser_name", "Mozilla")
+	params.Set("browser_online", "true")
+	params.Set("browser_platform", identity["platform"])
+	params.Set("browser_version", identity["ua"])
+	params.Set("channel", "tiktok_web")
+	params.Set("cookie_enabled", "true")
+	params.Set("device_id", identity["device_id"])
+	params.Set("device_platform", "web_pc")
+	params.Set("focus_state", "true")
+	params.Set("from_page", "user")
+	params.Set("history_len", a.historyLen)
+	params.Set("is_fullscreen", "false")
+	params.Set("is_page_visible", "true")
+	params.Set("os", identity["os"])
+	params.Set("priority_region", identity["region"])
+	params.Set("region", identity["region"])
+	login := "false"
+	if a.hasCookies() {
+		login = "true"
+	}
+	params.Set("user_is_login", login)
+	params.Set("webcast_language", identity["language"])
+	params.Set("uniqueId", user)
+	params.Set("sourceType", "54")
+
+	endpoints := []string{APIURL, WebcastURL + "/webcast/user/room/"}
+	for _, endpoint := range endpoints {
+		resp, err := a.getBrowser(ctx, endpoint, fingerprint.KindXHR, BaseURL+"/@"+user, params, true, true)
+		if err != nil || resp.Status != 200 {
+			continue
+		}
+		data, jerr := resp.JSONMap()
+		if jerr != nil || data == nil {
+			continue
+		}
+		room := asMap(data["room"])
+		if room == nil {
+			room = asMap(data["data"])
+		}
+		if room == nil {
+			continue
+		}
+		roomInfo := asMap(room["room_info"])
+		roomUser := asMap(room["user"])
+		roomID := firstAnyString(room["room_id"], room["roomId"])
+		if roomID == "" && roomInfo != nil {
+			roomID = firstAnyString(roomInfo["id"], roomInfo["room_id"])
+		}
+		if roomID == "" && roomUser != nil {
+			roomID = firstAnyString(roomUser["roomId"], roomUser["room_id"])
+		}
+		if roomID != "" {
+			return roomID, nil
+		}
+	}
+	return "", nil
+}
+
+func firstAnyString(vals ...any) string {
+	for _, v := range vals {
+		switch t := v.(type) {
+		case string:
+			if t != "" {
+				return t
+			}
+		case float64:
+			return strconv.FormatInt(int64(t), 10)
+		}
+	}
+	return ""
+}
+
+var roomIDPatterns = []*regexp.Regexp{
+	regexp.MustCompile(`"roomId"\s*:\s*"(\d+)"`),
+	regexp.MustCompile(`"room_id"\s*:\s*"(\d+)"`),
+	regexp.MustCompile(`"roomId"\s*:\s*(\d+)`),
+	regexp.MustCompile(`"room_id"\s*:\s*(\d+)`),
+}
+
+// GetRoomIDFromLivePage mirrors _get_room_id_from_live_page.
+func (a *API) GetRoomIDFromLivePage(ctx context.Context, user string) string {
+	return a.getRoomIDFromLivePage(ctx, user)
+}
+
+func (a *API) getRoomIDFromLivePage(ctx context.Context, user string) string {
+	metrics.Bump("room_lookup_page", 1)
+	resp, err := a.getBrowser(ctx, BaseURL+"/@"+user+"/live", fingerprint.KindNav, "", nil, true, false)
+	if err != nil || resp.Status != 200 {
+		return ""
+	}
+	content := resp.Text()
+	for _, pattern := range roomIDPatterns {
+		if m := pattern.FindStringSubmatch(content); m != nil {
+			return m[1]
+		}
+	}
+	return ""
+}
+
+func (a *API) tikrecSignedURL(ctx context.Context, user string) (string, error) {
+	metrics.Bump("tikrec", 1)
+	params := url.Values{}
+	params.Set("unique_id", user)
+	resp, err := a.getThirdParty(ctx, TikrecAPI+"/tiktok/room/api/sign", nil, params, 10)
+	if err != nil {
+		return "", &TikRecUnavailableError{Msg: "tikrec signing service is unreachable: " + err.Error()}
+	}
+	if resp.Status != 200 {
+		return "", &TikRecUnavailableError{Msg: "tikrec signing service is unreachable: HTTP " + strconv.Itoa(resp.Status)}
+	}
+	data, jerr := resp.JSONMap()
+	if jerr != nil {
+		return "", &TikRecUnavailableError{Msg: "tikrec signing service returned an invalid response (expected JSON, got something else — the service may be down)."}
+	}
+	signedPath := asString(data["signed_path"])
+	if signedPath == "" {
+		return "", &TikRecUnavailableError{Msg: "tikrec signing service did not return a signed_path (the service may be down or overloaded)."}
+	}
+	return BaseURL + signedPath, nil
+}
+
+func (a *API) oldGetRoomIDFromUser(ctx context.Context, user string) (string, error) {
+	metrics.Bump("room_lookup_legacy", 1)
+	params := url.Values{}
+	params.Set("uniqueId", user)
+	params.Set("giftInfo", "false")
+	resp, err := a.getThirdParty(ctx, EulerAPI+"/webcast/room_info", map[string]string{"x-api-key": ""}, params, 0)
+	if err != nil {
+		return "", &UserLiveError{Msg: MsgRoomIDError}
+	}
+	if resp.Status != 200 {
+		return "", &UserLiveError{Msg: MsgRoomIDError}
+	}
+	data, jerr := resp.JSONMap()
+	if jerr != nil || data == nil {
+		return "", &UserLiveError{Msg: MsgRoomIDError}
+	}
+	inner := asMap(data["data"])
+	var roomInfo map[string]any
+	if inner != nil {
+		roomInfo = asMap(inner["room_info"])
+	}
+	roomID := ""
+	if roomInfo != nil {
+		roomID = firstAnyString(roomInfo["id"])
+	}
+	if roomID == "" {
+		return "", &UserLiveError{Msg: MsgRoomIDError}
+	}
+	return roomID, nil
+}
+
+func (a *API) legacyRoomID(ctx context.Context, user string) (string, error) {
+	if roomID := a.getRoomIDFromLivePage(ctx, user); roomID != "" {
+		return roomID, nil
+	}
+	return a.oldGetRoomIDFromUser(ctx, user)
+}
+
+// GetRoomIDFromUser mirrors get_room_id_from_user.
+func (a *API) GetRoomIDFromUser(ctx context.Context, user string) (string, error) {
+	if roomID, _ := a.getRoomIDFromTikTokAPI(ctx, user); roomID != "" {
+		return roomID, nil
+	}
+	if a.useTikrec {
+		signedURL, err := a.tikrecSignedURL(ctx, user)
+		if err != nil {
+			return a.legacyRoomID(ctx, user)
+		}
+		resp, gerr := a.getBrowser(ctx, signedURL, fingerprint.KindXHR, "", nil, true, true)
+		if gerr != nil {
+			return a.legacyRoomID(ctx, user)
+		}
+		content := resp.Text()
+		if content == "" || strings.Contains(content, "Please wait") {
+			return a.legacyRoomID(ctx, user)
+		}
+		data, jerr := resp.JSONMap()
+		if jerr != nil {
+			return a.legacyRoomID(ctx, user)
+		}
+		var roomID string
+		if data != nil {
+			if signedData := asMap(data["data"]); signedData != nil {
+				if signedUser := asMap(signedData["user"]); signedUser != nil {
+					roomID = firstAnyString(signedUser["roomId"])
+				}
+			}
+		}
+		if roomID != "" {
+			return roomID, nil
+		}
+	}
+	return a.legacyRoomID(ctx, user)
+}
+
+// GetUserFromRoomID mirrors get_user_from_room_id.
+func (a *API) GetUserFromRoomID(ctx context.Context, roomID string) (string, error) {
+	resp, err := a.getBrowser(ctx, WebcastURL+"/webcast/room/info/?aid=1988&room_id="+roomID, fingerprint.KindXHR, "", nil, true, true)
+	if err != nil {
+		return "", err
+	}
+	data, jerr := resp.JSON()
+	if jerr != nil {
+		return "", jerr
+	}
+	dumped, _ := json.Marshal(data)
+	if strings.Contains(string(dumped), "Follow the creator to watch their LIVE") {
+		return "", &UserLiveError{Msg: MsgAccountPrivateFollow}
+	}
+	if strings.Contains(string(dumped), "This account is private") {
+		return "", &UserLiveError{Msg: MsgAccountPrivate}
+	}
+	dataMap := asMap(data)
+	var owner map[string]any
+	if dataMap != nil {
+		if inner := asMap(dataMap["data"]); inner != nil {
+			owner = asMap(inner["owner"])
+		}
+	}
+	displayID := ""
+	if owner != nil {
+		displayID = asString(owner["display_id"])
+	}
+	if displayID == "" {
+		return "", &RecorderError{Msg: MsgUsernameError}
+	}
+	return displayID, nil
+}
+
+var gateSegments = map[string]bool{
+	"login": true, "passport": true, "signup": true, "signin": true,
+	"sign-in": true, "auth": true, "authenticate": true, "challenge": true,
+	"captcha": true, "verify": true, "verification": true, "region": true,
+	"restricted": true, "blocked": true, "unavailable": true,
+}
+
+var gateQueryMarkers = []string{
+	"login", "challenge", "captcha", "verify", "region_block",
+	"country_block", "access_denied",
+}
+
+func redirectIsGate(target string) bool {
+	u, err := url.Parse(target)
+	if err != nil {
+		return false
+	}
+	hostParts := regexp.MustCompile(`[.\-_]`).Split(strings.ToLower(u.Hostname()), -1)
+	pathParts := regexp.MustCompile(`[/.\-_]+`).Split(strings.ToLower(u.Path), -1)
+	filtered := []string{}
+	for _, part := range pathParts {
+		if part != "" && !strings.HasPrefix(part, "@") {
+			filtered = append(filtered, part)
+		}
+	}
+	for _, part := range append(hostParts, filtered...) {
+		if gateSegments[part] {
+			return true
+		}
+	}
+	query := strings.ToLower(u.RawQuery)
+	for _, marker := range gateQueryMarkers {
+		if strings.Contains(query, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func trustedTikTokHostname(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "tiktok.com" || strings.HasSuffix(host, ".tiktok.com") {
+		return host
+	}
+	return ""
+}
+
+func validTikTokURL(rawURL string) bool {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	if u.Host == "" || u.User != nil {
+		return false
+	}
+	if ps := u.Port(); ps != "" {
+		n, err := strconv.Atoi(ps)
+		if err != nil || (n != 80 && n != 443) {
+			return false
+		}
+	}
+	return trustedTikTokHostname(rawURL) != ""
+}
+
+var atUserRe = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.|vm\.|vt\.)?tiktok\.com/@([^/?#\s\"'<>]+)`)
+
+// GetRoomAndUserFromURL mirrors get_room_and_user_from_url.
+func (a *API) GetRoomAndUserFromURL(ctx context.Context, liveURL string) (string, string, error) {
+	return a.getRoomAndUserFromURL(ctx, liveURL, 0)
+}
+
+func (a *API) getRoomAndUserFromURL(ctx context.Context, liveURL string, depth int) (string, string, error) {
+	if strings.TrimSpace(liveURL) == "" || !validTikTokURL(liveURL) {
+		return "", "", &InvalidRedirectError{Msg: MsgInvalidLiveURL}
+	}
+	resp, err := a.getBrowser(ctx, liveURL, fingerprint.KindNav, "", nil, false, true)
+	if err != nil {
+		return "", "", err
+	}
+	status := resp.Status
+	location := resp.Header.Get("Location")
+	if isRedirectStatus(status) {
+		if location == "" {
+			return "", "", &InvalidRedirectError{Msg: MsgInvalidLiveURL}
+		}
+		target := resolveAgainst(liveURL, location)
+		if !validTikTokURL(target) || depth >= 5 || strings.TrimSuffix(target, "/") == strings.TrimSuffix(liveURL, "/") {
+			return "", "", &InvalidRedirectError{Msg: MsgInvalidLiveURL}
+		}
+		return a.getRoomAndUserFromURL(ctx, target, depth+1)
+	}
+	user := ""
+	for _, source := range []string{liveURL, resp.Text()} {
+		if m := atUserRe.FindStringSubmatch(source); m != nil {
+			user = strings.Trim(m[1], "/")
+			break
+		}
+	}
+	if user == "" {
+		return "", "", &LiveNotFoundError{Msg: MsgInvalidLiveURL}
+	}
+	roomID, err := a.GetRoomIDFromUser(ctx, user)
+	if err != nil {
+		// Python propagates the resolver's error (get_room_id_from_user
+		// raises via legacy path); mirror by returning it.
+		return user, "", err
+	}
+	if roomID == "" {
+		// Mirror: Python returns (user, None) here from get_room_id_from_user
+		// returning None only via legacy None paths; treat empty as not found.
+		return user, "", &LiveNotFoundError{Msg: MsgInvalidLiveURL}
+	}
+	return user, roomID, nil
+}
+
+func resolveAgainst(baseStr, ref string) string {
+	base, err := url.Parse(baseStr)
+	if err != nil {
+		return ref
+	}
+	r, err := url.Parse(ref)
+	if err != nil {
+		return ref
+	}
+	return base.ResolveReference(r).String()
+}
+
+var (
+	flvURLRe = regexp.MustCompile(`https?://[^\s\"'<>]+\.flv[^\s\"'<>]*`)
+	hlsURLRe = regexp.MustCompile(`https?://[^\s\"'<>]+\.m3u8[^\s\"'<>]*`)
+)
+
+func (a *API) getStreamURLFromPage(ctx context.Context, user string) string {
+	resp, err := a.getBrowser(ctx, BaseURL+"/@"+user+"/live", fingerprint.KindNav, "", nil, true, false)
+	if err != nil || resp.Status != 200 {
+		return ""
+	}
+	content := resp.Text()
+	if matches := flvURLRe.FindAllString(content, -1); len(matches) > 0 {
+		for _, m := range matches {
+			u := html.UnescapeString(strings.TrimRight(m, "\\"))
+			if strings.Contains(u, "_or4") || strings.Contains(u, "_sd") {
+				return u
+			}
+		}
+		return html.UnescapeString(strings.TrimRight(matches[0], "\\"))
+	}
+	if matches := hlsURLRe.FindAllString(content, -1); len(matches) > 0 {
+		return html.UnescapeString(strings.TrimRight(matches[0], "\\"))
+	}
+	return ""
+}

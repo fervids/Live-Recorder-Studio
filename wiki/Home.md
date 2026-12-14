@@ -18,7 +18,7 @@
 - All outbound requests behave like one coherent human browser session
 - Recordings, accounts and cookies stay on your PC
 - Anonymous telemetry (on by default, one checkbox to turn off)
-- Shows a "New update" notice when a newer release exists
+- Checks for signed updates at startup and offers a one-click install-and-restart when a newer release exists
 
 ## Pages
 

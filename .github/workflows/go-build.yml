@@ -1,0 +1,403 @@
+name: Build Windows app (Go)
+
+on:
+  push:
+    tags:
+      - 'v*'
+    branches:
+      # Test builds get a downloadable artifact but never touch Releases.
+      - 'testing'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  # Free Sigstore-backed build provenance (public repos on all current plans).
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      # go test must never send telemetry to the production collector from a
+      # CI runner (same guard as the Python workflow).
+      TLR_TELEMETRY: "0"
+      # Only the testing branch is a test build: the Go binary checks
+      # TLR_TEST_BUILD at runtime and scripts/build-go.ps1 stages the
+      # test_build marker from it. CI checkout is a detached HEAD, so this
+      # expression (not `git rev-parse`) is the authoritative branch signal.
+      # Tags and every other ref always build official ("0").
+      TLR_TEST_BUILD: ${{ github.ref_name == 'testing' && '1' || '0' }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Determine build kind
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TLR_TEST_BUILD -eq '1') {
+            $artifactName = 'TikTokLiveRecorder-win64-go-TESTING'
+            Write-Host 'Test build (testing branch): TLR_TEST_BUILD=1, artifact only, no Release.'
+          } else {
+            $artifactName = 'TikTokLiveRecorder-win64-go'
+            Write-Host 'Official build: TLR_TEST_BUILD=0.'
+          }
+          "ARTIFACT_NAME=$artifactName" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: go.sum
+
+      # setup-go already caches the module cache; this caches the MyGo CLI
+      # binary installed below so repeat runs skip the `go install`.
+      - name: Cache MyGo CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/go/bin
+          key: ${{ runner.os }}-${{ runner.arch }}-mygo-v1.0.0-beta.13-go1.27
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-mygo-v1.0.0-beta.13-
+
+      - name: Install Go modules and MyGo CLI
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $goBin = Join-Path (go env GOPATH).Trim() 'bin'
+          # Put GOPATH\bin on PATH for this and later steps (restored mygo.exe lives there).
+          $env:PATH = "$goBin;$env:PATH"
+          "$goBin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          go mod download
+          if ($LASTEXITCODE -ne 0) { throw "go mod download failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path -LiteralPath (Join-Path $goBin 'mygo.exe'))) {
+            Write-Host 'Installing pinned MyGo CLI (github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13)...'
+            go install github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13
+            if ($LASTEXITCODE -ne 0) { throw "Installing the MyGo CLI failed with exit code $LASTEXITCODE" }
+          } else {
+            Write-Host 'Restored cached MyGo CLI from ~/go/bin.'
+          }
+
+      - name: Download FFmpeg (Gyan essentials, GPL)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $expected = '${{ vars.FFMPEG_SHA256 }}'
+          # gyan.dev occasionally answers with an NFSN 503 "resource
+          # limitation" page during traffic surges. Retry with backoff and,
+          # when no pinned hash is configured, fall back to the BtbN GitHub
+          # build (same essentials set, GPL - the step below finds bin/
+          # recursively) instead of failing the whole job.
+          $sources = @(
+            @{ Name = 'gyan.dev'; Uri = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' }
+          )
+          if (-not $expected) {
+            $sources += @{
+              Name = 'BtbN GitHub build (unverified fallback)'
+              Uri  = 'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip'
+            }
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-essentials.zip'
+          $downloaded = $false
+          foreach ($source in $sources) {
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              if (Test-Path $zip) { Remove-Item $zip -Force }
+              try {
+                Write-Host "Downloading FFmpeg from $($source.Name) (attempt $attempt/3)..."
+                Invoke-WebRequest -Uri $source.Uri -OutFile $zip
+                $downloaded = $true
+                break
+              } catch {
+                Write-Host "Attempt $attempt from $($source.Name) failed: $($_.Exception.Message -split "`n")[0]"
+                if ($attempt -lt 3) { Start-Sleep -Seconds (20 * $attempt) }
+              }
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw 'FFmpeg download failed from all mirrors' }
+          if ($expected) {
+            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
+            if ($actual -ne $expected.Trim().ToLowerInvariant()) {
+              throw 'FFmpeg download failed SHA-256 verification'
+            }
+          }
+          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          Expand-Archive -Path $zip -DestinationPath $dest
+          $bin = Get-ChildItem -Path $dest -Recurse -Filter 'ffmpeg.exe' |
+                 Select-Object -First 1 -ExpandProperty DirectoryName
+          if (-not $bin) { throw 'ffmpeg.exe was not found in the downloaded archive' }
+          if (-not (Test-Path (Join-Path $bin 'ffprobe.exe'))) { throw 'ffprobe.exe was not found beside ffmpeg.exe' }
+          # Same variable scripts\build.bat consumes, plus aliases for the Go
+          # packaging script, plus PATH so `go test` LookPath("ffmpeg") runs
+          # the integration tests instead of skipping them.
+          "TIKTOK_BUILD_FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "TLR_FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Prepare Authenticode signing (optional)
+        shell: pwsh
+        env:
+          SIGNING_PFX_B64: ${{ secrets.SIGNING_CERTIFICATE_BASE64 }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # A repository secret holds the base64 PFX. Without it the build is
+          # unsigned and SmartScreen will warn; with it the exe is signed.
+          # Secrets cannot be read in a step `if:`, so publish HAS_CERT here
+          # and gate the signing step below on `env.HAS_CERT == '1'`.
+          if (-not $env:SIGNING_PFX_B64) {
+            Write-Host 'No signing certificate configured; building unsigned.'
+            "HAS_CERT=0" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP 'code-signing.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX_B64))
+          "SIGNING_CERTIFICATE=$pfx" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "HAS_CERT=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Vet
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { throw "go vet failed with exit code $LASTEXITCODE" }
+
+      - name: Test
+        shell: pwsh
+        timeout-minutes: 20
+        run: |
+          $ErrorActionPreference = 'Stop'
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { throw "go test failed with exit code $LASTEXITCODE" }
+
+      - name: Build and package the Go app
+        shell: pwsh
+        timeout-minutes: 30
+        env:
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+          # MyGo's own windows.certificate signing (if the script wires it up)
+          # reads its password under this name; harmless when unset.
+          MYGO_WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+          # Signed-update key (contents of mygo-update.key). REQUIRED for any
+          # build: scripts/build-go.ps1 fails loudly without it (or without
+          # the local .mygo\update-keys\ file, which CI does not have).
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Write-Host "TLR_TEST_BUILD=$env:TLR_TEST_BUILD HAS_CERT=$env:HAS_CERT FFMPEG_DIR=$env:TIKTOK_BUILD_FFMPEG_DIR"
+          if (Test-Path -LiteralPath 'scripts/build-go.ps1') {
+            # Primary path: the script runs the MyGo build and assembles the
+            # dist\ portable zip (exe + ffmpeg.exe + licenses + README.txt)
+            # and its .sha256. It receives SIGNING_CERTIFICATE (when present),
+            # SIGNING_CERT_PASSWORD, TLR_TEST_BUILD and the FFmpeg dir above.
+            Write-Host 'Running scripts/build-go.ps1...'
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File 'scripts/build-go.ps1'
+            if ($LASTEXITCODE -ne 0) { throw "scripts/build-go.ps1 failed with exit code $LASTEXITCODE" }
+          } else {
+            # Fallback only until scripts/build-go.ps1 lands in the tree: build
+            # with MyGo. Packaging stays the script's job, so the verify step
+            # below still requires the dist\ zip and .sha256 it produces.
+            Write-Warning 'scripts/build-go.ps1 not found; falling back to a bare MyGo build.'
+            go tool mygo build
+            if ($LASTEXITCODE -ne 0) {
+              Write-Host 'go tool mygo unavailable (no tool directive?); using the pinned go run form.'
+              go run github.com/egoist/mygo/cmd/mygo@v1.0.0-beta.13 build
+            }
+            if ($LASTEXITCODE -ne 0) { throw "MyGo build failed with exit code $LASTEXITCODE" }
+          }
+
+      - name: Sign outputs if the package script left them unsigned
+        if: env.HAS_CERT == '1'
+        shell: pwsh
+        timeout-minutes: 10
+        env:
+          SIGNING_CERT_PASSWORD: ${{ secrets.SIGNING_CERT_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # scripts/build-go.ps1 may already have signed via SIGNING_CERTIFICATE
+          # (mirroring scripts\build.bat). Only sign what is still unsigned, and
+          # re-zip afterwards so the published archive never holds stale bytes.
+          if (-not $env:SIGNING_CERT_PASSWORD) {
+            throw 'SIGNING_CERTIFICATE_BASE64 is set but SIGNING_CERT_PASSWORD is empty; refusing to sign.'
+          }
+          if (-not $env:SIGNING_CERTIFICATE -or -not (Test-Path -LiteralPath $env:SIGNING_CERTIFICATE)) {
+            throw 'HAS_CERT=1 but no SIGNING_CERTIFICATE PFX path was prepared.'
+          }
+          $signtool = Get-Command signtool -ErrorAction SilentlyContinue
+          if (-not $signtool) {
+            $found = Get-ChildItem -Path 'C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe' -ErrorAction SilentlyContinue |
+                     Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $found) { throw 'signtool.exe was not found; cannot Authenticode-sign.' }
+            $signtoolPath = $found.FullName
+          } else {
+            $signtoolPath = $signtool.Source
+          }
+          $roots = @('dist', 'build') | Where-Object { Test-Path -LiteralPath $_ }
+          $candidates = Get-ChildItem -Path $roots -Recurse -File -Include *.exe, *.msi -ErrorAction SilentlyContinue |
+            Where-Object {
+              $_.Name -ne 'ffmpeg.exe' -and $_.Name -ne 'ffprobe.exe' -and
+              $_.Name -notlike '*uninstall*' -and $_.Name -notlike 'unins*'
+            }
+          $signedAny = $false
+          foreach ($file in $candidates) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($sig.Status -eq 'Valid') {
+              Write-Host "Already signed: $($file.FullName)"
+              continue
+            }
+            Write-Host "Signing $($file.FullName)..."
+            & $signtoolPath sign /f $env:SIGNING_CERTIFICATE /p $env:SIGNING_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $file.FullName
+            if ($LASTEXITCODE -ne 0) { throw "Authenticode signing failed for $($file.FullName)" }
+            $signedAny = $true
+          }
+          if (-not $signedAny) {
+            Write-Host 'All outputs already Authenticode-signed; nothing to do.'
+            exit 0
+          }
+          # Any new signature makes an already-written zip stale: rebuild it from
+          # the staged folder (same layout and checksum format as scripts\build.bat).
+          $zip = Get-ChildItem -Path 'dist' -Filter '*.zip' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $zip) { throw 'Signed after packaging but no dist zip exists to refresh.' }
+          $staged = $zip.FullName -replace '\.zip$', ''
+          if (-not (Test-Path -LiteralPath $staged -PathType Container)) {
+            throw "Signed after packaging but the staged folder $staged was not found; refusing to publish a stale zip."
+          }
+          Remove-Item -LiteralPath $zip.FullName -Force
+          Compress-Archive -Path $staged -DestinationPath $zip.FullName -Force
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
+          $line = $hash + '  ' + (Split-Path -Leaf $zip.FullName)
+          Set-Content -LiteralPath ($zip.FullName + '.sha256') -Value $line -Encoding ascii -NoNewline
+          Write-Host 'Refreshed the release zip and its .sha256 after signing.'
+
+      - name: Verify build outputs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Get-ChildItem -Path 'dist' -Filter '*.zip' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $zip) { throw 'No dist zip was produced by the build' }
+          if ($zip.Name -notmatch '^TikTokLiveRecorder-(TESTING-)?v.+-win64\.zip$') {
+            Write-Warning "Release zip name does not match TikTokLiveRecorder-vX.Y.Z-win64.zip: $($zip.Name)"
+          }
+          $checksum = "$($zip.FullName).sha256"
+          if (-not (Test-Path -LiteralPath $checksum)) {
+            throw 'No .zip.sha256 checksum was produced; refusing to publish an unverifiable release'
+          }
+          $expected = (Get-Content -LiteralPath $checksum -Raw).Trim().Split()[0]
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip.FullName).Hash.ToLowerInvariant()
+          if ($actual -ne $expected.ToLowerInvariant()) {
+            throw 'Release checksum does not match the archive; refusing to publish'
+          }
+          $searchRoots = @('dist', 'build') | Where-Object { Test-Path -LiteralPath $_ }
+          $allExes = Get-ChildItem -Path $searchRoots -Recurse -File -Filter '*.exe' -ErrorAction SilentlyContinue
+          $appExe = $allExes | Where-Object {
+            $_.Name -ne 'ffmpeg.exe' -and $_.Name -ne 'ffprobe.exe' -and
+            $_.Name -notlike '*setup*' -and $_.Name -notlike '*install*' -and $_.Name -notlike '*uninstall*'
+          } | Select-Object -First 1
+          if (-not $appExe) { throw 'No application exe was produced under dist or build' }
+          $installer = Get-ChildItem -Path $searchRoots -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object {
+              ($_.Extension -eq '.msi') -or
+              ($_.Extension -eq '.exe' -and ($_.Name -like '*setup*' -or $_.Name -like '*install*') -and $_.Name -notlike '*uninstall*')
+            } | Select-Object -First 1
+          if (-not $installer) { throw 'No installer (*setup*.exe / *install*.exe / *.msi) was produced under dist or build' }
+          # Normalise the installer next to the zip so the artifact upload and
+          # the Release step below can glob a single, known place.
+          $distRoot = (Resolve-Path -LiteralPath 'dist').Path
+          if ($installer.DirectoryName -ne $distRoot) {
+            Copy-Item -LiteralPath $installer.FullName -Destination (Join-Path $distRoot $installer.Name) -Force
+            Write-Host "Installer staged into dist: $($installer.Name)"
+          }
+          $zipFiles = @(Get-ChildItem -Path 'dist' -Filter '*.zip')
+          if ($zipFiles.Count -gt 1) {
+            Write-Warning "Multiple zips in dist ($($zipFiles.Name -join ', ')); the first is attested and published."
+          }
+          Write-Host "Verified zip: $($zip.Name)"
+          Write-Host "Verified checksum: $(Split-Path -Leaf $checksum)"
+          Write-Host "Verified app exe: $($appExe.FullName)"
+          Write-Host "Verified installer: $($installer.Name)"
+
+      - name: Attest release archive (free signed provenance)
+        id: attest
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.zip
+
+      - name: Save attestation bundle for download
+        shell: pwsh
+        env:
+          BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not $env:BUNDLE_PATH -or -not (Test-Path -LiteralPath $env:BUNDLE_PATH)) {
+            throw 'No signed attestation bundle was produced; refusing to continue'
+          }
+          Copy-Item -LiteralPath $env:BUNDLE_PATH -Destination 'dist/release-attestation.sigstore.json'
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT_NAME }}
+          path: |
+            dist\*.zip
+            dist\*.zip.sha256
+            dist\release-attestation.sigstore.json
+            dist\*setup*.exe
+            dist\*install*.exe
+            dist\*.msi
+          if-no-files-found: error
+
+      - name: Publish to Releases
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = '${{ github.ref_name }}'
+          $asset = (Get-ChildItem -Path 'dist' -Filter '*.zip' | Select-Object -First 1).FullName
+          $checksum = "$asset.sha256"
+          $attestation = Join-Path (Get-Location) 'dist\release-attestation.sigstore.json'
+          $installer = Get-ChildItem -Path 'dist' -File -ErrorAction SilentlyContinue |
+            Where-Object {
+              ($_.Extension -eq '.msi') -or
+              ($_.Extension -eq '.exe' -and ($_.Name -like '*setup*' -or $_.Name -like '*install*') -and $_.Name -notlike '*uninstall*')
+            } | Select-Object -First 1
+          if (-not $asset) { throw 'No release zip was produced' }
+          if (-not (Test-Path -LiteralPath $checksum)) {
+            throw 'No checksum was produced; refusing to publish an unverifiable release'
+          }
+          if (-not (Test-Path -LiteralPath $attestation)) {
+            throw 'No signed attestation was produced; refusing to publish'
+          }
+          if (-not $installer) { throw 'No installer asset was staged in dist; refusing to publish a partial release' }
+          $expected = (Get-Content -LiteralPath $checksum -Raw).Trim().Split()[0]
+          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $asset).Hash.ToLowerInvariant()
+          if ($actual -ne $expected.ToLowerInvariant()) {
+            throw 'Release checksum does not match the archive; refusing to publish'
+          }
+          $releaseAssets = @($asset, $checksum, $attestation, $installer.FullName)
+          # Curated, user-friendly notes live in docs/releases/<tag>.md.
+          # Fall back to GitHub's generated notes when a tag has no file.
+          $notesFile = Join-Path (Get-Location) "docs/releases/$tag.md"
+          $hasNotes = Test-Path -LiteralPath $notesFile
+          $existing = gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @releaseAssets --clobber
+            if ($LASTEXITCODE -ne 0) { throw 'GitHub release upload failed' }
+            if ($hasNotes) {
+              gh release edit $tag --notes-file $notesFile
+              if ($LASTEXITCODE -ne 0) { throw 'Updating the release notes failed' }
+            }
+          } else {
+            if ($hasNotes) {
+              gh release create $tag @releaseAssets --notes-file $notesFile --title "TikTok Live Recorder $tag"
+            } else {
+              gh release create $tag @releaseAssets --generate-notes --title "TikTok Live Recorder $tag"
+            }
+            if ($LASTEXITCODE -ne 0) { throw 'GitHub release creation failed' }
+          }

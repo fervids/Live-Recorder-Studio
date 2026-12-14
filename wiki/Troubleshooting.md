@@ -8,7 +8,7 @@ Preview still works, but recordings stay as raw `.flv` until FFmpeg is available
 
 The native window needs the WebView2 Runtime. Install it from Microsoft if you don't have it. If the native window still fails, the app falls back to an Edge/Chrome app window. Set `TLR_ALLOW_BROWSER_FALLBACK=0` if you don't want that.
 
-If nothing happens after extracting the zip and the log says `Failed to resolve Python.Runtime.Loader.Initialize`, Windows probably blocked the extracted DLLs. Once you've verified the zip:
+If nothing happens after extracting the zip, Windows may have blocked the extracted files (downloaded files carry a mark). Once you've verified the zip, unblock the folder:
 
 ```powershell
 Get-ChildItem "C:\Path\To\TikTokLiveRecorder-vX.Y.Z-win64" -Recurse -File | Unblock-File

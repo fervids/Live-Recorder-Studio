@@ -1,0 +1,343 @@
+package state
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
+	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
+	"github.com/fervids/Live-Recorder-Studio/internal/scheduler"
+	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
+)
+
+// Scheduler Host adapter + lifecycle (mirror AppState.start/shutdown
+// watcher pieces and mark_offline).
+
+type jobProgressEntry struct {
+	job     *recorder.Job
+	bytes   int64
+	updated float64 // epoch seconds
+}
+
+func epochNow() float64 { return float64(time.Now().UnixMilli()) / 1000 }
+
+// --- scheduler.Host -----------------------------------------------------------
+
+func (s *State) Order() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.order...)
+}
+
+func (s *State) Account(key string) (scheduler.AccountRef, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	acc, ok := s.accounts[key]
+	if !ok {
+		return scheduler.AccountRef{}, false
+	}
+	recording := false
+	if job, has := s.jobs[key]; has && job.IsRunning() {
+		recording = true
+	}
+	return scheduler.AccountRef{
+		Key:        key,
+		Username:   acc.Username,
+		AutoRecord: acc.AutoRecord,
+		Live:       acc.Live,
+		Recording:  recording,
+		RoomID:     acc.RoomID,
+		HasRoom:    acc.RoomID != "",
+	}, true
+}
+
+func (s *State) NextCheck(key string) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextCheck[key]
+}
+
+func (s *State) SetNextCheck(key string, t float64) {
+	s.mu.Lock()
+	s.nextCheck[key] = t
+	s.mu.Unlock()
+}
+
+func (s *State) PhaseOffset(key string) float64 {
+	return s.buildPacer().PhaseOffset(key)
+}
+
+// CheckAccount is the scheduler.Host entry point (respect-schedule check,
+// no wait-for-inflight). The full 3-arg core is checkAccount.
+func (s *State) CheckAccount(name string, respectSchedule bool) (map[string]any, error) {
+	return s.checkAccount(name, respectSchedule, false)
+}
+
+func (s *State) IsManualStop(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.manualStop[key]
+}
+
+func (s *State) IsStarting(key string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.starting[key]
+}
+
+func (s *State) LastJobEnd(key string) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastJobEnd[key]
+}
+
+func (s *State) JobProgress(key string) (int64, float64, bool, string) {
+	s.mu.Lock()
+	entry, hasEntry := s.jobProgress[key]
+	job, hasJob := s.jobs[key]
+	s.mu.Unlock()
+	if !hasJob || job == nil {
+		return 0, 0, false, ""
+	}
+	running := job.IsRunning()
+	status := job.Stats().Status
+	var updated float64
+	var bytes int64
+	if hasEntry {
+		bytes = entry.bytes
+		updated = entry.updated
+	}
+	return bytes, updated, running, status
+}
+
+func (s *State) RequestStopJob(key string) {
+	s.mu.Lock()
+	job := s.jobs[key]
+	s.mu.Unlock()
+	if job != nil {
+		job.RequestStop()
+	}
+}
+
+func (s *State) MarkOffline(name string) {
+	metrics.Bump("batch_offline", 1)
+	key := strings.ToLower(name)
+	settingsSnap := s.SettingsSnapshot()
+	pacerSnap := s.buildPacer()
+	s.mu.Lock()
+	acc, ok := s.accounts[key]
+	if !ok || s.checking[key] {
+		s.mu.Unlock()
+		return
+	}
+	acc.Live = false
+	acc.Viewers = 0
+	acc.Likes = 0
+	acc.Streams = []tiktok.Stream{}
+	acc.LastChecked = time.Now().Unix()
+	acc.Error = ""
+	acc.OfflineStreak++
+	base := float64(pollIntervalFrom(settingsSnap))
+	delay := base
+	if settingBool(settingsSnap, "rate_saver", true) {
+		streak := acc.OfflineStreak
+		mult := 1.0
+		if streak >= 20 {
+			mult = 8
+		} else if streak >= 10 {
+			mult = 4
+		} else if streak >= 5 {
+			mult = 2
+		}
+		capDelay := toFloatLoose(settingsSnap["offline_backoff_max"], 900)
+		if base < 65 {
+			capDelay = mathMaxFloat(capDelay, base)
+		}
+		delay = base * mult
+		if delay > capDelay {
+			delay = capDelay
+		}
+	}
+	s.nextCheck[key] = epochNow() + pacedDelaySnap(settingsSnap, pacerSnap, delay, acc.AutoRecord)
+	pub := s.publicAccountLocked(acc, false)
+	s.mu.Unlock()
+	s.Broadcast("account", map[string]any{"account": pub})
+}
+
+func mathMaxFloat(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func (s *State) CleanupRetention() int {
+	days := int(toIntLoose(s.Setting("retention_days"), 0))
+	if days <= 0 {
+		return 0
+	}
+	lib := s.recordingsLib
+	if lib == nil {
+		return 0
+	}
+	n, err := lib.CleanupRetentionActive(days, func(p string) bool {
+		return s.ActiveRecordingPaths()[resolveForCompare(p)]
+	})
+	if err != nil {
+		return 0
+	}
+	if n > 0 {
+		s.Log("info", fmt.Sprintf("Retention cleanup removed %d recording(s).", n))
+		s.Broadcast("recordings", map[string]any{})
+	}
+	return n
+}
+
+// ActiveRecordingPaths mirrors active_recording_paths (resolved paths of
+// jobs actively writing), keyed by canonical absolute path.
+func (s *State) ActiveRecordingPaths() map[string]bool {
+	s.mu.Lock()
+	jobs := make([]*recorder.Job, 0, len(s.jobs))
+	for _, j := range s.jobs {
+		jobs = append(jobs, j)
+	}
+	s.mu.Unlock()
+	out := map[string]bool{}
+	for _, j := range jobs {
+		if outFile := j.Stats().OutputFile; outFile != "" {
+			out[resolveForCompare(outFile)] = true
+		}
+	}
+	return out
+}
+
+// PollInterval satisfies scheduler.Host (snapshot-based; safe unlocked).
+func (s *State) PollInterval() int64 { return pollIntervalFrom(s.SettingsSnapshot()) }
+
+func (s *State) PacerAdaptive() float64 { return s.buildPacer().AdaptiveFactor() }
+
+func (s *State) PacerNextGap(context string) float64 { return s.buildPacer().NextGap(context) }
+
+// PushDiscordActivity is implemented in state_discord.go.
+
+func (s *State) AutoRecordEnabled() bool { return s.SettingBool("auto_record", false) }
+
+func (s *State) NewGateAPI() scheduler.GateAPI {
+	settings := s.SettingsSnapshot()
+	return tiktok.NewAPI(tiktok.Options{
+		Proxy:           settingStr(settings, "proxy", ""),
+		Cookies:         nil,
+		DeviceID:        "",
+		UseTikrec:       false,
+		Profile:         s.buildProfile(),
+		Pacer:           s.buildPacer(),
+		DefaultTimeoutS: toFloatLoose(settings["request_timeout_s"], 15),
+	})
+}
+
+// Compile-time check: State satisfies scheduler.Host.
+var _ scheduler.Host = (*State)(nil)
+
+// --- lifecycle ---------------------------------------------------------------
+
+// Start mirrors AppState.start(): scheduler watcher, pending-delete reaper.
+// Telemetry/Discord start hooks are wired by their integration points.
+func (s *State) Start() bool {
+	s.mu.Lock()
+	if s.scheduler != nil && s.schedulerRunning {
+		s.mu.Unlock()
+		return false
+	}
+	s.mu.Unlock()
+	if s.scheduler == nil {
+		s.scheduler = scheduler.New(s)
+	}
+	s.scheduler.Start()
+	// Pending-delete reaper (mirror _ensure_pending_delete_thread).
+	s.pendingOnce.Do(func() {
+		s.pendingStop = make(chan struct{})
+		go s.pendingDeleteLoop()
+	})
+	s.mu.Lock()
+	s.schedulerRunning = true
+	s.mu.Unlock()
+	// Telemetry + Discord are best-effort at startup (mirror start()).
+	s.startTelemetry()
+	s.RefreshDiscordPresence()
+	return true
+}
+
+// Shutdown mirrors AppState.shutdown's Go-relevant parts.
+func (s *State) Shutdown() {
+	// Discord clears first so the status does not linger after exit.
+	s.shutdownDiscord()
+	s.shutdownTelemetry()
+	if s.scheduler != nil {
+		s.scheduler.Stop()
+	}
+	s.mu.Lock()
+	s.schedulerRunning = false
+	s.mu.Unlock()
+	if s.pendingStop != nil {
+		select {
+		case <-s.pendingStop:
+		default:
+			close(s.pendingStop)
+		}
+	}
+}
+
+func (s *State) pendingDeleteLoop() {
+	delay := time.Second
+	for {
+		func() {
+			defer func() { _ = recover() }()
+			s.recordingsLib.RetryPendingDeletes()
+		}()
+		select {
+		case <-s.pendingStop:
+			return
+		case <-time.After(delay):
+		}
+		delay = time.Duration(float64(delay) * 1.5)
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+	}
+}
+
+// Scheduler exposes the scheduler (server check-all route).
+func (s *State) Scheduler() *scheduler.Scheduler { return s.scheduler }
+
+// DataDir returns the app-data directory (cookie helper runtime root).
+func (s *State) DataDir() string { return s.dataDir }
+
+// SetUpdateLastCheck persists the last update-check timestamp (updater hook).
+func (s *State) SetUpdateLastCheck(ts string) {
+	s.mu.Lock()
+	s.Settings["update_last_check"] = ts
+	s.mu.Unlock()
+	s.Save()
+}
+
+// IsActiveRecordingPath reports whether p (canonicalized) is the output
+// of a currently-running job (mirror _is_active checks).
+func (s *State) IsActiveRecordingPath(p string) bool {
+	if p == "" {
+		return false
+	}
+	return s.ActiveRecordingPaths()[resolveForCompare(p)]
+}
+
+// noteJobProgressLocked records capture progress; caller MUST hold s.mu
+// (mirror _note_job_progress, always called under STATE.lock in Python).
+func (s *State) noteJobProgressLocked(key string, job *recorder.Job, stats recorder.Stats) {
+	if s.jobProgress == nil {
+		s.jobProgress = map[string]jobProgressEntry{}
+	}
+	entry, ok := s.jobProgress[key]
+	if !ok || entry.job != job || entry.bytes != stats.BytesWritten {
+		s.jobProgress[key] = jobProgressEntry{job: job, bytes: stats.BytesWritten, updated: epochNow()}
+	}
+}

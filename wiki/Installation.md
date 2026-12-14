@@ -4,19 +4,20 @@ You need Windows 10/11 and the WebView2 Runtime (most machines already have it b
 
 ## Download a release
 
-1. Grab `TikTokLiveRecorder-vX.Y.Z-win64.zip` from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
-2. Unzip it. You get one `TikTokLiveRecorder-vX.Y.Z-win64` folder; move or keep it anywhere, e.g. `C:\Tools\TikTokLiveRecorder`. No Python needed.
-3. Run `TikTokLiveRecorder.exe`.
+Each release ships two artifacts — pick either one, both only from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest):
 
-Keep the folder together: the exe needs `_internal`, and `licenses` holds the app, FFmpeg and third-party notices. `README.txt` inside the folder is a compact quick start. To uninstall, delete the folder.
+1. **The Windows installer** (`tiktok-live-recorder-studio-setup-<version>-amd64.exe`) — run it and follow the prompts. It installs the app, and the app then offers signed auto-updates (see [Updates](Updates.md)).
+2. **Portable zip** — `TikTokLiveRecorder-vX.Y.Z-win64.zip` (with a matching `.zip.sha256`). Unzip it and you get one `TikTokLiveRecorder-vX.Y.Z-win64` folder; move or keep it anywhere, e.g. `C:\Tools\TikTokLiveRecorder`. No Python needed. Run `TikTokLiveRecorder.exe` from the folder.
 
-FFmpeg is bundled in the release zips. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself or point to it in **Settings → ffmpeg_path** (spaces in the path are fine).
+Keep the portable folder together: `TikTokLiveRecorder.exe` (a Go binary) sits at the folder root next to the bundled `ffmpeg.exe`, `licenses\` holds the app, FFmpeg and third-party notices, and `README.txt` inside the folder is a compact quick start. To uninstall the portable build, delete the folder; the installer build uninstalls like any other Windows app.
+
+FFmpeg is bundled in the release zip and installed by the installer. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself or point to it in **Settings → ffmpeg_path** (spaces in the path are fine).
 
 > **Only download from this repo's Releases page.** Lookalike sites and "mirror" download buttons are a common way to spread malware. See [Verifying downloads](#verifying-downloads).
 
 ## Verifying downloads
 
-The exe isn't code-signed (no certificate), so Windows SmartScreen shows "Unknown publisher".
+The exe isn't code-signed (no certificate yet) — it's now a Go binary, but unsigned is unsigned — so Windows SmartScreen shows "Unknown publisher".
 
 1. **Check the URL.** It should start with `github.com/fervids/Live-Recorder-Studio/releases`.
 2. **Compare the SHA-256.** Each zip has a `.sha256` file next to it:
@@ -40,14 +41,14 @@ If you ever get a build that is Authenticode-signed, you can also check **Proper
 
 Don't click "Run anyway" unless steps 1 to 3 check out. If you can't verify it, run from source instead.
 
-The in-app updater only talks to GitHub Releases over HTTPS and only from its allow-listed hosts, to check whether a newer release exists. It announces the update in a banner with an **Open release** link; it does not download or install anything.
+The in-app updater (MyGo) only talks to GitHub Releases over HTTPS and only from its allow-listed hosts. When a newer release exists it offers an install-and-restart in the banner: it downloads a signed delta update, verifies the signature against the project update key before applying anything, and restarts into the new version. Those signatures are the project's update key, not Authenticode — there is no code-signing certificate yet, so SmartScreen may still warn on a first download.
 
 ## Running from source
 
+Needs Go 1.27.5 or newer:
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe gui.py
+go run .
 ```
 
-Needs Python 3.11 or newer. See [Development](Development.md).
+See [Development](Development.md). Set `TLR_HEADLESS=1` for headless/API-only runs.

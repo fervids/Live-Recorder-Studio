@@ -1,0 +1,15 @@
+{
+  "name": "TikTok Live Recorder Studio",
+  "slug": "tiktok-live-recorder-studio",
+  "identifier": "com.tiktoklive.recorderstudio",
+  "version": "7.9.11",
+  "copyright": "© 2023 Michele",
+  "license": "MIT",
+  "out": "build",
+  "main": ".",
+  "updates": {
+    "publicKey": "wYDzkO8n44SmL0QTtqdjQ8UeBWYjNpwArYYlQI7ZBas=",
+    "github": "fervids/Live-Recorder-Studio",
+    "privateKey": ".mygo/update-keys/mygo-update.key"
+  }
+}

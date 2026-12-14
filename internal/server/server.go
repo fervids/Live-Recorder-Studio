@@ -1,0 +1,1176 @@
+// Package server is the Go counterpart of src/gui/webapp/server.py
+// (Phase 1 routes: static UI, health, bootstrap, settings, accounts CRUD,
+// stats, logs, SSE events, cookie-gate). Recorder/preview/stream/video/
+// cookie-import routes land in later phases and answer 503 until then.
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"mime"
+	"net"
+	"net/http"
+	"net/url"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/cookiehelper"
+	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
+	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
+	"github.com/fervids/Live-Recorder-Studio/internal/state"
+	"github.com/fervids/Live-Recorder-Studio/internal/updater"
+	"github.com/fervids/Live-Recorder-Studio/internal/videoedit"
+)
+
+const (
+	maxBodyBytes      = 1024 * 1024
+	sseHeartbeatS     = 10
+	sseMaxConnections = 16
+	releasesURL       = "https://github.com/fervids/TikTokLiveRecorderStudio/releases"
+)
+
+type requestError struct {
+	message string
+	code    int
+}
+
+func (e *requestError) Error() string { return e.message }
+
+func errf(code int, format string, args ...any) *requestError {
+	return &requestError{message: fmt.Sprintf(format, args...), code: code}
+}
+
+type Server struct {
+	State     *state.State
+	WebFS     fs.FS // root is the web/ directory
+	TestBuild bool
+	AppRoot   string
+
+	mu        sync.Mutex
+	sseCount  int
+	uiLast    time.Time
+	uiLastSet bool
+
+	qaMu      sync.Mutex
+	qaCancels map[string]chan struct{}
+
+	heavyMu       sync.Mutex
+	heavy         map[string]*heavyJob
+	heavyInflight map[string]string
+	heavySem      chan struct{}
+
+	// Phase 4: cookie import session, trim job manager, update notifier.
+	Updater        *updater.Manager
+	cookieImporter *cookiehelper.Importer
+	importMu       sync.Mutex
+	trimManager    *videoedit.Manager
+}
+
+func New(st *state.State, webFS fs.FS, testBuild bool, appRoot string) *Server {
+	return &Server{
+		State: st, WebFS: webFS, TestBuild: testBuild, AppRoot: appRoot,
+		qaCancels:      map[string]chan struct{}{},
+		heavy:          map[string]*heavyJob{},
+		heavyInflight:  map[string]string{},
+		heavySem:       make(chan struct{}, 3),
+		cookieImporter: cookiehelper.New(filepath.Join(st.DataDir(), "runtime")),
+		trimManager:    videoedit.NewTrimJobManager(),
+	}
+}
+
+func (s *Server) Handler() http.Handler {
+	return http.HandlerFunc(s.serveHTTP)
+}
+
+// TouchUI / UILive mirror touch_ui/ui_alive (launcher parity helpers).
+func (s *Server) TouchUI() {
+	s.mu.Lock()
+	s.uiLast = time.Now()
+	s.uiLastSet = true
+	s.mu.Unlock()
+}
+
+func (s *Server) UILive(maxAge time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.uiLastSet && time.Since(s.uiLast) < maxAge
+}
+
+// ---------------------------------------------------------------------------
+// Request plumbing (mirror _guard/_body/_check_host/_origin_*)
+// ---------------------------------------------------------------------------
+
+type reqCtx struct {
+	body []byte
+}
+
+func (s *Server) expectedPort(r *http.Request) int {
+	if v := r.Context().Value(http.LocalAddrContextKey); v != nil {
+		if addr, ok := v.(*net.TCPAddr); ok {
+			return addr.Port
+		}
+	}
+	return 0
+}
+
+func (s *Server) checkHost(r *http.Request) *requestError {
+	host := r.Host
+	if host == "" {
+		if r.Proto == "HTTP/1.0" {
+			return nil
+		}
+		return errf(400, "Missing or invalid Host")
+	}
+	if strings.TrimSpace(host) == "" {
+		return errf(400, "Missing or invalid Host")
+	}
+	host = strings.TrimSpace(host)
+	if strings.Contains(host, "@") {
+		return errf(400, "Missing or invalid Host")
+	}
+	h, portStr, err := net.SplitHostPort(host)
+	if err != nil {
+		// No port present: Python gets hostname with port=None → mismatch.
+		h = strings.Trim(host, "[]")
+		if h == "" || strings.ContainsAny(h, "/?#") {
+			return errf(400, "Invalid Host")
+		}
+		return errf(403, "Forbidden Host")
+	}
+	if strings.ContainsAny(h, "/?#") {
+		return errf(400, "Invalid Host")
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil {
+		return errf(400, "Invalid Host")
+	}
+	hn := strings.ToLower(h)
+	if hn != "127.0.0.1" && hn != "localhost" && hn != "::1" {
+		return errf(403, "Forbidden Host")
+	}
+	if port != s.expectedPort(r) {
+		return errf(403, "Forbidden Host")
+	}
+	return nil
+}
+
+func (s *Server) originAllowed(r *http.Request, origin string) bool {
+	u, err := url.Parse(strings.TrimSpace(origin))
+	if err != nil {
+		return false
+	}
+	if u.Scheme != "http" || u.User != nil {
+		return false
+	}
+	if u.Path != "" && u.Path != "/" {
+		return false
+	}
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return false
+	}
+	hn := strings.ToLower(u.Hostname())
+	if hn != "127.0.0.1" && hn != "localhost" && hn != "::1" {
+		return false
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port != s.expectedPort(r) {
+		return false
+	}
+	return true
+}
+
+// readBodyBytes mirrors _read_body_bytes limits (Go's server has already
+// dechunked and validated Content-Length syntax; the size cap and chunked
+// rejection are preserved).
+func readBodyBytes(r *http.Request) ([]byte, *requestError) {
+	for _, te := range r.TransferEncoding {
+		if strings.Contains(strings.ToLower(te), "chunked") {
+			return nil, errf(411, "Length Required")
+		}
+	}
+	if r.ContentLength < 0 {
+		return nil, errf(411, "Length Required")
+	}
+	if r.ContentLength > maxBodyBytes {
+		return nil, errf(413, "Payload Too Large")
+	}
+	if r.ContentLength == 0 || r.Body == nil {
+		return []byte{}, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, r.ContentLength))
+	if err != nil || int64(len(body)) != r.ContentLength {
+		return nil, errf(400, "Incomplete request body")
+	}
+	return body, nil
+}
+
+// guard mirrors _guard(): drain body, host check, origin, content-type.
+func (s *Server) guard(r *http.Request) (*reqCtx, *requestError) {
+	body, rerr := readBodyBytes(r)
+	if rerr != nil {
+		return nil, rerr
+	}
+	if herr := s.checkHost(r); herr != nil {
+		return nil, herr
+	}
+	if origin := r.Header.Get("Origin"); origin != "" && !s.originAllowed(r, origin) {
+		return nil, errf(403, "Forbidden origin")
+	}
+	// Python checks `is not None`: any present Content-Type must be JSON.
+	if vals, ok := r.Header["Content-Type"]; ok && len(vals) > 0 {
+		ctype := strings.ToLower(strings.Split(vals[0], ";")[0])
+		if strings.TrimSpace(ctype) != "application/json" {
+			return nil, errf(415, "Unsupported Media Type")
+		}
+	}
+	return &reqCtx{body: body}, nil
+}
+
+// bodyObject mirrors _body().
+func (c *reqCtx) bodyObject() (map[string]any, *requestError) {
+	if len(c.body) == 0 {
+		return map[string]any{}, nil
+	}
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(c.body))
+	if err := dec.Decode(&v); err != nil {
+		return nil, errf(400, "Malformed JSON body")
+	}
+	// Reject trailing data / oversized exponents like Python's parser+finite check.
+	if dec.More() {
+		return nil, errf(400, "Malformed JSON body")
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, errf(400, "JSON body must be an object")
+	}
+	if !allFinite(m) {
+		return nil, errf(400, "Malformed JSON body")
+	}
+	return m, nil
+}
+
+func allFinite(v any) bool {
+	switch t := v.(type) {
+	case float64:
+		return t == t && t <= 1.7976931348623157e308 && t >= -1.7976931348623157e308
+	case []any:
+		for _, e := range t {
+			if !allFinite(e) {
+				return false
+			}
+		}
+	case map[string]any:
+		for _, e := range t {
+			if !allFinite(e) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// ---------------------------------------------------------------------------
+// Response helpers (mirror _send/_json/_error/_origin_headers)
+// ---------------------------------------------------------------------------
+
+func (s *Server) writeBytes(w http.ResponseWriter, r *http.Request, code int, body []byte, ctype string, extra map[string]string) {
+	h := w.Header()
+	h.Set("Content-Type", ctype)
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	h.Set("Cache-Control", "no-store")
+	if origin := r.Header.Get("Origin"); origin != "" {
+		h.Add("Vary", "Origin")
+		if s.originAllowed(r, origin) {
+			h.Set("Access-Control-Allow-Origin", origin)
+		}
+	}
+	for k, v := range extra {
+		h.Set(k, v)
+	}
+	w.WriteHeader(code)
+	if r.Method == http.MethodHead {
+		return
+	}
+	_, _ = w.Write(body)
+}
+
+func jsonBytes(v any) []byte {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return bytes.TrimRight(buf.Bytes(), "\n")
+}
+
+func (s *Server) writeJSON(w http.ResponseWriter, r *http.Request, code int, v any) {
+	s.writeBytes(w, r, code, jsonBytes(v), "application/json", nil)
+}
+
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, message string, code int) {
+	if code == 0 {
+		code = 400
+	}
+	s.writeJSON(w, r, code, map[string]any{"error": message})
+}
+
+func (s *Server) fail(w http.ResponseWriter, r *http.Request, rerr *requestError) {
+	s.writeError(w, r, rerr.message, rerr.code)
+}
+
+// ---------------------------------------------------------------------------
+// Top-level dispatch
+// ---------------------------------------------------------------------------
+
+func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			s.State.Log("error", fmt.Sprintf("Request failed: %v", rec))
+			s.writeError(w, r, "Internal server error", 500)
+		}
+	}()
+	switch r.Method {
+	case http.MethodGet:
+		s.doGet(w, r)
+	case http.MethodHead:
+		if herr := s.checkHost(r); herr != nil {
+			s.fail(w, r, herr)
+			return
+		}
+		if r.URL.Path == "/api/recordings/file" {
+			s.recordingFileHandler(w, r)
+			return
+		}
+		if r.URL.Path == "/api/recordings/scrub-proxy" {
+			s.scrubProxyGetHandler(w, r)
+			return
+		}
+		s.writeError(w, r, "Not found", 404)
+	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+		ctx, gerr := s.guard(r)
+		if gerr != nil {
+			s.fail(w, r, gerr)
+			return
+		}
+		switch r.Method {
+		case http.MethodPost:
+			s.doPost(w, r, ctx)
+		case http.MethodPut:
+			s.doPut(w, r, ctx)
+		case http.MethodPatch:
+			s.doPatch(w, r, ctx)
+		case http.MethodDelete:
+			s.doDelete(w, r, ctx)
+		}
+	case http.MethodOptions:
+		// Python do_OPTIONS: host check, then an explicit 405 (never a
+		// CORS preflight advertisement to other origins).
+		if herr := s.checkHost(r); herr != nil {
+			s.fail(w, r, herr)
+			return
+		}
+		w.Header().Set("Allow", "GET, HEAD, POST, PUT, PATCH, DELETE")
+		s.writeError(w, r, "Method Not Allowed", 405)
+	default:
+		s.writeError(w, r, "Not found", 404)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Static web assets
+// ---------------------------------------------------------------------------
+
+var staticAllowlist = map[string]bool{
+	"/app.js": true, "/styles.css": true, "/favicon.svg": true, "/banner.png": true,
+	"/glass.css": true, "/glass.js": true, "/mica.css": true,
+}
+
+func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, rel string) {
+	clean := path.Clean("/" + rel)
+	name := strings.TrimPrefix(clean, "/")
+	if name == "" || strings.Contains(name, "..") {
+		s.writeError(w, r, "Not found", 404)
+		return
+	}
+	data, err := fs.ReadFile(s.WebFS, name)
+	if err != nil {
+		s.writeError(w, r, "Not found", 404)
+		return
+	}
+	ctype := mime.TypeByExtension(path.Ext(name))
+	switch path.Ext(name) {
+	case ".js":
+		ctype = "application/javascript"
+	case ".html":
+		ctype = "text/html; charset=utf-8"
+	case ".css":
+		ctype = "text/css; charset=utf-8"
+	case "":
+		ctype = "application/octet-stream"
+	}
+	if ctype == "" {
+		ctype = "application/octet-stream"
+	}
+	s.writeBytes(w, r, 200, data, ctype, nil)
+}
+
+// ---------------------------------------------------------------------------
+// Shared payloads
+// ---------------------------------------------------------------------------
+
+func (s *Server) updateStatus() map[string]any {
+	if s.Updater != nil {
+		return s.Updater.Status()
+	}
+	return map[string]any{
+		"version":      state.Version,
+		"state":        "idle",
+		"available":    false,
+		"latest":       "",
+		"tag":          "",
+		"notes":        "",
+		"url":          releasesURL,
+		"published_at": "",
+		"error":        "",
+	}
+}
+
+func (s *Server) bootstrap() map[string]any {
+	logs := s.State.Logs()
+	if len(logs) > 150 {
+		logs = logs[len(logs)-150:]
+	}
+	logMaps := make([]map[string]any, len(logs))
+	for i, e := range logs {
+		logMaps[i] = map[string]any{"ts": e.TS, "level": e.Level, "message": e.Message}
+	}
+	allRecordings := s.recordingsLib().List()
+	if allRecordings == nil {
+		allRecordings = []recordings.Entry{}
+	}
+	var storageBytes int64
+	for _, e := range allRecordings {
+		storageBytes += e.Size
+	}
+	firstRecordings := allRecordings
+	if len(firstRecordings) > 60 {
+		firstRecordings = firstRecordings[:60]
+	}
+	return map[string]any{
+		"version":       state.Version,
+		"update":        s.updateStatus(),
+		"test_build":    s.TestBuild,
+		"accounts":      s.State.AccountsPublic(true),
+		"settings":      s.State.SettingsSnapshot(),
+		"stats":         s.State.StatsPublic(),
+		"recordings":    firstRecordings,
+		"storage_bytes": storageBytes,
+		"logs":          logMaps,
+		"storage":       s.State.StorageStatus(),
+		"telemetry":     s.State.TelemetryPublic(),
+		"discord":       s.State.DiscordPublic(),
+	}
+}
+
+// ---------------------------------------------------------------------------
+// GET
+// ---------------------------------------------------------------------------
+
+func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
+	if herr := s.checkHost(r); herr != nil {
+		s.fail(w, r, herr)
+		return
+	}
+	p := r.URL.Path
+	switch {
+	case p == "/" || p == "/index.html":
+		s.serveStatic(w, r, "index.html")
+	case p == "/loading":
+		s.serveStatic(w, r, "loading.html")
+	case strings.HasPrefix(p, "/vendor/") || staticAllowlist[p]:
+		s.serveStatic(w, r, strings.TrimPrefix(p, "/"))
+	case p == "/api/bootstrap":
+		s.writeJSON(w, r, 200, s.bootstrap())
+	case p == "/api/accounts":
+		s.writeJSON(w, r, 200, map[string]any{"accounts": s.State.AccountsPublic(true)})
+	case p == "/api/settings":
+		s.writeJSON(w, r, 200, map[string]any{"settings": s.State.SettingsSnapshot()})
+	case p == "/api/update/status":
+		s.writeJSON(w, r, 200, map[string]any{"update": s.updateStatus()})
+	case p == "/api/recordings":
+		s.recordingsListHandler(w, r)
+	case p == "/api/recordings/thumb":
+		s.recordingThumbHandler(w, r)
+	case p == "/api/recordings/metadata":
+		s.recordingMetadataHandler(w, r)
+	case p == "/api/recordings/scrub-proxy":
+		s.scrubProxyGetHandler(w, r)
+	case p == "/api/recordings/file":
+		s.recordingFileHandler(w, r)
+	case p == "/api/heavy-job":
+		s.heavyJobHandler(w, r)
+	case p == "/api/stats":
+		s.writeJSON(w, r, 200, s.State.StatsPublic())
+	case p == "/api/stats/export":
+		s.statsExport(w, r)
+	case p == "/api/recordings/export":
+		s.recordingsExport(w, r)
+	case p == "/api/logs":
+		logs := s.State.Logs()
+		logMaps := make([]map[string]any, len(logs))
+		for i, e := range logs {
+			logMaps[i] = map[string]any{"ts": e.TS, "level": e.Level, "message": e.Message}
+		}
+		s.writeJSON(w, r, 200, map[string]any{"logs": logMaps})
+	case p == "/api/events":
+		s.events(w, r)
+	case p == "/api/health":
+		out := map[string]any{"ok": true, "version": state.Version, "test_build": s.TestBuild}
+		for k, v := range s.State.HealthPublic() {
+			out[k] = v
+		}
+		s.writeJSON(w, r, 200, out)
+	case p == "/api/telemetry/status":
+		s.writeJSON(w, r, 200, s.State.TelemetryPublic())
+	case p == "/api/ui/heartbeat":
+		s.TouchUI()
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/request-stats":
+		counts := metrics.Snapshot()
+		num := func(k string) float64 {
+			if v, ok := counts[k].(float64); ok {
+				return v
+			}
+			return 0
+		}
+		saved := num("batch_skipped") + num("batch_skipped_recording") + num("batch_skipped_scheduled")
+		adaptive := 1.0
+		if v, ok := counts["adaptive_factor"].(float64); ok {
+			adaptive = v
+		}
+		s.writeJSON(w, r, 200, map[string]any{
+			"counts":          counts,
+			"full_checks":     num("checks_full"),
+			"skipped_checks":  saved,
+			"estimated_saved": saved,
+			"rate_limit_hits": num("rate_limit_hits"),
+			"p95_latency_ms":  num("p95_latency_ms"),
+			"adaptive_factor": adaptive,
+			"outcome_count":   num("outcome_count"),
+		})
+	case p == "/api/cookie-gate":
+		s.writeJSON(w, r, 200, map[string]any{"show": s.State.CookieGateNeeded()})
+	case p == "/api/cookie-profiles":
+		s.writeJSON(w, r, 200, map[string]any{"profiles": s.State.CookieProfilesPublic()})
+	case p == "/api/cookie-import/status":
+		s.cookieImportStatusHandler(w, r)
+	case p == "/api/video/job":
+		s.videoJobHandler(w, r)
+	case strings.HasPrefix(p, "/api/cookie-profiles/"):
+		s.cookieProfileGet(w, r, strings.TrimPrefix(p, "/api/cookie-profiles/"))
+	case strings.HasPrefix(p, "/api/preview/"):
+		name, _ := url.PathUnescape(strings.TrimPrefix(p, "/api/preview/"))
+		s.previewHandler(w, r, name)
+	case strings.HasPrefix(p, "/stream/"):
+		name, _ := url.PathUnescape(strings.TrimPrefix(p, "/stream/"))
+		s.streamHandler(w, r, name)
+	case strings.HasPrefix(p, "/hls/"):
+		s.hlsHandler(w, r, p)
+	default:
+		s.writeError(w, r, "Not found", 404)
+	}
+}
+
+func (s *Server) cookieProfileGet(w http.ResponseWriter, r *http.Request, rawIndex string) {
+	index, err := strconv.Atoi(rawIndex)
+	if err != nil {
+		s.writeError(w, r, "Invalid profile index", 400)
+		return
+	}
+	for _, entry := range s.State.CookieProfilesPublic() {
+		if entry["index"] == index {
+			accounts, _ := entry["accounts"].([]string)
+			if accounts == nil {
+				accounts = []string{}
+			}
+			s.writeJSON(w, r, 200, map[string]any{"profile": map[string]any{
+				"index":       index,
+				"name":        entry["name"],
+				"source":      entry["source"],
+				"has_session": entry["has_session"],
+				"accounts":    accounts,
+			}})
+			return
+		}
+	}
+	s.writeError(w, r, "Profile not found", 404)
+}
+
+func csvCell(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case int64:
+		return strconv.FormatInt(t, 10)
+	case int:
+		return strconv.Itoa(t)
+	case float64:
+		return strconv.FormatFloat(t, 'g', -1, 64)
+	case bool:
+		if t {
+			return "True"
+		}
+		return "False"
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func (s *Server) statsExport(w http.ResponseWriter, r *http.Request) {
+	kind := r.URL.Query().Get("kind")
+	if kind != "summary" && kind != "sessions" && kind != "samples" {
+		kind = "summary"
+	}
+	stats := s.State.StatsPublic()
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	switch kind {
+	case "sessions":
+		_ = cw.Write([]string{"username", "start", "end", "seconds", "status", "output"})
+		if logArr, ok := stats["sessions_log"].([]map[string]any); ok {
+			for _, sess := range logArr {
+				_ = cw.Write([]string{csvCell(sess["username"]), csvCell(sess["start"]), csvCell(sess["end"]), csvCell(sess["seconds"]), csvCell(sess["status"]), csvCell(sess["output"])})
+			}
+		}
+	case "samples":
+		_ = cw.Write([]string{"username", "timestamp", "viewers"})
+		if per, ok := stats["per_account"].(map[string]any); ok {
+			names := []string{}
+			for n := range per {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				data, _ := per[name].(map[string]any)
+				if samples, ok := data["samples"].([]any); ok {
+					for _, smp := range samples {
+						if pair, ok := smp.([]int64); ok && len(pair) > 1 {
+							_ = cw.Write([]string{name, csvCell(pair[0]), csvCell(pair[1])})
+						}
+					}
+				}
+			}
+		}
+	default:
+		_ = cw.Write([]string{"username", "sessions", "seconds", "peak_viewers", "last_viewers", "samples"})
+		if per, ok := stats["per_account"].(map[string]any); ok {
+			names := []string{}
+			for n := range per {
+				names = append(names, n)
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				data, _ := per[name].(map[string]any)
+				_ = cw.Write([]string{name, csvCell(data["sessions"]), csvCell(data["seconds"]), csvCell(data["peak_viewers"]), csvCell(data["last_viewers"]), csvCell(data["sample_count"])})
+			}
+		}
+	}
+	cw.Flush()
+	body := append([]byte{0xEF, 0xBB, 0xBF}, buf.Bytes()...)
+	s.writeBytes(w, r, 200, body, "text/csv; charset=utf-8", map[string]string{
+		"Content-Disposition": fmt.Sprintf(`attachment; filename="stats-%s.csv"`, kind),
+	})
+}
+
+func (s *Server) recordingsExport(w http.ResponseWriter, r *http.Request) {
+	var buf bytes.Buffer
+	cw := csv.NewWriter(&buf)
+	_ = cw.Write([]string{"name", "path", "size", "mtime", "status"})
+	for _, e := range s.recordingsLib().List() {
+		_ = cw.Write([]string{
+			csvCell(e.Name), csvCell(e.Path), csvCell(e.Size), csvCell(e.MTime), csvCell(e.Status),
+		})
+	}
+	cw.Flush()
+	body := append([]byte{0xEF, 0xBB, 0xBF}, buf.Bytes()...)
+	s.writeBytes(w, r, 200, body, "text/csv; charset=utf-8", map[string]string{
+		"Content-Disposition": `attachment; filename="recordings.csv"`,
+	})
+}
+
+// ---------------------------------------------------------------------------
+// SSE (mirror _events)
+// ---------------------------------------------------------------------------
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	if s.sseCount >= sseMaxConnections {
+		s.mu.Unlock()
+		s.writeError(w, r, "Too many event subscribers", 429)
+		return
+	}
+	s.sseCount++
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.sseCount--
+		s.mu.Unlock()
+	}()
+
+	q := s.State.Subscribe()
+	defer s.State.Unsubscribe(q)
+
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		s.writeError(w, r, "Event stream unavailable", 503)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Connection", "keep-alive")
+	if origin := r.Header.Get("Origin"); origin != "" {
+		h.Add("Vary", "Origin")
+		if s.originAllowed(r, origin) {
+			h.Set("Access-Control-Allow-Origin", origin)
+		}
+	}
+	w.WriteHeader(200)
+	write := func(b []byte) bool {
+		if _, err := w.Write(b); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !write([]byte("retry: 2000\n\n")) {
+		return
+	}
+	hello := []byte("event: hello\ndata: " + string(jsonBytes(map[string]any{"ok": true, "version": state.Version})) + "\n\n")
+	if !write(hello) {
+		return
+	}
+	ticker := time.NewTicker(sseHeartbeatS * time.Second)
+	defer ticker.Stop()
+	for {
+		if len(q) >= cap(q) {
+			_ = write([]byte("event: overflow\ndata: {\"error\":\"event queue full\"}\n\n"))
+			return
+		}
+		select {
+		case <-r.Context().Done():
+			return
+		case msg := <-q:
+			if !write([]byte("data: " + string(jsonBytes(msg)) + "\n\n")) {
+				return
+			}
+		case <-ticker.C:
+			if !write([]byte(": ping\n\n")) {
+				return
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// POST
+// ---------------------------------------------------------------------------
+
+func accountNameFromPath(p, prefix string) string {
+	rest := strings.TrimPrefix(p, prefix)
+	if u, err := url.PathUnescape(rest); err == nil {
+		rest = u
+	}
+	return state.SanitizeUsername(rest)
+}
+
+func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
+	p := r.URL.Path
+	body := func() (map[string]any, *requestError) { return ctx.bodyObject() }
+
+	switch {
+	case p == "/api/accounts":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		rawName := pythonLikeStr(data["username"])
+		name := rawName
+		if !strings.Contains(rawName, "://") {
+			name = state.SanitizeUsername(rawName)
+		}
+		acc := s.State.AddAccount(name)
+		if acc == nil {
+			s.writeError(w, r, "Invalid username", 400)
+			return
+		}
+		if uname, _ := acc["username"].(string); uname != "" {
+			go func() { _, _ = s.State.CheckAccount(uname, false) }()
+		}
+		s.writeJSON(w, r, 200, map[string]any{"account": acc})
+	case p == "/api/accounts/quick-add":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		usernameAny, isStr := data["username"].(string)
+		if !isStr || strings.TrimSpace(usernameAny) == "" {
+			s.writeError(w, r, "Username is required", 400)
+			return
+		}
+		rawToken := ""
+		if v, ok := data["cancel_token"].(string); ok {
+			rawToken = v
+		} else if v, ok := data["cancelToken"].(string); ok {
+			rawToken = v
+		}
+		token := strings.TrimSpace(rawToken)
+		if len([]rune(token)) > 120 {
+			token = string([]rune(token)[:120])
+		}
+		var cancelCh chan struct{}
+		if token != "" {
+			cancelCh = make(chan struct{})
+			s.qaMu.Lock()
+			s.qaCancels[token] = cancelCh
+			s.qaMu.Unlock()
+			defer func() {
+				s.qaMu.Lock()
+				delete(s.qaCancels, token)
+				s.qaMu.Unlock()
+			}()
+		}
+		account, added, errStr := s.State.QuickAddAndResolve(usernameAny, cancelCh)
+		if account == nil {
+			s.writeError(w, r, "Invalid username", 400)
+			return
+		}
+		live := false
+		if v, ok := account["live"].(bool); ok {
+			live = v
+		}
+		var errVal any
+		if errStr != "" {
+			errVal = errStr
+		}
+		s.writeJSON(w, r, 200, map[string]any{
+			"account": account,
+			"added":   added,
+			"live":    live,
+			"error":   errVal,
+		})
+	case p == "/api/accounts/quick-add-cancel":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		rawToken := ""
+		if v, ok := data["cancel_token"].(string); ok {
+			rawToken = v
+		} else if v, ok := data["cancelToken"].(string); ok {
+			rawToken = v
+		}
+		token := strings.TrimSpace(rawToken)
+		if len([]rune(token)) > 120 {
+			token = string([]rune(token)[:120])
+		}
+		if token != "" {
+			s.qaMu.Lock()
+			ch, ok := s.qaCancels[token]
+			if !ok {
+				ch = make(chan struct{})
+				s.qaCancels[token] = ch
+			}
+			s.qaMu.Unlock()
+			select {
+			case <-ch:
+			default:
+				close(ch)
+			}
+		}
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/accounts/reorder":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		orderRaw, ok := data["order"].([]any)
+		if !ok {
+			s.writeError(w, r, "order must be a list of usernames", 400)
+			return
+		}
+		order := make([]string, 0, len(orderRaw))
+		for _, who := range orderRaw {
+			str, ok := who.(string)
+			if !ok {
+				s.writeError(w, r, "order must be a list of usernames", 400)
+				return
+			}
+			order = append(order, str)
+		}
+		s.State.Reorder(order)
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/check-all":
+		if s.State.Scheduler() == nil || !s.State.Scheduler().CheckAll() {
+			s.writeError(w, r, "Check all is cooling down. Please wait 65 seconds.", 429)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/update/check":
+		if s.Updater != nil {
+			s.writeJSON(w, r, 200, map[string]any{"update": s.Updater.StartCheck(state.Version, true)})
+		} else {
+			s.writeJSON(w, r, 200, map[string]any{"update": s.updateStatus()})
+		}
+	case p == "/api/update/install":
+		if _, rerr := body(); rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		if s.Updater == nil {
+			s.writeError(w, r, "Signed updates are not available in this build.", 503)
+			return
+		}
+		// Background context: the download outlives this request, and the
+		// relaunch happens after the response so the UI sees success first.
+		if err := s.Updater.Install(context.Background()); err != nil {
+			if errors.Is(err, updater.ErrInstallUnavailable) {
+				s.writeError(w, r, "Signed updates are not available in this build. Open the release page to update manually.", 409)
+				return
+			}
+			s.writeError(w, r, "Update install failed. Open the release page to update manually.", 500)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{"ok": true, "installed": true})
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			s.Updater.NotifyInstalled()
+		}()
+	case p == "/api/stop-all":
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/retry":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		name := state.SanitizeUsername(fmt.Sprint(data["username"]))
+		acc := s.State.StartRecording(name, false)
+		if acc == nil {
+			s.writeError(w, r, "Account not found", 404)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{"account": acc})
+	case p == "/api/logs/clear":
+		// Python does not parse the body here (guard drains it only).
+		s.State.ClearLogs()
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/request-stats/reset":
+		metrics.Reset()
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/ui/heartbeat":
+		if _, rerr := body(); rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		s.TouchUI()
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/cookie-gate/ack":
+		if _, rerr := body(); rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		s.State.AckCookieGate()
+		s.writeJSON(w, r, 200, map[string]any{"ok": true, "show": false})
+	case p == "/api/cookie-profiles":
+		s.cookieProfilesPostHandler(w, r, ctx)
+	case strings.HasPrefix(p, "/api/cookie-profiles/") && strings.HasSuffix(p, "/reveal"):
+		rawIndex := strings.TrimSuffix(strings.TrimPrefix(p, "/api/cookie-profiles/"), "/reveal")
+		s.cookieProfileRevealHandler(w, r, ctx, rawIndex)
+	case strings.HasPrefix(p, "/api/cookie-profiles"):
+		s.writeError(w, r, "Not found", 404)
+	case p == "/api/cookie-import/start":
+		s.cookieImportStartHandler(w, r, ctx)
+	case p == "/api/cookie-import/finish":
+		s.cookieImportFinishHandler(w, r, ctx)
+	case p == "/api/cookie-import/cancel":
+		s.cookieImportCancelHandler(w, r, ctx)
+	case strings.HasPrefix(p, "/api/cookie-import/"):
+		s.writeError(w, r, "Not found", 404)
+	case p == "/api/recordings/scrub-proxy":
+		s.scrubProxyPostHandler(w, r, ctx)
+	case p == "/api/recordings/delete":
+		s.recordingDeleteHandler(w, r, ctx)
+	case p == "/api/recordings/optimize":
+		s.recordingOptimizeHandler(w, r, ctx)
+	case p == "/api/recordings/optimize-all":
+		s.recordingOptimizeAllHandler(w, r, ctx)
+	case p == "/api/recordings/repair":
+		s.recordingRepairHandler(w, r, ctx)
+	case p == "/api/video/trim":
+		s.trimHandler(w, r, ctx)
+	case p == "/api/maintenance/retention":
+		s.retentionHandler(w, r, ctx)
+	case p == "/api/backup":
+		s.backupHandler(w, r, ctx)
+	case p == "/api/recordings/reveal":
+		s.recordingRevealHandler(w, r, ctx)
+	case p == "/api/recordings/play":
+		s.recordingPlayHandler(w, r, ctx)
+	case p == "/api/open-folder":
+		s.openFolderHandler(w, r, ctx)
+	case strings.HasPrefix(p, "/api/recordings/") || strings.HasPrefix(p, "/api/video/") || strings.HasPrefix(p, "/api/maintenance/"):
+		s.writeError(w, r, "Recording management is not available in this build yet", 503)
+	case strings.HasPrefix(p, "/api/accounts/"):
+		rest := strings.TrimPrefix(p, "/api/accounts/")
+		parts := strings.Split(rest, "/")
+		if len(parts) == 2 {
+			name := accountNameFromPath(p[:len(p)-len(parts[1])-1], "/api/accounts/")
+			switch parts[1] {
+			case "check":
+				acc, _ := s.State.CheckAccount(name, false)
+				s.writeJSON(w, r, 200, map[string]any{"account": acc})
+			case "record":
+				s.writeJSON(w, r, 200, map[string]any{"account": s.State.StartRecording(name, false)})
+			case "stop":
+				s.State.StopRecording(name)
+				s.writeJSON(w, r, 200, map[string]any{"ok": true, "account": s.State.PublicAccount(name)})
+			default:
+				s.writeError(w, r, "Not found", 404)
+			}
+			return
+		}
+		s.writeError(w, r, "Not found", 404)
+	default:
+		s.writeError(w, r, "Not found", 404)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// PATCH / DELETE
+// ---------------------------------------------------------------------------
+
+func pythonStrBool(v any) bool {
+	var s string
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		s = strings.ToLower(t)
+	case float64:
+		if t == float64(int64(t)) {
+			s = strconv.FormatInt(int64(t), 10)
+		} else {
+			s = strconv.FormatFloat(t, 'g', -1, 64)
+		}
+	default:
+		s = strings.ToLower(fmt.Sprint(v))
+	}
+	switch s {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
+func (s *Server) doPatch(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
+	p := r.URL.Path
+	if strings.HasPrefix(p, "/api/cookie-profiles/") {
+		s.cookieProfilePatchHandler(w, r, ctx, strings.TrimPrefix(p, "/api/cookie-profiles/"))
+		return
+	}
+	if !strings.HasPrefix(p, "/api/accounts/") {
+		s.writeError(w, r, "Not found", 404)
+		return
+	}
+	name := accountNameFromPath(p, "/api/accounts/")
+	data, rerr := ctx.bodyObject()
+	if rerr != nil {
+		s.fail(w, r, rerr)
+		return
+	}
+	data = copyMap(data)
+	if v, present := data["priority"]; present {
+		// Token-level strictness (mirrors _strict_integer): 1.0 / true reject.
+		rawMap := map[string]json.RawMessage{}
+		_ = json.Unmarshal(ctx.body, &rawMap)
+		iv, ok := strictIntRaw(rawMap["priority"])
+		if !ok {
+			s.writeError(w, r, "priority must be an integer", 400)
+			return
+		}
+		data["priority"] = iv
+		_ = v
+	}
+	if v, present := data["auto_record"]; present {
+		s.State.SetAutoRecord(name, pythonStrBool(v))
+	}
+	acc := s.State.UpdateAccount(name, data)
+	if acc == nil {
+		s.writeError(w, r, "Account not found", 404)
+		return
+	}
+	s.writeJSON(w, r, 200, map[string]any{"ok": true, "account": acc})
+}
+
+// pythonLikeStr mirrors Python str(value) for JSON scalars (None → "").
+func pythonLikeStr(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return t
+	case bool:
+		if t {
+			return "True"
+		}
+		return "False"
+	case float64:
+		if t == float64(int64(t)) {
+			return strconv.FormatInt(int64(t), 10)
+		}
+		return strconv.FormatFloat(t, 'g', -1, 64)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+func copyMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Server) doDelete(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
+	p := r.URL.Path
+	if strings.HasPrefix(p, "/api/cookie-profiles/") {
+		s.cookieProfileDeleteHandler(w, r, strings.TrimPrefix(p, "/api/cookie-profiles/"))
+		return
+	}
+	if !strings.HasPrefix(p, "/api/accounts/") {
+		s.writeError(w, r, "Not found", 404)
+		return
+	}
+	name := accountNameFromPath(p, "/api/accounts/")
+	s.State.RemoveAccount(name)
+	s.writeJSON(w, r, 200, map[string]any{"ok": true})
+}

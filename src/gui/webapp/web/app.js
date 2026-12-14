@@ -378,9 +378,36 @@ function applyUpdateStatus(update) {
   banner.hidden = false;
   banner.classList.remove("is-error");
   $("#updateTitle").textContent = `New update: v${update.latest || update.tag || ""}`;
-  $("#updateDetail").textContent = "A newer version is available on GitHub.";
+  $("#updateDetail").textContent = update.state === "installing"
+    ? "Installing the signed update…"
+    : "Install and restart applies the signed update; Open release downloads it manually.";
   $("#updateOpenBtn").href = update.url
-    || "https://github.com/fervids/TikTokLiveRecorderStudio/releases/latest";
+    || "https://github.com/fervids/Live-Recorder-Studio/releases/latest";
+}
+
+async function installUpdate() {
+  const btn = $("#updateInstallBtn");
+  const openBtn = $("#updateOpenBtn");
+  if (btn) btn.disabled = true;
+  if (openBtn) openBtn.style.pointerEvents = "none";
+  $("#updateDetail").textContent = "Downloading the signed update…";
+  try {
+    await api("/api/update/install", { method: "POST", body: "{}" });
+    toast("Update installed — restarting…", "success");
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    if (openBtn) openBtn.style.pointerEvents = "";
+    $("#updateDetail").textContent = "A newer version is available.";
+    // Builds without signed updates (development/portable without the
+    // updater) fall back to the manual release download.
+    if (/not available in this build/i.test(e.message || "")) {
+      toast("Signed install isn't available in this build — opening the release page.", "warn");
+      const url = state.update?.url || openBtn?.href;
+      if (url) window.open(url, "_blank", "noopener");
+    } else {
+      toast(e.message || "Update install failed.", "error");
+    }
+  }
 }
 
 async function refreshUpdateStatus() {
@@ -4331,6 +4358,14 @@ function handleEvent(msg) {
       applyUpdateStatus(msg.update);
       toast(`New update: v${msg.update?.latest || msg.update?.tag || ""}`, "success");
       break;
+    case "update_progress": {
+      const detail = $("#updateDetail");
+      if (detail && msg.total > 0) {
+        const pct = Math.min(100, Math.round((msg.downloaded / msg.total) * 100));
+        detail.textContent = `Installing the signed update… ${pct}%`;
+      }
+      break;
+    }
     case "log": {
       const log = msg.log;
       if (!log) break;
@@ -5041,6 +5076,7 @@ $("#resetSettings").addEventListener("click", async () => {
   await saveSettings("Settings reset to defaults");
 });
 $("#checkUpdateBtn").addEventListener("click", checkForUpdates);
+$("#updateInstallBtn").addEventListener("click", installUpdate);
 $("#updateDismissBtn").addEventListener("click", () => {
   updateDismissed = true;
   $("#updateBanner").hidden = true;

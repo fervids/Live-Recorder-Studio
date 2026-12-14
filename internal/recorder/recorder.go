@@ -1,0 +1,719 @@
+// Package recorder is the Go counterpart of RecordingJob in
+// src/gui/recorder_service.py (manual mode; automatic/watch mode arrives
+// with the Phase 4 scheduler, which reuses this job engine).
+package recorder
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
+	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
+	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
+)
+
+const (
+	maxNetworkRetries = 5
+	maxStallUnknown   = 2
+	maxStallAlive     = 3
+	recordFlushBytes  = 128 * 1024
+	reconnectBaseS    = 0.1
+	reconnectMaxS     = 2.0
+	minStreamBytes    = 4096
+)
+
+// API is the subset of tiktok.API the recorder needs (test seam).
+type API interface {
+	GetRoomAndUserFromURL(ctx context.Context, url string) (string, string, error)
+	GetUserFromRoomID(ctx context.Context, roomID string) (string, error)
+	GetRoomIDFromUser(ctx context.Context, user string) (string, error)
+	ResolveStream(ctx context.Context, roomID, user string) (bool, map[string]any, []tiktok.Stream, error)
+	DownloadLiveStream(ctx context.Context, url string, emit func([]byte) bool) error
+	RefreshSessions()
+	Shutdown()
+	Close()
+}
+
+// Stats mirrors RecordingStats.
+type Stats struct {
+	Username     string  `json:"username"`
+	RoomID       string  `json:"room_id"`
+	OutputFile   string  `json:"output_file"`
+	Elapsed      float64 `json:"elapsed"`
+	BytesWritten int64   `json:"bytes_written"`
+	Status       string  `json:"status"`
+	Message      string  `json:"message"`
+	StartedAt    float64 `json:"started_at"`
+	LiveURLIndex int     `json:"live_url_index"`
+	LiveURLTotal int     `json:"live_url_total"`
+}
+
+// Job mirrors RecordingJob (manual mode).
+type Job struct {
+	Username     string
+	RoomID       string
+	LiveURL      string
+	Mode         string // "manual" (Phase 2); "automatic" reserved
+	OutputDir    string
+	Proxy        string
+	Bitrate      string
+	FFmpegPath   string
+	UseTelegram  bool
+	MinFreeGB    float64
+	Encoder      string
+	DurationSec  int
+	StallTimeout float64 // seconds; 0 → 30
+
+	PrefetchedStreams []tiktok.Stream
+	PrefetchedAt      float64
+
+	OnEvent func(kind string, payload map[string]any)
+	OnStats func(stats Stats)
+
+	// NewAPI builds an API client for the given proxy ("" = direct).
+	// Mirrors RecordingJob._api(proxy_override).
+	NewAPI func(proxy string) API
+
+	mu           sync.Mutex
+	stats        Stats
+	stopCh       chan struct{}
+	stopOnce     sync.Once
+	doneCh       chan struct{}
+	startOnce    sync.Once
+	started      bool // guarded by mu; distinguishes never-started from running
+	finishedSent bool
+	lastPush     time.Time
+	apiMu        sync.Mutex
+	currentAPI   API
+	startTime    float64
+}
+
+func NewJob(j *Job) *Job {
+	if j.StallTimeout <= 0 {
+		j.StallTimeout = 30
+	}
+	if j.Mode == "" {
+		j.Mode = "manual"
+	}
+	if j.FFmpegPath == "" {
+		j.FFmpegPath = "ffmpeg"
+	}
+	if j.Encoder == "" {
+		j.Encoder = "auto"
+	}
+	j.stopCh = make(chan struct{})
+	j.doneCh = make(chan struct{})
+	j.stats = Stats{Username: j.Username, RoomID: j.RoomID}
+	return j
+}
+
+func (j *Job) Stats() Stats {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.stats
+}
+
+// SetStatusMessage updates status/message (watchdog terminal marking).
+func (j *Job) SetStatusMessage(status, message string) {
+	j.setStats(func(s *Stats) { s.Status = status; s.Message = message })
+}
+
+func (j *Job) setStats(fn func(*Stats)) {
+	j.mu.Lock()
+	fn(&j.stats)
+	j.mu.Unlock()
+}
+
+func (j *Job) pushStats() {
+	if j.OnStats != nil {
+		j.OnStats(j.Stats())
+	}
+}
+
+func (j *Job) pushStatsThrottled() {
+	j.mu.Lock()
+	now := time.Now()
+	if now.Sub(j.lastPush) > 500*time.Millisecond {
+		j.lastPush = now
+		j.mu.Unlock()
+		j.pushStats()
+		return
+	}
+	j.mu.Unlock()
+}
+
+func (j *Job) emit(kind, message string) {
+	if j.OnEvent != nil {
+		j.OnEvent(kind, map[string]any{"message": message})
+	}
+}
+
+func (j *Job) emitPayload(kind string, payload map[string]any) {
+	if j.OnEvent != nil {
+		j.OnEvent(kind, payload)
+	}
+}
+
+func (j *Job) isStopped() bool {
+	select {
+	case <-j.stopCh:
+		return true
+	default:
+		return false
+	}
+}
+
+// Start launches the job goroutine (idempotent while running).
+func (j *Job) Start() {
+	j.startOnce.Do(func() {
+		j.mu.Lock()
+		j.started = true
+		j.mu.Unlock()
+		go j.run()
+	})
+}
+
+// IsRunning reports whether the job goroutine is alive. A never-started
+// job is not running (Python: thread is None until start()).
+func (j *Job) IsRunning() bool {
+	j.mu.Lock()
+	started := j.started
+	j.mu.Unlock()
+	if !started {
+		return false
+	}
+	select {
+	case <-j.doneCh:
+		return false
+	default:
+		return true
+	}
+}
+
+// Done closes when the job goroutine exits.
+func (j *Job) Done() <-chan struct{} { return j.doneCh }
+
+func (j *Job) closeStop() {
+	j.stopOnce.Do(func() { close(j.stopCh) })
+}
+
+// RequestStop mirrors request_stop (returns True when a stop was requested
+// on a running job).
+func (j *Job) RequestStop() bool {
+	running := j.IsRunning()
+	j.closeStop()
+	if !running {
+		// Still record the stop (matches Python's unconditional set).
+		return false
+	}
+	j.shutdownCurrentAPI()
+	j.mu.Lock()
+	if j.stats.Status == "starting" || j.stats.Status == "recording" {
+		j.stats.Status = "stopping"
+		j.stats.Message = "Stopping…"
+	}
+	j.mu.Unlock()
+	j.pushStats()
+	return true
+}
+
+func (j *Job) shutdownCurrentAPI() {
+	j.apiMu.Lock()
+	api := j.currentAPI
+	j.apiMu.Unlock()
+	if api != nil {
+		api.Shutdown()
+	}
+}
+
+func (j *Job) setCurrentAPI(api API) {
+	j.apiMu.Lock()
+	j.currentAPI = api
+	j.apiMu.Unlock()
+}
+
+func (j *Job) closeCurrentAPI() {
+	j.apiMu.Lock()
+	api := j.currentAPI
+	j.currentAPI = nil
+	j.apiMu.Unlock()
+	if api != nil {
+		api.Shutdown()
+		api.Close()
+	}
+}
+
+func (j *Job) resetSessionStats(status, message string) {
+	j.mu.Lock()
+	j.stats.Status = status
+	j.stats.Message = message
+	j.stats.Elapsed = 0
+	j.stats.BytesWritten = 0
+	j.stats.StartedAt = 0
+	j.stats.OutputFile = ""
+	j.mu.Unlock()
+	j.pushStats()
+}
+
+func (j *Job) waitJittered(seconds, spread, low float64) bool {
+	base := seconds
+	if base < 0 {
+		base = 0
+	}
+	if spread < 0 {
+		spread = 0
+	}
+	if spread > 1 {
+		spread = 1
+	}
+	lower := 1 - spread
+	if low != 0 || spread == 0.5 {
+		// Python distinguishes low=None (1-spread) from explicit low; the
+		// recorder always passes low explicitly (0.75 / 0.8).
+		lower = low
+	}
+	if lower < 0 {
+		lower = 0
+	}
+	delay := base * (lower + randFloat()*(1+spread-lower))
+	select {
+	case <-j.stopCh:
+		return true
+	case <-time.After(time.Duration(delay * float64(time.Second))):
+		return false
+	}
+}
+
+func randFloat() float64 {
+	return float64(time.Now().UnixNano()&0xffffffff) / float64(1<<32)
+}
+
+// --- stream URL helpers (mirror _is_usable_stream_url/_usable_stream_urls) --
+
+func isUsableStreamURL(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	lowered := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(lowered, "rtmp://") || strings.HasPrefix(lowered, "rtmps://") {
+		return false
+	}
+	pathPart := lowered
+	if i := strings.Index(pathPart, "?"); i >= 0 {
+		pathPart = pathPart[:i]
+	}
+	if i := strings.Index(pathPart, "#"); i >= 0 {
+		pathPart = pathPart[:i]
+	}
+	return !strings.HasSuffix(pathPart, ".m3u8")
+}
+
+func usableFromStreams(streams []tiktok.Stream) []string {
+	urls := []string{}
+	seen := map[string]bool{}
+	for _, s := range streams {
+		if s.Format != "" && !strings.EqualFold(strings.TrimSpace(s.Format), "flv") {
+			continue
+		}
+		if !isUsableStreamURL(s.URL) || seen[s.URL] {
+			continue
+		}
+		seen[s.URL] = true
+		urls = append(urls, s.URL)
+	}
+	return urls
+}
+
+func usableFromStrings(strs []string) []string {
+	urls := []string{}
+	seen := map[string]bool{}
+	for _, s := range strs {
+		if !isUsableStreamURL(s) || seen[s] {
+			continue
+		}
+		seen[s] = true
+		urls = append(urls, s)
+	}
+	return urls
+}
+
+func safeUserComponent(user string) (string, error) {
+	raw := strings.TrimSpace(strings.TrimSpace(user))
+	if raw == "" || strings.Contains(raw, "..") || strings.ContainsAny(raw, `/\`) || strings.ContainsRune(raw, 0) {
+		return "", fmt.Errorf("unsafe username for output path: %q", user)
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' {
+			b.WriteRune(r)
+		}
+	}
+	safe := b.String()
+	if safe == "" || safe == "." || safe == ".." {
+		return "", fmt.Errorf("unsafe username for output path: %q", user)
+	}
+	return safe, nil
+}
+
+func (j *Job) buildOutputPath(user string) (string, error) {
+	safe, err := safeUserComponent(user)
+	if err != nil {
+		return "", err
+	}
+	stamp := time.Now().Format("2006.01.02_15-04-05")
+	root := "."
+	if j.OutputDir != "" {
+		root = filepath.Join(j.OutputDir, safe)
+		if err := os.MkdirAll(root, 0o755); err != nil {
+			return "", err
+		}
+	}
+	base := fmt.Sprintf("TK_%s_%s", safe, stamp)
+	for suffix := 0; ; suffix++ {
+		extra := ""
+		if suffix > 0 {
+			extra = fmt.Sprintf("_%d", suffix)
+		}
+		filename := fmt.Sprintf("%s%s_flv.mp4", base, extra)
+		raw := filepath.Join(root, filename)
+		final := ffconv.Renamed(raw, ".mp4")
+		honest := ffconv.Renamed(raw, ".flv")
+		sidecar := strings.TrimSuffix(final, filepath.Ext(final)) + ".json"
+		thumb := strings.TrimSuffix(final, filepath.Ext(final)) + ".jpg"
+		collision := false
+		for _, p := range []string{raw, final, honest, sidecar, thumb} {
+			if _, err := os.Lstat(p); err == nil {
+				collision = true
+				break
+			}
+		}
+		if collision {
+			continue
+		}
+		f, err := os.OpenFile(raw, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			if os.IsExist(err) {
+				continue
+			}
+			return "", err
+		}
+		f.Close()
+		if j.OutputDir != "" {
+			return raw, nil
+		}
+		return filename, nil
+	}
+}
+
+// --- run ---------------------------------------------------------------------
+
+var errFatalHandled = errors.New("fatal handled")
+
+func (j *Job) run() {
+	defer close(j.doneCh)
+	j.setStats(func(s *Stats) { s.Status = "starting"; s.Message = "Resolving stream…" })
+	j.pushStats()
+	var runErr error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				runErr = fmt.Errorf("%v", r)
+			}
+		}()
+		runErr = j.runOnce()
+	}()
+	if errors.Is(runErr, errFatalHandled) {
+		runErr = nil
+	} else if runErr != nil {
+		if j.isStopped() {
+			j.setStats(func(s *Stats) { s.Status = "stopped"; s.Message = "Stopped by user" })
+			j.emit("log", "Stopped: "+runErr.Error())
+		} else {
+			j.setStats(func(s *Stats) { s.Status = "error"; s.Message = runErr.Error() })
+			j.emit("error", runErr.Error())
+		}
+	}
+	j.closeCurrentAPI()
+	st := j.Stats()
+	if st.Status == "starting" || st.Status == "recording" || st.Status == "stopping" {
+		stopped := j.isStopped()
+		j.setStats(func(s *Stats) {
+			if stopped {
+				s.Status = "stopped"
+				s.Message = "Stopped"
+			} else {
+				s.Status = "error"
+				s.Message = "Recording ended unexpectedly"
+			}
+		})
+	}
+	j.pushStats()
+	j.finish("")
+}
+
+func (j *Job) finish(file string) {
+	j.mu.Lock()
+	if j.finishedSent {
+		j.mu.Unlock()
+		return
+	}
+	j.finishedSent = true
+	j.mu.Unlock()
+	payload := map[string]any{"stats": j.Stats()}
+	if file != "" {
+		payload["file"] = file
+	}
+	j.emitPayload("finished", payload)
+}
+
+func (j *Job) sessionDone(file string) {
+	if j.Mode != "automatic" {
+		j.finish(file)
+		return
+	}
+	j.emitPayload("session_saved", map[string]any{"stats": j.Stats(), "file": file})
+}
+
+func (j *Job) runOnce() error {
+	if j.isStopped() {
+		return nil
+	}
+	j.resetSessionStats("starting", "Resolving stream…")
+	api := j.makeAPI(j.Proxy)
+	j.setCurrentAPI(api)
+	defer func() {
+		// Python closes the per-iteration API in _run_once's finally; the
+		// run() finally also clears current — double-close is guarded by
+		// clearing current here.
+		j.apiMu.Lock()
+		cur := j.currentAPI
+		j.currentAPI = nil
+		j.apiMu.Unlock()
+		if cur != nil {
+			cur.Shutdown()
+			cur.Close()
+		}
+	}()
+
+	user := j.Username
+	roomID := j.RoomID
+	url := j.LiveURL
+	ctx := context.Background()
+
+	if url != "" && user == "" && roomID == "" {
+		u, r, err := api.GetRoomAndUserFromURL(ctx, url)
+		if err != nil {
+			return err
+		}
+		user, roomID = u, r
+	}
+	if user == "" && roomID != "" {
+		if u, err := api.GetUserFromRoomID(ctx, roomID); err == nil {
+			user = u
+		} else {
+			user = j.Username
+		}
+	}
+	if roomID == "" && user != "" {
+		r, err := api.GetRoomIDFromUser(ctx, user)
+		if err != nil {
+			return err
+		}
+		roomID = r
+	}
+	if roomID == "" {
+		return &tiktok.UserLiveError{Msg: "Could not resolve room — user may have never been live."}
+	}
+	if user == "" {
+		user = j.Username
+		if user == "" {
+			user = "unknown"
+		}
+	}
+	j.setStats(func(s *Stats) { s.Username = user; s.RoomID = roomID })
+
+	// Direct download connection when a proxy was used for checks.
+	if j.Proxy != "" && j.NewAPI != nil {
+		direct := j.makeAPI("")
+		// Construct replacement first; only then close the old client.
+		j.setCurrentAPI(direct)
+		api.Shutdown()
+		api.Close()
+		api = direct
+		if j.isStopped() {
+			j.shutdownCurrentAPI()
+			return nil
+		}
+	}
+	if j.isStopped() {
+		return nil
+	}
+
+	var liveURLs []string
+	usedPrefetch := false
+	if len(j.PrefetchedStreams) > 0 && j.PrefetchedAt > 0 && time.Now().Unix()-int64(j.PrefetchedAt) <= 30 {
+		liveURLs = usableFromStreams(j.PrefetchedStreams)
+		usedPrefetch = len(liveURLs) > 0
+		j.PrefetchedStreams = nil
+	}
+	if len(liveURLs) == 0 {
+		if j.isStopped() {
+			return nil
+		}
+		alive, _, streams, err := api.ResolveStream(ctx, roomID, user)
+		if err != nil {
+			return err
+		}
+		if !alive {
+			return &tiktok.UserLiveError{Msg: fmt.Sprintf("@%s is not live right now.", user)}
+		}
+		liveURLs = usableFromStreams(streams)
+	}
+	if len(liveURLs) == 0 {
+		return &tiktok.LiveNotFoundError{Msg: "Unable to retrieve live stream URL."}
+	}
+	j.setStats(func(s *Stats) { s.LiveURLTotal = len(liveURLs) })
+
+	output, err := j.buildOutputPath(user)
+	if err != nil {
+		return err
+	}
+	j.setStats(func(s *Stats) { s.OutputFile = output })
+	if j.isStopped() {
+		return nil
+	}
+	j.emit("log", fmt.Sprintf("Recording @%s → %s (1/%d streams)", user, filepath.Base(output), len(liveURLs)))
+
+	err = j.recordStream(api, user, roomID, liveURLs, output)
+	if errors.Is(err, errFatalHandled) {
+		return err
+	}
+	var notFound *tiktok.LiveNotFoundError
+	if errors.As(err, &notFound) {
+		if !usedPrefetch || j.isStopped() {
+			return err
+		}
+		alive, _, streams, rerr := api.ResolveStream(ctx, roomID, user)
+		if rerr != nil {
+			return rerr
+		}
+		if !alive {
+			return &tiktok.UserLiveError{Msg: fmt.Sprintf("@%s is not live right now.", user)}
+		}
+		fresh := usableFromStreams(streams)
+		if len(fresh) == 0 {
+			return err
+		}
+		j.setStats(func(s *Stats) { s.LiveURLTotal = len(fresh) })
+		output2, berr := j.buildOutputPath(user)
+		if berr != nil {
+			return berr
+		}
+		j.setStats(func(s *Stats) { s.OutputFile = output2 })
+		return j.recordStream(api, user, roomID, fresh, output2)
+	}
+	return err
+}
+
+func (j *Job) makeAPI(proxy string) API {
+	if j.NewAPI == nil {
+		return nil
+	}
+	return j.NewAPI(proxy)
+}
+
+// reconnectDelay mirrors _reconnect_delay.
+func reconnectDelay(failures int) float64 {
+	exp := failures - 1
+	if exp < 0 {
+		exp = 0
+	}
+	d := reconnectBaseS * float64(int64(1)<<uint(exp))
+	if d > reconnectMaxS {
+		d = reconnectMaxS
+	}
+	return d
+}
+
+// httpStatusOf extracts an HTTP status from typed errors / message text.
+func httpStatusOf(err error) int {
+	var hs *tiktok.HTTPStatusError
+	if errors.As(err, &hs) {
+		return hs.Code
+	}
+	return 0
+}
+
+var (
+	// Strong TLS phrases only. Python matches text markers solely on
+	// OSError instances (ssl.SSLError is itself an OSError); a plain
+	// application error merely mentioning "ssl"/"tls"/"handshake" stays
+	// fatal there (ValueError("ssl config missing")). Go has no OSError
+	// type to gate on, so the bare words are dropped from text matching
+	// and typed transport/TLS errors (handled before text) carry the
+	// general case. Underscores are normalized to spaces before matching
+	// so OpenSSL-style "[SSL: WRONG_VERSION_NUMBER]" text still hits.
+	tlsTextMarkers     = []string{"decryption failed", "bad record mac", "certificate verify", "unknown protocol", "wrong version number", "record layer", "unexpected eof", "eof occurred in violation", "handshake failure"}
+	connTextMarkers    = []string{"connection reset", "connection aborted", "connection refused", "broken pipe", "network is unreachable", "host is unreachable"}
+	networkNameMarkers = []string{"SSLError", "ProtocolError", "ReadTimeout", "MaxRetryError", "ChunkedEncoding", "ConnectionError", "IncompleteRead", "RemoteDisconnected", "BadStatusLine", "TimeoutError"}
+)
+
+func errorChainText(err error) string {
+	parts := []string{}
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		parts = append(parts, fmt.Sprintf("%T: %s", e, e.Error()))
+	}
+	return strings.Join(parts, " | ")
+}
+
+func isSSLError(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		name := strings.ToLower(fmt.Sprintf("%T", e))
+		if strings.Contains(name, "ssl") || strings.Contains(name, "tls") {
+			return true
+		}
+	}
+	text := strings.ReplaceAll(strings.ToLower(errorChainText(err)), "_", " ")
+	for _, m := range tlsTextMarkers {
+		if strings.Contains(text, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// isRetryableNetworkError mirrors _is_retryable_network_error (Go adaptation:
+// transport classification + TLS/connection text markers on wrapped chains).
+func isRetryableNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
+	var hs *tiktok.HTTPStatusError
+	if errors.As(err, &hs) {
+		return false
+	}
+	if httpclient.IsTransientTransportError(err) {
+		return true
+	}
+	text := strings.ReplaceAll(strings.ToLower(errorChainText(err)), "_", " ")
+	for _, m := range append(append([]string{}, tlsTextMarkers...), connTextMarkers...) {
+		if strings.Contains(text, m) {
+			return true
+		}
+	}
+	for _, m := range networkNameMarkers {
+		if strings.Contains(errorChainText(err), m) {
+			return true
+		}
+	}
+	return false
+}
