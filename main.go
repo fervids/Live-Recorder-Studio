@@ -34,6 +34,11 @@ import (
 //go:embed all:src/gui/webapp/web
 var webEmbed embed.FS
 
+// trayIconPNG is the 32x32 tray icon (scripts/make_mygo_icon.py). Without
+// TrayOptions.Icon, Windows shows a blank slot in the overflow tray.
+//go:embed assets/tray-icon.png
+var trayIconPNG []byte
+
 func testBuild() bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv("TLR_TEST_BUILD")))
 	switch v {
@@ -169,6 +174,7 @@ func main() {
 			}
 		})
 		tray, err := mygo.NewTray(mygo.TrayOptions{
+			Icon:    trayIconPNG,
 			ToolTip: "TikTok Live Recorder — running in background",
 			Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: "Open", Click: func(item *mygo.MenuItem, w *mygo.Window) { win.Show(); win.Focus() }},
