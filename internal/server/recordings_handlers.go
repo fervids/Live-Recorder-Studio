@@ -42,6 +42,21 @@ func (s *Server) recordingThumbHandler(w http.ResponseWriter, r *http.Request) {
 	s.writeBytes(w, r, 200, data, "image/jpeg", nil)
 }
 
+func (s *Server) recordingFilmstripHandler(w http.ResponseWriter, r *http.Request) {
+	lib := s.recordingsLib()
+	rec, ok := lib.SafePath(r.URL.Query().Get("path"), true)
+	if !ok {
+		s.writeError(w, r, "Filmstrip not found", 404)
+		return
+	}
+	data, ok := lib.FilmstripJPEG(rec)
+	if !ok {
+		s.writeError(w, r, "Filmstrip not found", 404)
+		return
+	}
+	s.writeBytes(w, r, 200, data, "image/jpeg", nil)
+}
+
 func (s *Server) recordingMetadataHandler(w http.ResponseWriter, r *http.Request) {
 	lib := s.recordingsLib()
 	rec, ok := lib.SafePath(r.URL.Query().Get("path"), true)

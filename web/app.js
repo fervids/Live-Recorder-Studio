@@ -62,6 +62,8 @@ const state = {
   filmstripCache: new Map(),
   filmstripTimer: 0,
   filmstripEpoch: 0,
+  filmstripBuilding: false,
+  filmstripRebuild: false,
   // All-intra low-res proxy used for frame-by-frame drag/step previews. It is
   // generated lazily by the backend and only shown while the player is paused.
   proxy: {
@@ -2311,10 +2313,9 @@ function activateScrubProxy(rec, token, generation) {
   video.addEventListener("loadedmetadata", () => {
     if (token === state.scrubToken && generation === state.proxy.generation) {
       state.proxy.ready = true;
-      // A proxy-backed strip is much more complete; discard any strip built
-      // from the original file and rebuild once the player is idle.
       if (state.playerRec) state.filmstripCache.delete(filmstripKey(state.playerRec));
-      scheduleFilmstrip();
+      if (state.filmstripBuilding) state.filmstripRebuild = true;
+      else scheduleFilmstrip();
     }
   }, { once: true });
   video.addEventListener("error", () => {
@@ -2908,6 +2909,7 @@ function unloadScrubVideo() {
 
 function abortFilmstrip() {
   state.filmstripEpoch++;
+  state.filmstripBuilding = false;
   clearTimeout(state.filmstripTimer);
   state.filmstripTimer = 0;
   // Drop any seek that was queued for the abandoned strip so the next pause
@@ -2938,74 +2940,41 @@ function scheduleFilmstrip() {
 }
 
 async function buildFilmstrip(token, epoch, rec) {
-  const v = $("#scrubVideo");
   if (!rec || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-  const cached = state.filmstripCache.get(filmstripKey(rec));
+  const key = filmstripKey(rec);
+  const cached = state.filmstripCache.get(key);
   if (cached) {
     $("#filmstrip").style.backgroundImage = `url(${cached})`;
     return;
   }
-  let dur = playerDuration();
-  if (!dur) {
-    if (!(await waitVideoMetadata($("#recordingPlayer")))) return;
-    dur = playerDuration();
-  }
-  if (!dur || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-  if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
-  // Prefer the all-intra scrub proxy: seeks on the original file can be slow
-  // or land on distant keyframes, which leaves the strip incomplete. Wait
-  // briefly for it to become ready before falling back to the original.
-  if (!state.proxy.ready) {
-    const deadline = Date.now() + 8000;
-    while (!state.proxy.ready && Date.now() < deadline) {
-      if (token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-      if ($("#recordingPlayer").paused === false || state.scrubbing) return;
-      await new Promise((r) => setTimeout(r, 400));
-    }
-  }
-  if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
-  const count = FILMSTRIP_FRAMES;
-  const canvas = document.createElement("canvas");
-  canvas.width = 160 * count;
-  canvas.height = 90;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#0a0b0d";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  let failed = false;
-  const onError = () => { failed = true; };
-  v.addEventListener("error", onError);
-  // preload="none" is deliberate: the file is fetched here, after the user
-  // pauses, and released below so two video decoders never run at once.
-  v.preload = "auto";
-  // The all-intra proxy makes all 24 preview seeks effectively free.
-  v.src = state.proxy.ready && state.proxy.key === filmstripKey(rec)
-    ? scrubProxyUrl(rec)
-    : recordingUrl(rec);
+  if (state.filmstripBuilding) return;
+  state.filmstripBuilding = true;
+  const url = `/api/recordings/filmstrip?path=${encodeURIComponent(rec.path)}`;
   try {
-    if (!(await waitVideoMetadata(v))) return;
-    for (let i = 0; i < count; i++) {
-      if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-      if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
-      // Respect the shared seek lock/queue: a hover preview may be seeking the
-      // same element, so never issue this seek concurrently with one.
-      await queueSeek(v, (dur * i) / (count - 1));
-      if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-      if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
-      await waitVideoFrame(v);
-      if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-      drawFrame(ctx, v, i * 160, 0, 160, 90);
-    }
-    if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-    const dataUrl = canvas.toDataURL("image/jpeg", 0.7);
-    state.filmstripURL = dataUrl;
+    const resp = await fetch(url, { cache: "force-cache" });
+    if (!resp.ok) return;
+    const blob = await resp.blob();
+    if (token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    if (token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
     rememberFilmstrip(rec, dataUrl);
     $("#filmstrip").style.backgroundImage = `url(${dataUrl})`;
   } catch (_) {
     // A preview failure must never break playback.
   } finally {
-    v.removeEventListener("error", onError);
-    // Release the hidden decoder as soon as the strip is ready (or aborted).
-    if (epoch === state.filmstripEpoch) unloadScrubVideo();
+    if (epoch === state.filmstripEpoch) {
+      state.filmstripBuilding = false;
+      if (state.filmstripRebuild) {
+        state.filmstripRebuild = false;
+        state.filmstripCache.delete(key);
+        scheduleFilmstrip();
+      }
+    }
   }
 }
 

@@ -515,6 +515,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.recordingsListHandler(w, r)
 	case p == "/api/recordings/thumb":
 		s.recordingThumbHandler(w, r)
+	case p == "/api/recordings/filmstrip":
+		s.recordingFilmstripHandler(w, r)
 	case p == "/api/recordings/metadata":
 		s.recordingMetadataHandler(w, r)
 	case p == "/api/recordings/scrub-proxy":
