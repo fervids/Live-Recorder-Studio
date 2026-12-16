@@ -2026,7 +2026,11 @@ function renderRecordings() {
     row.dataset.path = rec.path;  // lets a finished thumbnail update only this row
     const when = new Date((rec.mtime || 0) * 1000).toLocaleString();
     const selected = state.selectedRecordings.has(rec.path);
-    const thumbnail = rec.thumbnail || state.thumbnailCache.get(rec.path);
+    // Server-side thumbnails (ffmpeg) are reliable and cached; fall back to the
+    // on-demand thumb route when the list arrived before the sidecar finished.
+    const thumbnail = rec.thumbnail
+      || state.thumbnailCache.get(rec.path)
+      || `/api/recordings/thumb?path=${encodeURIComponent(rec.path)}`;
     const meta = rec.metadata || {};
     const metaLine = [meta.nickname ? `@${meta.nickname}` : "", meta.title || ""]
       .filter(Boolean)
@@ -2103,9 +2107,15 @@ function renderRecordings() {
       loadRecordings();
     });
     table.appendChild(row);
-    if (!thumbnail && !rec.thumbnail && !state.thumbnailPending.has(rec.path)) {
-      state.thumbnailPending.add(rec.path);
-      createRecordingThumbnail(rec);
+    // If the server-side (ffmpeg) thumbnail fails to load, fall back to the
+    // in-browser generator so a preview still appears.
+    const thumbImg = row.querySelector(".rec-thumb img");
+    if (thumbImg) {
+      thumbImg.addEventListener("error", () => {
+        if (state.thumbnailPending.has(rec.path)) return;
+        state.thumbnailPending.add(rec.path);
+        createRecordingThumbnail(rec);
+      }, { once: true });
     }
   });
 }
