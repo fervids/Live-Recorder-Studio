@@ -377,7 +377,8 @@ function applyUpdateStatus(update) {
   }
   banner.hidden = false;
   banner.classList.remove("is-error");
-  $("#updateTitle").textContent = `New update: v${update.latest || update.tag || ""}`;
+  const kind = update.upgrade_type ? ` (${update.upgrade_type})` : "";
+  $("#updateTitle").textContent = `New update: v${update.latest || update.tag || ""}${kind}`;
   $("#updateDetail").textContent = update.state === "installing"
     ? "Installing the signed update…"
     : "Install and restart applies the signed update; Open release downloads it manually.";

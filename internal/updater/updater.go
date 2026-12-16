@@ -55,28 +55,32 @@ func IsNewerVersion(candidate, current string) bool {
 }
 
 type statusFields struct {
-	State       string
-	Version     string
-	Available   bool
-	Latest      string
-	Tag         string
-	Notes       string
-	URL         string
-	PublishedAt string
-	Error       string
+	State        string
+	Version      string
+	Available    bool
+	Latest       string
+	Tag          string
+	Notes        string
+	URL          string
+	PublishedAt  string
+	Error        string
+	UpgradeType  string
+	Channel      string
 }
 
 func (s statusFields) toMap() map[string]any {
 	return map[string]any{
-		"state":        s.State,
-		"version":      s.Version,
-		"available":    s.Available,
-		"latest":       s.Latest,
-		"tag":          s.Tag,
-		"notes":        s.Notes,
-		"url":          s.URL,
-		"published_at": s.PublishedAt,
-		"error":        s.Error,
+		"state":         s.State,
+		"version":       s.Version,
+		"available":     s.Available,
+		"latest":        s.Latest,
+		"tag":           s.Tag,
+		"notes":         s.Notes,
+		"url":           s.URL,
+		"published_at":  s.PublishedAt,
+		"error":         s.Error,
+		"upgrade_type":  s.UpgradeType,
+		"channel":       s.Channel,
 	}
 }
 
@@ -97,6 +101,7 @@ type Manager struct {
 	status     statusFields
 	lastCheck  time.Time
 	version    string // current app version reported in status
+	channel    string
 	installing bool
 
 	// Hooks (set by the app; nil-safe).
@@ -118,14 +123,36 @@ type Manager struct {
 func NewManager(version string) *Manager {
 	return &Manager{
 		version: version,
+		channel: "stable",
 		status: statusFields{
 			State:   "idle",
 			Version: version,
 			URL:     ReleasesURL,
+		Channel: "stable",
 		},
 		apiURL: APIURL,
 		client: &http.Client{},
 	}
+}
+
+func (m *Manager) Channel() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.channel == "" {
+		return "stable"
+	}
+	return m.channel
+}
+
+func (m *Manager) SetChannel(channel string) {
+	channel = strings.TrimSpace(strings.ToLower(channel))
+	if channel != "stable" && channel != "beta" {
+		channel = "stable"
+	}
+	m.mu.Lock()
+	m.channel = channel
+	m.status.Channel = channel
+	m.mu.Unlock()
 }
 
 func (m *Manager) Status() map[string]any {
@@ -184,6 +211,14 @@ func applyStatusChanges(s *statusFields, changes map[string]any) {
 			if str, ok := v.(string); ok {
 				s.Error = str
 			}
+		case "upgrade_type":
+			if str, ok := v.(string); ok {
+				s.UpgradeType = str
+			}
+		case "channel":
+			if str, ok := v.(string); ok {
+				s.Channel = str
+			}
 		}
 	}
 }
@@ -218,11 +253,11 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 	m.lastCheck = now
 	m.mu.Unlock()
 
-	m.set(map[string]any{"state": "checking", "error": "", "version": current})
+	m.set(map[string]any{"state": "checking", "error": "", "version": current, "channel": m.Channel()})
 	if snap, handled := m.signedCheck(current); handled {
 		return snap
 	}
-	data, err := m.fetchLatest()
+	data, err := m.fetchLatestForChannel()
 	if err != nil {
 		return m.set(map[string]any{
 			"state":     "error",
@@ -231,7 +266,7 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 		})
 	}
 	tag := strings.TrimSpace(fmt.Sprint(data["tag_name"]))
-	maj, min, pat, ok := ParseVersion(tag)
+	sv, ok := ParseSemVer(tag)
 	if !ok {
 		return m.set(map[string]any{
 			"state":     "error",
@@ -239,7 +274,7 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 			"error":     "Could not check for updates. Try again later.",
 		})
 	}
-	latest := fmt.Sprintf("%d.%d.%d", maj, min, pat)
+	latest := sv.String()
 	notes := ""
 	if v, ok := data["body"].(string); ok {
 		notes = truncateRunes(v, 2000)
@@ -259,9 +294,11 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 		"url":          urlStr,
 		"published_at": pubAt,
 		"version":      current,
+		"upgrade_type": UpgradeType(tag, current),
+		"channel":      m.Channel(),
 	}
 	m.saveLastCheck()
-	if IsNewerVersion(tag, current) {
+	if IsNewerSemVer(tag, current) {
 		changes := withBase(base, map[string]any{"state": "available", "available": true, "error": ""})
 		m.set(changes)
 		m.broadcast("update_available", map[string]any{"update": m.Status()})
@@ -280,6 +317,69 @@ func withBase(base, extra map[string]any) map[string]any {
 		out[k] = v
 	}
 	return out
+}
+
+
+// fetchLatestForChannel selects the appropriate release for the configured
+// channel. Stable uses GitHub's "latest" endpoint (non-prereleases only);
+// beta scans the recent releases list and picks the highest SemVer, including
+// pre-releases.
+func (m *Manager) fetchLatestForChannel() (map[string]any, error) {
+	if m.Channel() != "beta" {
+		return m.fetchLatest()
+	}
+	releases, err := m.fetchReleases()
+	if err != nil {
+		return nil, err
+	}
+	var best map[string]any
+	var bestV SemVer
+	have := false
+	for _, r := range releases {
+		tag := strings.TrimSpace(fmt.Sprint(r["tag_name"]))
+		sv, ok := ParseSemVer(tag)
+		if !ok {
+			continue
+		}
+		if !have || sv.Compare(bestV) > 0 {
+			best = r
+			bestV = sv
+			have = true
+		}
+	}
+	if !have {
+		return nil, fmt.Errorf("no usable release found")
+	}
+	return best, nil
+}
+
+func (m *Manager) fetchReleases() ([]map[string]any, error) {
+	url := strings.TrimSuffix(m.apiURL, "/latest") + "/releases?per_page=30"
+	ctx, cancel := context.WithTimeout(context.Background(), 17*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "TikTokLiveRecorder-Studio")
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("http status %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	var data []map[string]any
+	if err := json.Unmarshal(body, &data); err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func (m *Manager) fetchLatest() (map[string]any, error) {
@@ -359,6 +459,7 @@ func (m *Manager) signedCheck(current string) (map[string]any, bool) {
 		"latest": latest, "tag": "v" + latest, "version": current,
 		"notes": truncateRunes(info.Notes, 2000), "url": ReleasesURL,
 		"published_at": pubAt,
+		"upgrade_type": UpgradeType("v"+latest, current),
 	})
 	m.broadcast("update_available", map[string]any{"update": m.Status()})
 	return m.Status(), true
