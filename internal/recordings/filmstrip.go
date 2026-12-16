@@ -14,7 +14,10 @@ import (
 )
 
 // FilmstripSuffix is the cached filmstrip sprite beside a recording.
-const FilmstripSuffix = ".filmstrip.jpg"
+const FilmstripSuffix = ".filmstrip-v2.jpg"
+
+// LegacyFilmstripSuffix is the pre-fix sprite with stretched frames.
+const LegacyFilmstripSuffix = ".filmstrip.jpg"
 
 const (
 	FilmstripFrames = 24
@@ -85,7 +88,7 @@ func buildFilmstripArgs(ffmpeg, rec string, dur float64) []string {
 	filters := make([]string, 0, FilmstripFrames+1)
 	inputs := ""
 	for i := 0; i < FilmstripFrames; i++ {
-		filters = append(filters, fmt.Sprintf("[%d:v:0]scale=%d:%d,setsar=1[v%d]", i, FilmstripW, FilmstripH, i))
+		filters = append(filters, fmt.Sprintf("[%d:v:0]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1[v%d]", i, FilmstripW, FilmstripH, FilmstripW, FilmstripH, i))
 		inputs += fmt.Sprintf("[v%d]", i)
 	}
 	filters = append(filters, fmt.Sprintf("%shstack=inputs=%d,format=yuvj420p[out]", inputs, FilmstripFrames))
