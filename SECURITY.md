@@ -30,6 +30,16 @@ covered by that signature check, so verify any manually downloaded release
 as described above before running it. Unsigned builds keep the
 SmartScreen warning until a paid Authenticode certificate is configured.
 
+## If your antivirus flags the app
+
+Behavioral sandboxes and heuristic antivirus engines regularly flag this app (for example a high Triage score with `TROJAN`/`SPYWARE` tags). The flagged behaviors are documented features: a signature-verified self-updater that downloads and relaunches updated binaries, a bundled `ffmpeg.exe`, a WebView2-hosted window whose browser child processes probe the registry, an opt-in cookie helper that reads TikTok cookies from a private Edge window over loopback-only remote debugging, and an update check at startup. Telemetry is off by default (opt-in in Settings) and sends nothing until enabled. There is no persistence mechanism, process injection, or credential collection beyond the user-started cookie helper; the local server binds `127.0.0.1` only.
+
+If a product quarantines the app anyway:
+
+1. Verify your download as described above (SHA-256 + Sigstore attestation). If the hashes don't match the release, delete the file — you may have a lookalike.
+2. Submit the exact file as a false positive to the vendor (Microsoft: <https://www.microsoft.com/en-us/wdsi/filesubmission>; VirusTotal detections link to each vendor's submission page). Unsigned binaries take longer to clear, so include that the build provenance is attested and point at this repo.
+3. Sandbox analysts: the `Downloads MZ/PE`, `Executes dropped EXE`, and `Loads dropped DLL` signatures match the signed updater relaunch and WebView2 runtime; the registry/network discovery signatures come from the `msedgewebview2.exe` child tree. See `wiki/Troubleshooting.md`.
+
 ## Reporting a vulnerability
 
 If you find a security issue, please open a private report using GitHub's

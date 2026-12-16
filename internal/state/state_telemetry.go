@@ -22,7 +22,7 @@ func (s *State) telemetryStatePath() string {
 func (s *State) makeTelemetryClient() *telemetry.Client {
 	client := telemetry.NewClient(
 		s.telemetryStatePath(),
-		func() bool { return s.SettingBool("telemetry_enabled", true) },
+		func() bool { return s.SettingBool("telemetry_enabled", false) },
 		s.SettingString("telemetry_endpoint"),
 		telemetry.WithAppVersion(Version),
 	)
@@ -38,7 +38,7 @@ func (s *State) telemetryClient() *telemetry.Client {
 
 // RefreshTelemetry mirrors refresh_telemetry (called after settings saves).
 func (s *State) RefreshTelemetry() {
-	enabled := s.SettingBool("telemetry_enabled", true)
+	enabled := s.SettingBool("telemetry_enabled", false)
 	endpoint := s.SettingString("telemetry_endpoint")
 	client := s.telemetryClient()
 	if client == nil {
@@ -61,6 +61,12 @@ func (s *State) RefreshTelemetry() {
 
 func (s *State) startTelemetry() {
 	defer func() { _ = recover() }()
+	// Opt-in: while telemetry is off, don't even create the client — no
+	// install ID is persisted and nothing probes the system or the
+	// network. RefreshTelemetry creates it if the user opts in later.
+	if !s.SettingBool("telemetry_enabled", false) {
+		return
+	}
 	s.mu.Lock()
 	if s.telemClient == nil {
 		s.telemClient = s.makeTelemetryClientUnlocked()
@@ -80,7 +86,7 @@ func (s *State) makeTelemetryClientUnlocked() *telemetry.Client {
 	endpoint, _ := s.Settings["telemetry_endpoint"].(string)
 	client := telemetry.NewClient(
 		s.telemetryStatePath(),
-		func() bool { return s.SettingBool("telemetry_enabled", true) },
+		func() bool { return s.SettingBool("telemetry_enabled", false) },
 		endpoint,
 		telemetry.WithAppVersion(Version),
 	)
@@ -103,7 +109,7 @@ func (s *State) shutdownTelemetry() {
 
 // TelemetryPublic mirrors telemetry_public.
 func (s *State) TelemetryPublic() map[string]any {
-	enabledSetting := s.SettingBool("telemetry_enabled", true)
+	enabledSetting := s.SettingBool("telemetry_enabled", false)
 	client := s.telemetryClient()
 	if client == nil {
 		endpoint := s.SettingString("telemetry_endpoint")

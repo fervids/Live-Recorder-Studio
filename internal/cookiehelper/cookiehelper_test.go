@@ -218,12 +218,13 @@ func TestEdgeArgs(t *testing.T) {
 	want := []string{
 		`C:\Edge\msedge.exe`,
 		"--remote-debugging-port=9333",
+		"--remote-debugging-address=127.0.0.1",
 		"--user-data-dir=C:\\tmp\\profile-x",
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-extensions",
 		"--disable-background-networking",
-		"--remote-allow-origins=*",
+		"--remote-allow-origins=http://127.0.0.1:9333",
 		LoginURL,
 	}
 	if len(args) != len(want) {

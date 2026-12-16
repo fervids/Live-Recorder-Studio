@@ -36,6 +36,17 @@ Try switching quality (FLV ↔ HLS) and check **Activity** for network errors. I
 
 The usual cause is missing cookies — see [Cookies](Cookies.md). Also try a VPN, a room ID, or a cookie profile from an account that can see the stream. Activity will tell you the exact reason.
 
+## Antivirus or sandbox tools flag the app
+
+Behavioral sandboxes (for example Recorded Future Triage) and some antivirus heuristics score this app highly even though it is open source. The behaviors they flag are the app's normal features, seen without context:
+
+- **Downloads and executes programs** — the signed self-updater downloads a verified update from GitHub Releases, swaps it in, and relaunches; `ffmpeg.exe`/`ffprobe.exe` run beside the app for recording conversion; the window runs inside Microsoft's WebView2 browser (`msedgewebview2.exe`), which spawns its own helper processes and registry probes.
+- **Browser/cookie access** — the opt-in cookie helper (Cookies page) launches a private Edge window with remote debugging on loopback only and reads TikTok cookies from it after you log in. Nothing runs unless you start it.
+- **System discovery** — the WebView2 child and Windows shell components check things like UAC state, installed-software registry keys, and network shares during ordinary startup and dialogs; sandboxes attribute child-process behavior to the app.
+- **Network connections at startup** — the update check (Settings) and TikTok polling. Telemetry is off by default and sends nothing unless you opt in.
+
+Before deciding either way, verify the file is the real release: compare the zip's SHA-256 with the `.sha256` file beside it on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest), and check the Sigstore build attestation with `gh attestation verify`. Releases are not Authenticode-signed yet, so SmartScreen shows "Unknown publisher" — that is expected for now; see [Security](https://github.com/fervids/Live-Recorder-Studio/blob/main/SECURITY.md) for false-positive reporting steps if your antivirus quarantines it anyway.
+
 ## Rate limit warnings or no stream info
 
 Raise the poll interval, keep the rate-limit saver on, and lower concurrent checks. Try not to spam **Check all**, it has a 65 s cooldown on purpose. A persistent 403 is reported as a block instead of silently presenting a creator as "not live". A blocked live check is no longer reported as offline.

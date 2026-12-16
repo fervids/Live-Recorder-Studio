@@ -472,16 +472,20 @@ func fileExists(path string) bool {
 // edgeArgs builds the Edge launch arguments exactly like Python start():
 // a throwaway profile, remote debugging on loopback, first-run and
 // extension/background-networking noise disabled, opening the login URL.
+// The debugger binds 127.0.0.1 explicitly and only the loopback Origin
+// this process itself sends (see dialCDP) is allowed to connect, instead
+// of the wildcard origin Python used.
 func edgeArgs(browser string, port int, profile string) []string {
 	return []string{
 		browser,
 		fmt.Sprintf("--remote-debugging-port=%d", port),
+		"--remote-debugging-address=127.0.0.1",
 		"--user-data-dir=" + profile,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-extensions",
 		"--disable-background-networking",
-		"--remote-allow-origins=*",
+		fmt.Sprintf("--remote-allow-origins=http://127.0.0.1:%d", port),
 		LoginURL,
 	}
 }
