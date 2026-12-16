@@ -2311,6 +2311,10 @@ function activateScrubProxy(rec, token, generation) {
   video.addEventListener("loadedmetadata", () => {
     if (token === state.scrubToken && generation === state.proxy.generation) {
       state.proxy.ready = true;
+      // A proxy-backed strip is much more complete; discard any strip built
+      // from the original file and rebuild once the player is idle.
+      if (state.playerRec) state.filmstripCache.delete(filmstripKey(state.playerRec));
+      scheduleFilmstrip();
     }
   }, { once: true });
   video.addEventListener("error", () => {
@@ -2873,6 +2877,23 @@ function waitVideoMetadata(v, timeoutMs = 4000) {
   });
 }
 
+function waitVideoFrame(v, timeoutMs = 1000) {
+  if (!v || v.readyState >= 2) return Promise.resolve();
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      v.removeEventListener("loadeddata", onLoaded);
+      resolve();
+    };
+    const onLoaded = () => finish();
+    const timer = setTimeout(finish, timeoutMs);
+    v.addEventListener("loadeddata", onLoaded, { once: true });
+  });
+}
+
 function unloadScrubVideo() {
   const v = $("#scrubVideo");
   if (!v) return;
@@ -2931,6 +2952,18 @@ async function buildFilmstrip(token, epoch, rec) {
   }
   if (!dur || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
   if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
+  // Prefer the all-intra scrub proxy: seeks on the original file can be slow
+  // or land on distant keyframes, which leaves the strip incomplete. Wait
+  // briefly for it to become ready before falling back to the original.
+  if (!state.proxy.ready) {
+    const deadline = Date.now() + 8000;
+    while (!state.proxy.ready && Date.now() < deadline) {
+      if (token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+      if ($("#recordingPlayer").paused === false || state.scrubbing) return;
+      await new Promise((r) => setTimeout(r, 400));
+    }
+  }
+  if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
   const count = FILMSTRIP_FRAMES;
   const canvas = document.createElement("canvas");
   canvas.width = 160 * count;
@@ -2958,6 +2991,8 @@ async function buildFilmstrip(token, epoch, rec) {
       await queueSeek(v, (dur * i) / (count - 1));
       if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
       if (!$("#recordingPlayer").paused || state.scrubbing || !playerSeekIdle()) return;
+      await waitVideoFrame(v);
+      if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
       drawFrame(ctx, v, i * 160, 0, 160, 90);
     }
     if (failed || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
