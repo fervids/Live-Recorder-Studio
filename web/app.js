@@ -540,6 +540,8 @@ function go(page) {
     // Hidden <video autoplay> tiles must not linger and keep streaming after
     // an SSE update rebuilds the strip on another page.
     gridSignature = "";
+    stripSig = "";
+    stripOrderSig = "";
     const strip = $("#strip");
     if (strip) { strip.innerHTML = ""; strip.classList.remove("grid-mode"); }
   } else if (state.view === "hero") {
@@ -884,15 +886,24 @@ function renderHero() {
   btn.title = !acc.live && !recording ? "Account is offline — check live first" : "";
   btn.classList.toggle("recording", recording);
   btn.classList.toggle("busy", busy);
-  btn.innerHTML = busy
+  // Job ticks call renderHero several times a second. Replacing innerHTML
+  // recreates the button's children on every tick and can swallow a click.
+  const btnHtml = busy
     ? `<span class="rec-dot"></span> ${status === "stopping" ? "Stopping…" : "Converting…"}`
     : recording
       ? '<span class="rec-dot"></span> Stop recording'
       : '<span class="rec-dot"></span> Start recording';
+  if (btn.innerHTML !== btnHtml) btn.innerHTML = btnHtml;
 }
 
 /* ------------------------------------------------------------------ strip */
 let gridSignature = "";
+// The hero-view strip is decorative (no players), so it only needs a DOM
+// rebuild when live membership changes. SSE job/account ticks must not recreate
+// its tiles — reloading the cover <img>s makes the strip flicker and lets a
+// click land on a node that is about to be replaced.
+let stripSig = "";
+let stripOrderSig = "";
 
 function setView(view) {
   state.view = view;
@@ -917,6 +928,8 @@ function setView(view) {
     }
   }
   gridSignature = "";
+  stripSig = "";   // hero tiles and grid tiles are different DOM; force a rebuild
+  stripOrderSig = "";
   renderStrip();
   if (view === "grid") {
     applyGridLayout();
@@ -1017,6 +1030,28 @@ function renderStrip() {
   // hero feed), so it stays at the old decorative display cap of 9.
   const live = allLive.slice(0, 9);
 
+  const sig = live.length
+    ? live.map((a) => userKey(a.username)).sort().join("|")
+    : (state.accounts.length ? "empty:offline" : "empty:no-accounts");
+  const orderSig = live.map((a) => userKey(a.username)).join("|");
+  const hasStrip = strip.querySelector(".tile:not(.video), .strip-empty");
+  if (sig === stripSig && hasStrip) {
+    // Membership is unchanged: a job tick or a viewer-count broadcast only
+    // needs the cheap fields refreshed. Keep the existing nodes so the cover
+    // images don't reload and an in-flight tile click isn't torn down.
+    if (orderSig !== stripOrderSig) {
+      live.forEach((acc) => {
+        const el = strip.querySelector(`.tile[data-user="${CSS.escape(acc.username)}"]:not(.video)`);
+        if (el) strip.appendChild(el);  // move only — no node recreation
+      });
+      stripOrderSig = orderSig;
+    }
+    updateStripMeta(live);
+    return;
+  }
+  stripSig = sig;
+  stripOrderSig = orderSig;
+
   destroyGridPlayers();
   strip.innerHTML = "";
   if (!state.accounts.length) {
@@ -1031,6 +1066,7 @@ function renderStrip() {
   live.forEach((acc) => {
     const el = document.createElement("div");
     el.className = "tile" + (state.hero?.username === acc.username ? " active" : "");
+    el.dataset.user = acc.username;
     el.setAttribute("role", "button");
     el.tabIndex = 0;
     el.setAttribute("aria-label", `Play @${acc.username} live`);
@@ -1050,6 +1086,24 @@ function renderStrip() {
       </div>`;
     el.addEventListener("click", () => playHero(acc, 0));
     strip.appendChild(el);
+  });
+}
+
+// Refresh viewer counts, the selected tile and the recording dot without
+// destroying the tiles. Called on every SSE tick; the cover <img> stays put.
+function updateStripMeta(live) {
+  const strip = $("#strip");
+  if (!strip) return;
+  live.forEach((acc) => {
+    const el = strip.querySelector(`.tile[data-user="${CSS.escape(acc.username)}"]:not(.video)`);
+    if (!el) return;
+    const meta = el.querySelector(".tile-meta");
+    if (meta) meta.textContent = `${fmtNum(acc.viewers)} watching`;
+    el.classList.toggle("active", state.hero?.username === acc.username);
+    const rec = el.querySelector(".tile-rec");
+    if (isRecording(acc)) {
+      if (!rec) el.insertAdjacentHTML("beforeend", '<span class="tile-rec"></span>');
+    } else if (rec) rec.remove();
   });
 }
 
