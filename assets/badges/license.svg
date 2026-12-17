@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="137" height="32" viewBox="0 0 137 32" role="img" aria-label="LICENSE MIT">
-  <rect x="0.5" y="0.5" width="136" height="31" rx="15.5" fill="#131720" stroke="#262D38"/>
-  <g transform="translate(13 9)" fill="none" stroke="#58A6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.4 1.8h4.6l2.6 2.6v7.8H3.4Z"/><path d="M8 1.8v2.6h2.6M5.6 7h2.8M5.6 9.4h2.8"/></g>
-  <text x="34" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.6" fill="#8B949E" textLength="56" lengthAdjust="spacingAndGlyphs">LICENSE</text>
-  <text x="100" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.3" fill="#58A6FF" textLength="24" lengthAdjust="spacingAndGlyphs">MIT</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="132" height="32" viewBox="0 0 132 32" role="img" aria-label="LICENSE MIT">
+  <rect x="0.5" y="0.5" width="131" height="31" rx="15.5" fill="#161B22" stroke="#30363D"/>
+  <g transform="translate(12 9)" fill="none" stroke="#6CB6FF" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3.2 1.8h4.8l2.8 2.8v7.6H3.2Z"/><path d="M8 1.8v2.8h2.8M5.4 7.4h3.2M5.4 9.8h3.2"/></g>
+  <text x="34" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.1" fill="#8B949E">LICENSE</text>
+  <text x="96.6" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="650" letter-spacing="0.2" fill="#E6EDF3">MIT</text>
 </svg>

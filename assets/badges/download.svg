@@ -1,13 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="257" height="40" viewBox="0 0 257 40" role="img" aria-label="Download for Windows">
+<svg xmlns="http://www.w3.org/2000/svg" width="249" height="40" viewBox="0 0 249 40" role="img" aria-label="Download for Windows">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#34B34B"/>
-      <stop offset="1" stop-color="#1F883D"/>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
     </linearGradient>
   </defs>
-  <rect x="0.5" y="0.5" width="256" height="39" rx="19.5" fill="url(#g)" stroke="#1B7A38"/>
+  <rect x="0.5" y="0.5" width="248" height="39" rx="19.5" fill="#238636" stroke="#1A7F37"/>
+  <rect x="1" y="1" width="247" height="19" rx="19" fill="url(#sheen)"/>
   <g transform="translate(18 13)" fill="none" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M7 1.8v7.4M4.2 6.4 7 9.2l2.8-2.8M2.4 12.2h9.2"/>
+    <path d="M7 1.6v7.6M4.2 6.6 7 9.4l2.8-2.8M2.4 12.2h9.2"/>
   </g>
-  <text x="43" y="20.5" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="700" letter-spacing="1.8" fill="#FFFFFF" textLength="196" lengthAdjust="spacingAndGlyphs">DOWNLOAD FOR WINDOWS</text>
+  <text x="44" y="20.5" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12.5" font-weight="650" letter-spacing="0.8" fill="#FFFFFF">DOWNLOAD FOR WINDOWS</text>
 </svg>

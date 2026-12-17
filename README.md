@@ -9,15 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="153" height="32" alt="Latest release v8.2.4"></a>
-  <a href="LICENSE"><img src="assets/badges/license.svg" width="137" height="32" alt="MIT license"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="149" height="32" alt="Latest release v8.2.4"></a>
+  <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
   <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
-  <img src="assets/badges/go.svg" width="111" height="32" alt="Go 1.27+">
-  <a href="https://github.com/egoist/mygo"><img src="assets/badges/mygo.svg" width="165" height="32" alt="Built with MyGo"></a>
+  <img src="assets/badges/go.svg" width="110" height="32" alt="Go 1.27+">
+  <a href="https://github.com/egoist/mygo"><img src="assets/badges/mygo.svg" width="164" height="32" alt="Built with MyGo"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/download.svg" width="257" height="40" alt="Download for Windows"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/download.svg" width="249" height="40" alt="Download for Windows"></a>
 </p>
 
 <p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="960"></p>

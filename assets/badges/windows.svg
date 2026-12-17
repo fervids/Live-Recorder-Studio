@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="157" height="32" viewBox="0 0 157 32" role="img" aria-label="WINDOWS 10 / 11">
-  <rect x="0.5" y="0.5" width="156" height="31" rx="15.5" fill="#131720" stroke="#262D38"/>
-  <g transform="translate(13 9)" fill="none" stroke="#79B8FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.2" width="4.4" height="4.4" fill="#79B8FF" stroke="none"/><rect x="7.4" y="2.2" width="4.4" height="4.4" fill="#79B8FF" stroke="none"/><rect x="2.2" y="7.4" width="4.4" height="4.4" fill="#79B8FF" stroke="none"/><rect x="7.4" y="7.4" width="4.4" height="4.4" fill="#79B8FF" stroke="none"/></g>
-  <text x="34" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.6" fill="#8B949E" textLength="58" lengthAdjust="spacingAndGlyphs">WINDOWS</text>
-  <text x="102" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.3" fill="#79B8FF" textLength="42" lengthAdjust="spacingAndGlyphs">10 / 11</text>
+  <rect x="0.5" y="0.5" width="156" height="31" rx="15.5" fill="#161B22" stroke="#30363D"/>
+  <g transform="translate(12 9)" fill="none" stroke="#8AB4F8" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.2" y="2.2" width="4.2" height="4.2" rx="0.7" fill="#8AB4F8" stroke="none"/><rect x="7.6" y="2.2" width="4.2" height="4.2" rx="0.7" fill="#8AB4F8" stroke="none"/><rect x="2.2" y="7.6" width="4.2" height="4.2" rx="0.7" fill="#8AB4F8" stroke="none"/><rect x="7.6" y="7.6" width="4.2" height="4.2" rx="0.7" fill="#8AB4F8" stroke="none"/></g>
+  <text x="34" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.1" fill="#8B949E">WINDOWS</text>
+  <text x="104.2" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="650" letter-spacing="0.2" fill="#E6EDF3">10 / 11</text>
 </svg>

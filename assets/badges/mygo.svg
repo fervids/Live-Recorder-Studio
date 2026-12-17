@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="165" height="32" viewBox="0 0 165 32" role="img" aria-label="BUILT WITH MYGO">
-  <rect x="0.5" y="0.5" width="164" height="31" rx="15.5" fill="#131720" stroke="#262D38"/>
-  <g transform="translate(13 9)" fill="none" stroke="#A371F7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2.2 12.6 5 7 7.8 1.4 5Z"/><path d="m1.8 8.4 5.2 2.6 5.2-2.6"/></g>
-  <text x="34" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.6" fill="#8B949E" textLength="76" lengthAdjust="spacingAndGlyphs">BUILT WITH</text>
-  <text x="120" y="16" dominant-baseline="central" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" letter-spacing="0.3" fill="#A371F7" textLength="32" lengthAdjust="spacingAndGlyphs">MYGO</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="32" viewBox="0 0 164 32" role="img" aria-label="BUILT WITH MYGO">
+  <rect x="0.5" y="0.5" width="163" height="31" rx="15.5" fill="#161B22" stroke="#30363D"/>
+  <g transform="translate(12 9)" fill="none" stroke="#B692F6" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2.2 12.6 5 7 7.8 1.4 5Z"/><path d="m1.8 8.4 5.2 2.6 5.2-2.6"/></g>
+  <text x="34" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.1" fill="#8B949E">BUILT WITH</text>
+  <text x="112.5" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="650" letter-spacing="0.2" fill="#E6EDF3">MYGO</text>
 </svg>
