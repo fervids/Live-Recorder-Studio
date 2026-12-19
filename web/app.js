@@ -4616,6 +4616,13 @@ function applyDefaultPlatform(id, opts = {}) {
   if (sw) {
     const lbl = $("#platformSwitchLabel");
     if (lbl) lbl.textContent = platformShort(pid);
+    // The glyph must track the default too: the button previously kept a
+    // static TikTok SVG while the label said X/Kick.
+    const glyph = $("#platformSwitchGlyph");
+    if (glyph) {
+      glyph.textContent = platformGlyph(pid);
+      glyph.dataset.platform = pid;
+    }
     sw.setAttribute("aria-label", `Default platform: ${label}. Choose platform`);
   }
   if (opts.forceFilter || (state.accountFilter !== "all" && state.accountFilter !== pid)) {
