@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v8.2.5"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v8.2.6"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
   <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
   <img src="assets/badges/go.svg" width="110" height="32" alt="Go 1.27+">
@@ -107,7 +107,7 @@ Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy 
 
 ## Releases
 
-**v8.2.5** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
+**v8.2.6** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
 
 ## Help and contributing
 

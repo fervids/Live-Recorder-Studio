@@ -322,21 +322,18 @@ func isUsableStreamURL(raw string) bool {
 	if strings.HasPrefix(lowered, "rtmp://") || strings.HasPrefix(lowered, "rtmps://") {
 		return false
 	}
-	pathPart := lowered
-	if i := strings.Index(pathPart, "?"); i >= 0 {
-		pathPart = pathPart[:i]
-	}
-	if i := strings.Index(pathPart, "#"); i >= 0 {
-		pathPart = pathPart[:i]
-	}
-	return !strings.HasSuffix(pathPart, ".m3u8")
+	// HLS playlists are valid capture inputs (Kick and other IVS-backed
+	// platforms serve .m3u8), so they stay in the usable set. Only RTMP is
+	// excluded here, as before.
+	return true
 }
 
 func usableFromStreams(streams []tiktok.Stream) []string {
 	urls := []string{}
 	seen := map[string]bool{}
 	for _, s := range streams {
-		if s.Format != "" && !strings.EqualFold(strings.TrimSpace(s.Format), "flv") {
+		format := strings.ToLower(strings.TrimSpace(s.Format))
+		if format != "" && format != "flv" && format != "hls" && format != "m3u8" {
 			continue
 		}
 		if !isUsableStreamURL(s.URL) || seen[s.URL] {
@@ -608,7 +605,7 @@ func (j *Job) runOnce() error {
 	}
 	j.emit("log", fmt.Sprintf("Recording @%s → %s (1/%d streams)", user, filepath.Base(output), len(liveURLs)))
 
-	err = j.recordStream(api, user, roomID, liveURLs, output)
+	err = j.recordURLs(ctx, api, user, roomID, liveURLs, output)
 	if errors.Is(err, errFatalHandled) {
 		return err
 	}
@@ -634,9 +631,30 @@ func (j *Job) runOnce() error {
 			return berr
 		}
 		j.setStats(func(s *Stats) { s.OutputFile = output2 })
-		return j.recordStream(api, user, roomID, fresh, output2)
+		return j.recordURLs(ctx, api, user, roomID, fresh, output2)
 	}
 	return err
+}
+
+// recordURLs picks the capture path for the chosen stream. HLS playlists
+// (.m3u8) go to ffmpeg directly; FLV candidates keep the byte-level recorder
+// with its reconnect and repair logic.
+func (j *Job) recordURLs(ctx context.Context, api API, user, roomID string, liveURLs []string, output string) error {
+	if len(liveURLs) == 0 {
+		return &tiktok.LiveNotFoundError{Msg: "Unable to retrieve live stream URL."}
+	}
+	if isHLSURL(liveURLs[0]) {
+		return j.recordHLS(ctx, liveURLs[0], output)
+	}
+	return j.recordStream(api, user, roomID, liveURLs, output)
+}
+
+func isHLSURL(raw string) bool {
+	lowered := strings.ToLower(raw)
+	if i := strings.IndexAny(lowered, "?#"); i >= 0 {
+		lowered = lowered[:i]
+	}
+	return strings.HasSuffix(lowered, ".m3u8") || strings.HasSuffix(lowered, ".m3u")
 }
 
 func (j *Job) makeAPI(proxy string) API {
