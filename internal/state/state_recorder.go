@@ -23,10 +23,11 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
-	"github.com/fervids/Live-Recorder-Studio/internal/platform"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
+	"github.com/fervids/Live-Recorder-Studio/internal/platform"
+	xplatform "github.com/fervids/Live-Recorder-Studio/internal/platforms/x"
 	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/telemetry"
@@ -325,7 +326,7 @@ func (s *State) avatarPlainClient(proxy string) *httpclient.Client {
 
 const avatarCacheMaxBytes = 256 * 1024
 
-func (s *State) downloadAvatarBytes(rawURL, proxy string) string {
+func (s *State) downloadAvatarBytes(rawURL, proxy, referer string) string {
 	client := s.avatarPlainClient(proxy)
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -334,7 +335,10 @@ func (s *State) downloadAvatarBytes(rawURL, proxy string) string {
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36")
 	req.Header.Set("Accept", "image/avif,image/webp,image/*,*/*;q=0.8")
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
-	req.Header.Set("Referer", "https://www.tiktok.com/")
+	if referer == "" {
+		referer = "https://www.tiktok.com/"
+	}
+	req.Header.Set("Referer", referer)
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	resp, err := client.Plain().Do(req.WithContext(ctx))
@@ -811,8 +815,9 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 			// Download outside the lock would be ideal; Python downloads
 			// before taking the lock too (it holds acc ref but releases
 			// STATE.lock during I/O). We mirror by unlocking around it:
+			avatarReferer := refererFor(accNow.Platform)
 			s.mu.Unlock()
-			fetchAvatarBlob = s.downloadAvatarBytes(info.AvatarURL, proxy)
+			fetchAvatarBlob = s.downloadAvatarBytes(info.AvatarURL, proxy, avatarReferer)
 			s.mu.Lock()
 			accNow = s.accounts[key]
 			if accNow == nil || accNow != accRef {
@@ -1200,7 +1205,7 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		PrefetchedStreams: prefetched,
 		PrefetchedAt:      prefetchedAt,
 		NewAPI: func(proxyOverride string) recorder.API {
-			return tiktok.NewAPI(tiktok.Options{
+			api := tiktok.NewAPI(tiktok.Options{
 				Proxy:           proxyOverride,
 				Cookies:         cookies,
 				DeviceID:        deviceID,
@@ -1209,6 +1214,14 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 				Pacer:           pacer,
 				DefaultTimeoutS: timeout,
 			})
+			if acc.Platform == "x" {
+				id := acc.RoomID
+				if id == "" {
+					id = strings.TrimPrefix(acc.Username, "x_")
+				}
+				return xplatform.NewRecorderAPI(api, id, proxyOverride, timeout)
+			}
+			return api
 		},
 	})
 	job.OnEvent = func(kind string, payload map[string]any) {

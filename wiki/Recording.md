@@ -4,6 +4,8 @@
 
 From Studio: preview a live, then hit **Record**. The Activity page shows what's going on. Hit **Stop** when done. The file is converted to MP4, gets a thumbnail, and appears under Recordings.
 
+X (Twitter) broadcasts work the same way. Paste `https://x.com/i/broadcasts/<id>` and choose **Record this broadcast** in the chooser; the app resolves the public HLS playback URL and captures it through the same MP4 pipeline. X needs no cookies. Liveness comes from the broadcast state, so an ended broadcast is offered as a clearly labelled replay rather than a live stream. Signed playback URLs are refreshed before recording and on reconnect.
+
 ## Auto-record
 
 - **Auto-record** master switch in Settings records live accounts whose per-account toggle is also on.

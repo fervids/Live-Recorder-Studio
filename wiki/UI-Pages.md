@@ -18,9 +18,21 @@ Preview, quality, audio, record/stop, live strip, multiview grid. The hero playe
 
 Add/remove creators, live status, last checked, notes, tags, priority, cookie profile, per-account auto-record. Account avatars are cached on disk so the panel renders without waiting for each image.
 
+## Choosing a platform
+
+The header has a platform switcher showing the current default. It drives the add-box placeholder and the Accounts filters; changing it never removes existing accounts. Accounts also carry a small platform badge when they are not on the default platform.
+
+Pasting an X (Twitter) broadcast link (`https://x.com/i/broadcasts/<id>`) or a bare broadcast ID shows an inline "X broadcast detected" hint. Pressing Enter opens a decision sheet that checks the broadcast first, then offers three outcomes:
+
+- **Record this broadcast** — adds the account, checks it, starts recording and opens the player.
+- **Switch platform** — picks a new default from the registered platforms, then focuses the add box.
+- **Back to TikTok** — restores TikTok as the default and focuses the add box.
+
+The sheet also offers "Preview without adding" (streamed through the app's local HLS proxy, no account created), a Retry state on failure, and a "Don't ask again for X links" checkbox. It is keyboard navigable (arrows, Enter, Escape) and works with both Glass and Mica window materials.
+
 ## Cookies
 
-One-click cookie helper and profiles. Cookie names and values never leave the machine.
+One-click cookie helper and profiles. Cookie names and values never leave the machine. X broadcasts use public playback URLs and need no cookies.
 
 ## Recordings
 

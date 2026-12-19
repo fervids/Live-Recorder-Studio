@@ -79,6 +79,14 @@
         <span class="topbar-sub" id="pageSub">Live preview and multi-account recording</span>
       </div>
       <div class="topbar-right">
+        <div class="platform-switch-wrap">
+          <button class="platform-switch" id="platformSwitch" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Default platform: TikTok. Choose platform">
+            <svg class="ps-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="17" r="4"/><rect x="11.5" y="3" width="2.6" height="14" rx="1"/><path d="M14 3h2.4c.3 2.2 1.8 3.8 4.1 4.1v2.5c-1.5 0-2.9-.4-4.1-1.1v1.3H14z"/></svg>
+            <span class="ps-label" id="platformSwitchLabel">TikTok</span>
+            <svg class="ps-chev" viewBox="0 0 20 20" aria-hidden="true"><path d="m6 8 4 4 4-4"/></svg>
+          </button>
+          <div class="platform-menu card" id="platformMenu" role="menu" aria-label="Choose default platform" hidden></div>
+        </div>
         <div class="quick-add">
           <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.4"/><path d="m13 13 4 4"/></svg>
           <input id="quickAdd" aria-label="Add @username or live URL" placeholder="Add @username or live URL…" spellcheck="false" />
@@ -87,6 +95,11 @@
         <button class="btn btn-primary" id="addBtn">Add account</button>
         <div class="conn off" id="conn" role="status" aria-live="polite" aria-label="Connecting…" title="Connecting…">
           <span class="conn-dot"></span>
+        </div>
+        <div class="source-hint card" id="sourceHint" role="status" aria-live="polite" hidden>
+          <span class="sh-glyph" aria-hidden="true">𝕏</span>
+          <span class="sh-copy"><strong>X broadcast detected</strong><span class="muted" id="sourceHintSub">Review before adding</span></span>
+          <button class="btn btn-sm btn-primary" id="sourceReviewBtn" type="button">Review →</button>
         </div>
       </div>
     </header>
@@ -229,6 +242,7 @@
               <button class="btn btn-ghost btn-sm" id="checkAllBtn2">Check all</button>
             </div>
           </div>
+          <div class="platform-filters" id="platformFilters" role="group" aria-label="Filter accounts by platform"></div>
           <div class="accounts-head">
             <span></span><span>Account</span><span>Status</span><span>Viewers</span><span>Last checked</span><span>Details</span><span>Auto-record</span><span></span>
           </div>
@@ -492,6 +506,17 @@
               <label class="check"><input type="checkbox" id="setNotifyFinish" /> Notify when a recording is saved</label>
               <label class="check"><input type="checkbox" id="setNotifyError" /> Notify when a recording fails</label>
               <label class="check"><input type="checkbox" id="setNotifySound" /> Play a sound for live/failure alerts</label>
+              <label>Default platform
+                <select class="input" id="setDefaultPlatform">
+                  <option value="tiktok">TikTok</option>
+                  <option value="x">X (Twitter)</option>
+                  <option value="kick">Kick</option>
+                </select>
+              </label>
+              <label class="check" title="When a pasted link is detected as a different platform, show a chooser instead of adding immediately.">
+                <input type="checkbox" id="setPlatformChoiceAutoshow" />
+                Ask when a new platform is detected
+              </label>
               <label>Theme
                 <select class="input" id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
               </label>
@@ -824,6 +849,89 @@
       <button class="btn btn-ghost" id="cookieGateContinue">Continue without cookies</button>
     </div>
     <p class="cookie-gate-fine">Without cookies, some live streams may be unavailable.</p>
+  </div>
+</div>
+
+<!-- X broadcast decision sheet: shown when a pasted link is detected as an X
+     broadcast. Static markup so it is available before any API call resolves. -->
+<div class="modal" id="platformChoiceModal" role="dialog" aria-modal="true" aria-labelledby="platformChoiceTitle" aria-describedby="platformChoiceSub" aria-hidden="true">
+  <div class="modal-backdrop" data-close-choice></div>
+  <div class="card platform-choice-dialog">
+    <div class="pc-head">
+      <div class="pc-heading">
+        <span class="pc-x-glyph" aria-hidden="true">𝕏</span>
+        <div>
+          <h2 id="platformChoiceTitle">X broadcast detected</h2>
+          <p class="muted" id="platformChoiceSub">Choose what happens next</p>
+        </div>
+      </div>
+      <button class="icon-btn" id="platformChoiceClose" type="button" aria-label="Close">✕</button>
+    </div>
+
+    <div class="pc-preview card" id="pcPreview">
+      <div class="pc-thumb" id="pcThumb">
+        <span class="pc-thumb-skeleton" id="pcThumbSkeleton" aria-hidden="true"></span>
+        <span class="pc-thumb-fallback" id="pcThumbFallback" aria-hidden="true">𝕏</span>
+        <img id="pcThumbImg" alt="" referrerpolicy="no-referrer" hidden onerror="pcThumbError(this)" />
+      </div>
+      <div class="pc-preview-body">
+        <div class="pc-preview-badges">
+          <span class="status-chip live" id="pcLiveChip" hidden><span class="sdot"></span><span id="pcLiveText">Live now</span></span>
+          <span class="status-chip" id="pcStateChip" hidden></span>
+          <span class="muted" id="pcViewers"></span>
+        </div>
+        <strong class="pc-preview-title" id="pcTitle">Checking broadcast…</strong>
+        <span class="muted pc-preview-id" id="pcBroadcastId"></span>
+        <span class="pc-format">HLS · saved as MP4</span>
+        <div class="pc-preview-actions">
+          <button class="text-btn" id="pcPreviewNoAdd" type="button" disabled>Preview without adding</button>
+          <button class="text-btn" id="pcCopyLink" type="button">Copy link</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pc-error" id="pcError" hidden role="alert">
+      <span id="pcErrorText">Couldn't check this broadcast</span>
+      <button class="btn btn-ghost btn-sm" id="pcRetry" type="button">Retry</button>
+    </div>
+
+    <div class="pc-choices" id="pcChoices" role="radiogroup" aria-label="Choose what happens next">
+      <button class="platform-choice is-primary" id="pcChoiceRecord" type="button" role="radio" aria-checked="true" tabindex="0" data-choice="record">
+        <span class="pc-choice-icon" aria-hidden="true">⏺</span>
+        <span class="pc-choice-body">
+          <strong id="pcRecordLabel">Record this broadcast</strong>
+          <span id="pcRecordDesc">Add it to Studio, start recording now and open the player.</span>
+          <span class="pc-choice-note" id="pcRecordNote" hidden>This is a replay, not a live broadcast.</span>
+        </span>
+        <span class="pc-choice-meta" aria-hidden="true">↵</span>
+      </button>
+      <button class="platform-choice" id="pcChoiceSwitch" type="button" role="radio" aria-checked="false" tabindex="-1" data-choice="switch" aria-expanded="false" aria-controls="pcSwitchList">
+        <span class="pc-choice-icon" aria-hidden="true">⇄</span>
+        <span class="pc-choice-body">
+          <strong>Switch platform</strong>
+          <span>Choose a different platform as your default instead.</span>
+        </span>
+        <span class="pc-choice-meta" aria-hidden="true">›</span>
+      </button>
+      <div class="pc-switch-list card" id="pcSwitchList" hidden role="group" aria-label="Available platforms"></div>
+      <button class="platform-choice" id="pcChoiceBack" type="button" role="radio" aria-checked="false" tabindex="-1" data-choice="back">
+        <span class="pc-choice-icon" aria-hidden="true">↩</span>
+        <span class="pc-choice-body">
+          <strong>Back to TikTok</strong>
+          <span>Reset the default to TikTok. Your X accounts stay tracked.</span>
+        </span>
+        <span class="pc-choice-meta" aria-hidden="true">›</span>
+      </button>
+    </div>
+
+    <div class="pc-footer">
+      <label class="check"><input type="checkbox" id="pcDontAsk" /> Don't ask again for X links</label>
+      <div class="pc-footer-right">
+        <span class="muted pc-kbd-hint">↑↓ choose · ↵ confirm · Esc close</span>
+        <button class="btn btn-ghost" id="pcCancel" type="button">Cancel</button>
+      </div>
+    </div>
+    <p class="pc-fine muted">Record only streams you are allowed to record; respect the platform's terms.</p>
   </div>
 </div>
 

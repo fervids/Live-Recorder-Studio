@@ -39,6 +39,20 @@ const state = {
   // resolving tile aborts its controller and drops the token so the late
   // response (or AbortError) can no longer add the account or show a toast.
   addControllers: new Map(),
+  // X broadcast chooser + persistent platform switcher. Platforms come from
+  // GET /api/platforms; the transient preview is never an account.
+  platforms: [],
+  platformDefault: "tiktok",
+  accountFilter: "all",
+  sourceInfo: null,        // {raw, id} while the detected-source hint is shown
+  sourceHintTimer: 0,
+  choiceRaw: "",
+  choiceId: "",
+  choiceController: null,  // AbortController for /api/accounts/preview-source
+  choiceState: "idle",
+  choicePreview: null,     // read-only preview-source result (never an account)
+  choiceIndex: 0,
+  choiceBusy: false,
   recordingBusy: false,
   audioEnabled: false,
   audioVolume: 1,
@@ -1609,7 +1623,7 @@ function buildAccountRow(acc, idx) {
       <div class="acc-id">
         <div class="avatar">${avatarHtml(acc)}</div>
         <div class="acc-text">
-          <div class="acc-name">@${esc(acc.username)} ${cookieBadge(acc)}</div>
+          <div class="acc-name">@${esc(acc.username)} ${cookieBadge(acc)} ${platformChip(acc)}</div>
           <div class="acc-sub">${esc(acc.nickname || acc.title || (acc.room_id ? `room ${acc.room_id}` : "not checked yet"))}</div>
         </div>
       </div>
@@ -1770,11 +1784,23 @@ function renderAccountsHint() {
 
 function renderAccounts() {
   const list = $("#accountsList");
+  if (!list) return;
+  renderPlatformFilters();
   list.innerHTML = "";
-  $("#accountsEmpty").classList.toggle("on", !state.accounts.length);
+  const filter = state.accountFilter;
+  const visible = filter === "all"
+    ? state.accounts
+    : state.accounts.filter((a) => (a.platform || "tiktok") === filter);
+  const empty = $("#accountsEmpty");
+  empty.classList.toggle("on", !visible.length);
+  if (!visible.length && filter !== "all" && state.accounts.length) {
+    empty.innerHTML = "<strong>No accounts on this platform</strong><span>Choose “All” to see every account.</span>";
+  } else {
+    empty.innerHTML = "<strong>No accounts yet</strong><span>Add a @username above to start tracking.</span>";
+  }
   updateNavBadges();
   renderAccountsHint();
-  state.accounts.forEach((acc, idx) => list.appendChild(buildAccountRow(acc, idx)));
+  visible.forEach((acc, idx) => list.appendChild(buildAccountRow(acc, idx)));
 }
 
 // Job ticks (elapsed/bytes) tick the accounts payload without changing what a
@@ -1784,6 +1810,9 @@ function renderAccounts() {
 // while recording.
 function renderAccountsChanged(prev, next) {
   const list = $("#accountsList");
+  // A platform filter shows a subset: incremental index-based updates cannot
+  // reliably map a hidden/revealed row, so rebuild while filtered.
+  if (state.accountFilter !== "all") { renderAccounts(); return; }
   if (prev.length !== next.length || next.some((a, i) => a.username !== prev[i].username)) {
     renderAccounts();  // reorder/add/remove: in-place updates can no longer hold
     return;
@@ -4143,6 +4172,8 @@ function fillSettings() {
   $("#setTelemetry").checked = s.telemetry_enabled !== false;
   $("#setTheme").value = s.theme || "dark";
   document.body.dataset.theme = s.theme || "dark";
+  if ($("#setDefaultPlatform")) $("#setDefaultPlatform").value = s.default_platform || "tiktok";
+  if ($("#setPlatformChoiceAutoshow")) $("#setPlatformChoiceAutoshow").checked = s.platform_choice_autoshow !== false;
   const windowMaterial = materialFromSettings(s);
   $("#setWindowMaterial").value = windowMaterial;
   applyWindowMaterial(windowMaterial);
@@ -4228,6 +4259,9 @@ async function saveSettings(savedMessage = "Settings saved") {
     theme: $("#setTheme").value === "light" ? "light" : "dark",
     window_material: $("#setWindowMaterial").value,
     liquid_glass: $("#setWindowMaterial").value === "liquid_glass",
+    default_platform: ($("#setDefaultPlatform")?.value || "tiktok"),
+    platform_choice_autoshow: $("#setPlatformChoiceAutoshow")
+      ? $("#setPlatformChoiceAutoshow").checked : true,
   };
   // Safety net: never leave the button wedged on "Saving…" if a request hangs.
   const guard = setTimeout(() => {
@@ -4252,6 +4286,15 @@ async function saveSettings(savedMessage = "Settings saved") {
     if (token !== saveSettingsSeq) return;
     state.settings = res.settings;
     document.body.dataset.theme = state.settings.theme || "dark";
+    applyDefaultPlatform(state.settings.default_platform || "tiktok");
+    // Keep the dedicated endpoint in sync with the settings save so the
+    // topbar chooser and the settings select never disagree after a save.
+    try {
+      await api("/api/platforms/default", {
+        method: "POST",
+        body: JSON.stringify({ id: state.settings.default_platform || "tiktok" }),
+      });
+    } catch (_) {}
     fillSettings();  // show canonical (clamped) server-accepted values
     renderAccounts();
     $("#settingsDirty").textContent = "";
@@ -4494,6 +4537,7 @@ async function bootstrap() {
     }
     fillSettings();
     renderAll();
+    loadPlatforms();  // feed the switcher, filters and settings select
     renderLogs();
     loadCookieProfiles();  // keep the nav badge accurate before the page is visited
     // A user who already chose "continue without cookies" (or set one up)
@@ -4515,6 +4559,604 @@ async function bootstrap() {
   }
 }
 
+/* -------------------------------------------- platform chooser / switcher */
+// The platform list is always driven by GET /api/platforms. The small fallback
+// map below is only used for labels/icons when that call has not succeeded (or
+// failed), so the app never loses the ability to add an account.
+const PLATFORM_FALLBACK = {
+  tiktok: { display_name: "TikTok", short: "TikTok" },
+  x: { display_name: "X (Twitter)", short: "X" },
+  kick: { display_name: "Kick", short: "Kick" },
+};
+let platformsLoaded = false;
+let platformMenuSig = "";
+let platformFiltersSig = "";
+
+function platformById(id) {
+  return state.platforms.find((p) => p && p.id === id) || null;
+}
+function platformLabel(id) {
+  const p = platformById(id);
+  return (p && p.display_name) || (PLATFORM_FALLBACK[id] && PLATFORM_FALLBACK[id].display_name) || String(id || "Unknown");
+}
+function platformShort(id) {
+  if (id === "x") return "X";
+  return (PLATFORM_FALLBACK[id] && PLATFORM_FALLBACK[id].short) || platformLabel(id).split(" ")[0];
+}
+function platformPlaceholder(id) {
+  if (id === "x") return "Paste an X broadcast link…";
+  if (id === "kick") return "Paste a Kick channel URL…";
+  return "Add @username or live URL…";
+}
+function platformGlyph(id) {
+  return id === "x" ? "𝕏" : id === "kick" ? "▶" : "♪";
+}
+
+// Accept x.com|twitter.com/i/broadcasts/<id> (with optional protocol/host
+// prefix and query/fragment) and bare broadcast IDs. "@handle" never matches.
+function detectXInput(raw) {
+  const value = String(raw || "").trim();
+  const m = /^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x|twitter)\.com\/i\/broadcasts\/([A-Za-z0-9_-]{8,32})(?:\/?[?#].*)?$/i.exec(value);
+  if (m) return { raw: value, id: m[1] };
+  if (/^[12][A-Za-z0-9]{10,20}$/.test(value)) return { raw: value, id: value };
+  return null;
+}
+
+function applyDefaultPlatform(id, opts = {}) {
+  const pid = PLATFORM_FALLBACK[id] ? id : "tiktok";
+  const label = platformLabel(pid);
+  state.settings.default_platform = pid;
+  state.platformDefault = pid;
+  const input = $("#quickAdd");
+  if (input) {
+    input.placeholder = platformPlaceholder(pid);
+    input.setAttribute("aria-label", `Add ${label} account or live URL`);
+  }
+  const sw = $("#platformSwitch");
+  if (sw) {
+    const lbl = $("#platformSwitchLabel");
+    if (lbl) lbl.textContent = platformShort(pid);
+    sw.setAttribute("aria-label", `Default platform: ${label}. Choose platform`);
+  }
+  if (opts.forceFilter || (state.accountFilter !== "all" && state.accountFilter !== pid)) {
+    state.accountFilter = pid;
+  }
+  renderPlatformMenu();
+  renderPlatformFilters();
+  if (state.page === "accounts") renderAccounts();
+  const sel = $("#setDefaultPlatform");
+  if (sel) sel.value = pid;
+  if (opts.toastMsg) toast(opts.toastMsg, "success");
+}
+
+async function setDefaultPlatform(id, message = "Default platform updated") {
+  try {
+    const res = await api("/api/platforms/default", { method: "POST", body: JSON.stringify({ id }) });
+    applyDefaultPlatform(res?.platform || id, { toastMsg: message, forceFilter: true });
+  } catch (e) {
+    toast(e.message, "error");
+  }
+}
+
+function refreshSettingsPlatformOptions() {
+  const sel = $("#setDefaultPlatform");
+  if (!sel) return;
+  const current = state.settings.default_platform || "tiktok";
+  if (state.platforms.length) {
+    sel.innerHTML = state.platforms
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.display_name || p.id)}</option>`)
+      .join("");
+  }
+  if (Array.from(sel.options).some((o) => o.value === current)) sel.value = current;
+  else if (sel.options.length) sel.value = sel.options[0].value;
+}
+
+async function loadPlatforms() {
+  try {
+    const list = await api("/api/platforms");
+    state.platforms = Array.isArray(list) ? list.filter((p) => p && p.id) : [];
+    platformsLoaded = state.platforms.length > 0;
+  } catch (_) {
+    state.platforms = [];
+    platformsLoaded = false;
+  }
+  // When the endpoint is unavailable, hide the chooser UI rather than show a
+  // dead control. Plain add still works against /api/accounts.
+  const swWrap = $("#platformSwitch")?.closest(".platform-switch-wrap");
+  if (swWrap) swWrap.hidden = !platformsLoaded;
+  const switchChoice = $("#pcChoiceSwitch");
+  if (switchChoice) switchChoice.classList.toggle("is-disabled", !platformsLoaded);
+  const switchList = $("#pcSwitchList");
+  if (switchList) delete switchList.dataset.ready;
+  platformMenuSig = "";
+  platformFiltersSig = "";
+  renderPlatformMenu();
+  renderPlatformFilters();
+  refreshSettingsPlatformOptions();
+  applyDefaultPlatform(state.settings.default_platform || "tiktok");
+}
+
+function renderPlatformMenu() {
+  const menu = $("#platformMenu");
+  if (!menu) return;
+  const sig = state.platforms.map((p) => `${p.id}:${Number(p.account_count || 0)}`).join("|") + "#" + state.platformDefault;
+  if (sig === platformMenuSig) return;
+  platformMenuSig = sig;
+  menu.innerHTML = state.platforms.map((p) => {
+    const checked = p.id === state.platformDefault;
+    const count = Number(p.account_count || 0);
+    return `<button type="button" class="pm-item" role="menuitemradio" aria-checked="${checked}" data-platform="${esc(p.id)}">
+      <span class="pm-glyph" aria-hidden="true">${platformGlyph(p.id)}</span>
+      <span class="pm-copy"><strong>${esc(p.display_name || p.id)}</strong><small>${esc(p.description || "")}</small></span>
+      <span class="pm-meta">${count} account${count === 1 ? "" : "s"}</span>
+      <span class="pm-check" aria-hidden="true">${checked ? "✓" : ""}</span>
+    </button>`;
+  }).join("");
+}
+
+function togglePlatformMenu(force) {
+  const btn = $("#platformSwitch");
+  const menu = $("#platformMenu");
+  if (!btn || !menu || menu.hidden && force === false) return;
+  const open = typeof force === "boolean" ? force : menu.hidden;
+  menu.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+  if (open) {
+    renderPlatformMenu();
+    menu.querySelector('[aria-checked="true"]')?.focus();
+  }
+}
+
+function renderPlatformFilters() {
+  const host = $("#platformFilters");
+  if (!host) return;
+  const ids = state.platforms.map((p) => p.id);
+  state.accounts.forEach((a) => { if (a.platform && !ids.includes(a.platform)) ids.push(a.platform); });
+  const order = ["tiktok", "x", "kick"].filter((id) => ids.includes(id));
+  ids.filter((id) => !order.includes(id)).forEach((id) => order.push(id));
+  const sig = order.join("|") + "#" + state.accountFilter;
+  if (sig === platformFiltersSig) return;
+  platformFiltersSig = sig;
+  const chips = [{ id: "all", label: "All" }].concat(order.map((id) => ({ id, label: platformLabel(id) })));
+  host.innerHTML = chips.map((c) => {
+    const active = state.accountFilter === c.id;
+    return `<button type="button" class="seg-btn ${active ? "active" : ""}" data-filter="${esc(c.id)}" aria-pressed="${active}">${esc(c.label)}</button>`;
+  }).join("");
+}
+
+// Hide the chip for the default TikTok platform — every legacy account is
+// TikTok, so showing it on each row is just noise.
+function platformChip(acc) {
+  const id = acc?.platform || "tiktok";
+  if (id === "tiktok") return "";
+  return `<span class="platform-chip ${esc(id)}" title="${esc(platformLabel(id))} account">${esc(platformShort(id))}</span>`;
+}
+
+/* --------------------------- detected-source hint ------------------------ */
+function showSourceHint(info) {
+  state.sourceInfo = info;
+  const hint = $("#sourceHint");
+  if (!hint) return;
+  const sub = $("#sourceHintSub");
+  if (sub) sub.textContent = info?.id ? `Broadcast ${info.id}` : "Review before adding";
+  hint.hidden = false;
+}
+function hideSourceHint() {
+  state.sourceInfo = null;
+  const hint = $("#sourceHint");
+  if (hint) hint.hidden = true;
+}
+function scheduleSourceDetection() {
+  clearTimeout(state.sourceHintTimer);
+  state.sourceHintTimer = setTimeout(() => {
+    const info = detectXInput($("#quickAdd")?.value);
+    if (info) showSourceHint(info);
+    else hideSourceHint();
+  }, 200);
+}
+
+/* ----------------------------- decision sheet ---------------------------- */
+function setChoiceTabStops() {
+  $$("#pcChoices > .platform-choice").forEach((c, i) => {
+    const active = i === state.choiceIndex;
+    c.tabIndex = active ? 0 : -1;
+    c.setAttribute("aria-checked", String(active));
+    c.dataset.selected = String(active);
+  });
+}
+
+function openPlatformChoice(info) {
+  if (!info) return;
+  const modal = $("#platformChoiceModal");
+  if (!modal) return;  // graceful degradation: sheet markup missing → plain add
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  setModalInert(true);
+  state.choiceRaw = info.raw;
+  state.choiceId = info.id || "";
+  state.choicePreview = null;
+  state.choiceIndex = 0;
+  setChoiceTabStops();
+  setPlatformChoiceState("resolving");
+  const list = $("#pcSwitchList");
+  if (list) { list.hidden = true; delete list.dataset.ready; }
+  $("#pcChoiceSwitch")?.setAttribute("aria-expanded", "false");
+  $("#platformChoiceClose")?.focus();
+  resolveChoiceSource(info);
+}
+
+function cancelChoiceResolution() {
+  const controller = state.choiceController;
+  state.choiceController = null;
+  if (!controller) return;
+  try { controller.abort(); } catch (_) {}
+  if (controller.cancelToken) {
+    // Best-effort cancellation for slow resolutions, mirroring quick-add.
+    api("/api/accounts/preview-source-cancel", {
+      method: "POST",
+      body: JSON.stringify({ cancel_token: controller.cancelToken }),
+    }).catch(() => {});
+  }
+}
+
+function closePlatformChoice() {
+  const modal = $("#platformChoiceModal");
+  if (!modal || !modal.classList.contains("open")) return;
+  cancelChoiceResolution();
+  modal.classList.remove("open");
+  modal.setAttribute("aria-hidden", "true");
+  setModalInert(false);
+  state.choiceState = "idle";
+  hideSourceHint();
+  const input = $("#quickAdd");
+  if (input) setTimeout(() => { try { input.focus(); } catch (_) {} }, 0);
+}
+
+function pcThumbError(img) {
+  img.hidden = true;
+  const fallback = $("#pcThumbFallback");
+  if (fallback) fallback.hidden = false;
+}
+
+function setPlatformChoiceState(kind, errorMsg = "") {
+  state.choiceState = kind;
+  const preview = state.choicePreview || {};
+  const resolving = kind === "resolving";
+  const errored = kind === "error";
+  const ended = kind === "ended";
+  const upcoming = ended && String(preview.state || "").toUpperCase() === "NOT_STARTED";
+
+  // Thumbnail: skeleton → remote image → "X" gradient fallback.
+  const img = $("#pcThumbImg"), fallback = $("#pcThumbFallback"), skeleton = $("#pcThumbSkeleton");
+  if (resolving) {
+    if (skeleton) skeleton.hidden = false;
+    if (fallback) fallback.hidden = true;
+    if (img) img.hidden = true;
+  } else if (preview.thumbnail && !errored) {
+    if (skeleton) skeleton.hidden = true;
+    if (fallback) fallback.hidden = true;
+    if (img) {
+      img.hidden = false;
+      if (img.getAttribute("src") !== preview.thumbnail) img.src = preview.thumbnail;
+    }
+  } else {
+    if (skeleton) skeleton.hidden = true;
+    if (fallback) fallback.hidden = false;
+    if (img) img.hidden = true;
+  }
+
+  const liveChip = $("#pcLiveChip"), stateChip = $("#pcStateChip"), viewers = $("#pcViewers");
+  if (liveChip) liveChip.hidden = kind !== "live";
+  if (kind === "live") $("#pcLiveText").textContent = "Live now";
+  if (stateChip) {
+    stateChip.hidden = resolving || errored || kind === "live";
+    stateChip.textContent = upcoming ? "Not started yet" : ended ? "Broadcast ended" : "";
+  }
+  if (viewers) viewers.textContent = kind === "live"
+    ? `${fmtNum(preview.viewers)} watching`
+    : ended && preview.viewers ? `${fmtNum(preview.viewers)} were watching` : "";
+
+  if ($("#pcTitle")) {
+    $("#pcTitle").textContent = resolving ? "Checking broadcast…"
+      : errored ? "Couldn't check this broadcast"
+      : ended ? (preview.title || (upcoming ? "Broadcast not started" : "Replay available"))
+      : preview.title || "X broadcast";
+  }
+  if ($("#pcBroadcastId")) $("#pcBroadcastId").textContent = state.choiceId ? `Broadcast ${state.choiceId}` : "";
+  if ($("#pcError")) $("#pcError").hidden = !errored;
+  if (errored && $("#pcErrorText")) {
+    $("#pcErrorText").textContent = errorMsg
+      ? `Couldn't check this broadcast · ${errorMsg}` : "Couldn't check this broadcast";
+  }
+
+  const recordLabel = $("#pcRecordLabel"), recordDesc = $("#pcRecordDesc"), recordNote = $("#pcRecordNote");
+  if (recordLabel) recordLabel.textContent = ended ? "Record replay (VOD)" : "Record this broadcast";
+  if (recordDesc) recordDesc.textContent = ended
+    ? "Add it to Studio and save the replay as an MP4."
+    : "Add it to Studio, start recording now and open the player.";
+  if (recordNote) {
+    recordNote.hidden = !ended;
+    recordNote.textContent = upcoming
+      ? "This broadcast hasn't started yet — there may be nothing to record."
+      : "This is a replay, not a live broadcast.";
+  }
+
+  // Choices stay visible in every state; only their availability changes.
+  const setDisabled = (id, disabled) => {
+    const el = $(id);
+    if (!el) return;
+    el.classList.toggle("is-disabled", disabled);
+    el.setAttribute("aria-disabled", String(disabled));
+  };
+  setDisabled("#pcChoiceRecord", resolving || errored);
+  setDisabled("#pcChoiceSwitch", resolving || !platformsLoaded);
+  setDisabled("#pcChoiceBack", resolving);
+  if ($("#pcPreviewNoAdd")) $("#pcPreviewNoAdd").disabled = resolving || errored || !preview.stream_url;
+  if ($("#pcRetry")) $("#pcRetry").hidden = !errored;
+}
+
+async function resolveChoiceSource(info) {
+  cancelChoiceResolution();
+  const controller = new AbortController();
+  controller.cancelToken = window.crypto?.randomUUID
+    ? window.crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  state.choiceController = controller;
+  setPlatformChoiceState("resolving");
+  try {
+    const res = await api("/api/accounts/preview-source", {
+      method: "POST",
+      body: JSON.stringify({ input: info.raw, cancel_token: controller.cancelToken }),
+      signal: controller.signal,
+    });
+    if (state.choiceController !== controller) return;  // sheet closed or retried
+    state.choicePreview = res || {};
+    const st = String(res?.state || "").toUpperCase();
+    if (st === "RUNNING" || (!st && res?.live === true)) setPlatformChoiceState("live");
+    else if (st === "ENDED" || st === "NOT_STARTED") setPlatformChoiceState("ended");
+    else setPlatformChoiceState("error", res?.error || "");
+  } catch (e) {
+    if (state.choiceController !== controller || e?.name === "AbortError") return;
+    setPlatformChoiceState("error", e?.message || "");
+  } finally {
+    if (state.choiceController === controller) state.choiceController = null;
+  }
+}
+
+function toggleSwitchList() {
+  const list = $("#pcSwitchList");
+  const btn = $("#pcChoiceSwitch");
+  if (!list || !btn) return;
+  const open = list.hidden;
+  list.hidden = !open;
+  btn.setAttribute("aria-expanded", String(open));
+  if (!open) return;
+  if (!list.dataset.ready) {
+    list.innerHTML = state.platforms.map((p) => {
+      const canRecord = !p.capabilities || p.capabilities.record !== false;
+      const count = Number(p.account_count || 0);
+      return `<button type="button" class="switch-row" role="menuitemradio" aria-checked="${p.id === state.platformDefault}" data-platform="${esc(p.id)}"${canRecord ? "" : ' disabled aria-disabled="true"'}>
+        <span class="pm-glyph" aria-hidden="true">${platformGlyph(p.id)}</span>
+        <span class="pm-copy"><strong>${esc(p.display_name || p.id)}</strong><small>${canRecord ? esc(p.description || "") : "Not available in this build"}</small></span>
+        <span class="pm-meta">${count} account${count === 1 ? "" : "s"}</span>
+        <span class="pm-check" aria-hidden="true">${p.id === state.platformDefault ? "✓" : ""}</span>
+      </button>`;
+    }).join("");
+    list.dataset.ready = "1";
+  }
+  list.querySelector(".switch-row:not([disabled])")?.focus();
+}
+
+async function recordChosenBroadcast() {
+  if (state.choiceBusy) return;
+  state.choiceBusy = true;
+  const btn = $("#pcChoiceRecord");
+  if (btn) btn.classList.add("is-busy");
+  const raw = state.choiceRaw || $("#quickAdd")?.value?.trim();
+  try {
+    const res = await api("/api/accounts", { method: "POST", body: JSON.stringify({ username: raw }) });
+    const acc = res?.account || null;
+    if (acc) upsertAccount(acc);
+    const username = acc?.username || raw;
+    const enc = encodeURIComponent(username);
+    // Same check → record sequence the normal UI uses, but explicit here.
+    try {
+      const checked = await api(`/api/accounts/${enc}/check`, { method: "POST" });
+      if (checked?.account) upsertAccount(checked.account);
+    } catch (_) {}
+    const rec = await api(`/api/accounts/${enc}/record`, { method: "POST" });
+    if (rec?.account) upsertAccount(rec.account);
+    closePlatformChoice();
+    const finalAcc = findAccount(username) || acc;
+    toast(`Recording ${platformLabel(finalAcc?.platform || "x")} broadcast`, "success");
+    renderAccounts();
+    renderStrip();
+    renderWatchlist();
+    renderEngine();
+    const input = $("#quickAdd");
+    if (input) input.value = "";
+    // Open the player where practical.
+    if (finalAcc) {
+      go("studio");
+      if (state.view !== "hero") setView("hero");
+      playHero(finalAcc, 0);
+    }
+  } catch (e) {
+    toast(e.message, "error");
+    closePlatformChoice();  // never leave the user trapped in a failed sheet
+  } finally {
+    state.choiceBusy = false;
+    if (btn) btn.classList.remove("is-busy");
+  }
+}
+
+// Preview without adding: use the read-only stream_url directly in the
+// existing HLS player. The transient object is a player label only — it is
+// never inserted into state.accounts and never sent to the server.
+async function previewTransient() {
+  const info = state.choicePreview || {};
+  const url = info.stream_url;
+  const id = state.choiceId;
+  closePlatformChoice();
+  if (!url) { toast("Preview is available after adding", "info"); return; }
+  if (state.page !== "studio") go("studio");
+  if (state.view !== "hero") setView("hero");
+  const transient = {
+    username: info.account_key || `x_${id || "broadcast"}`,
+    platform: "x",
+    nickname: info.title || "X broadcast preview",
+    title: info.title || "",
+    room_id: id || "",
+    live: !!info.live,
+    viewers: Number(info.viewers || 0),
+    avatar: info.thumbnail || "",
+    cover: info.thumbnail || "",
+    auto_record: false,
+    recording: false,
+  };
+  destroyPlayer();
+  state.hero = transient;
+  state.heroNeedsResume = false;
+  renderHero();
+  $("#heroHint").textContent = "X broadcast preview · HLS";
+
+  // Route through the app's own HLS proxy. Playing the CDN URL directly
+  // from the WebView is usually CORS-blocked; a short-lived token makes
+  // the same path used by tracked accounts work without adding an account.
+  let playURL = url;
+  try {
+    const res = await api("/api/preview-url", {
+      method: "POST", body: JSON.stringify({ url }),
+    });
+    if (res?.url) playURL = res.url;
+  } catch (_) { /* fall back to the direct URL */ }
+  startHls(playURL);
+  toast("Previewing X broadcast — not added to your accounts", "info");
+}
+
+async function copyChoiceLink() {
+  const raw = state.choiceRaw || $("#quickAdd")?.value?.trim() || "";
+  try {
+    if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(raw);
+    else {
+      const ta = document.createElement("textarea");
+      ta.value = raw; document.body.appendChild(ta); ta.select();
+      document.execCommand("copy"); ta.remove();
+    }
+    toast("Broadcast link copied", "success");
+  } catch (_) { toast("Couldn't copy the link", "error"); }
+}
+
+function backToTiktok() {
+  closePlatformChoice();
+  setDefaultPlatform("tiktok", "Default set to TikTok — your accounts are unchanged");
+  const input = $("#quickAdd");
+  if (input) { input.value = ""; input.focus(); }
+}
+
+function activateChoice(name) {
+  if (name === "record") {
+    if ($("#pcChoiceRecord")?.classList.contains("is-disabled")) return;
+    recordChosenBroadcast();
+  } else if (name === "switch") {
+    if ($("#pcChoiceSwitch")?.classList.contains("is-disabled")) {
+      toast("Platform list isn't available right now", "warn");
+      return;
+    }
+    toggleSwitchList();
+  } else if (name === "back") {
+    if ($("#pcChoiceBack")?.classList.contains("is-disabled")) return;
+    backToTiktok();
+  }
+}
+
+function onChoiceKeydown(e) {
+  const modal = $("#platformChoiceModal");
+  if (!modal || !modal.classList.contains("open")) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopImmediatePropagation();  // don't blur or trigger page shortcuts
+    closePlatformChoice();
+    return;
+  }
+  const nav = e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Home" || e.key === "End";
+  if (!nav || !e.target.closest?.("#pcChoices > .platform-choice")) return;
+  const choices = $$("#pcChoices > .platform-choice");
+  let i = choices.indexOf(e.target);
+  if (e.key === "Home") i = 0;
+  else if (e.key === "End") i = choices.length - 1;
+  else i = (i + (e.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length;
+  e.preventDefault();
+  state.choiceIndex = i;
+  setChoiceTabStops();
+  choices[i].focus();
+}
+
+/* --------------------------------------------- chooser/switcher listeners */
+$("#quickAdd")?.addEventListener("input", scheduleSourceDetection);
+$("#quickAdd")?.addEventListener("paste", scheduleSourceDetection);
+$("#sourceReviewBtn")?.addEventListener("click", () => {
+  const info = state.sourceInfo || detectXInput($("#quickAdd")?.value);
+  if (info) { showSourceHint(info); openPlatformChoice(info); }
+});
+$("#platformSwitch")?.addEventListener("click", () => togglePlatformMenu());
+$("#platformMenu")?.addEventListener("click", (e) => {
+  const item = e.target.closest("[data-platform]");
+  if (!item) return;
+  togglePlatformMenu(false);
+  setDefaultPlatform(item.dataset.platform, `${platformLabel(item.dataset.platform)} is now the default`);
+  $("#quickAdd")?.focus();
+});
+$("#platformMenu")?.addEventListener("keydown", (e) => {
+  const items = $$("#platformMenu [data-platform]");
+  if (e.key === "Escape") {
+    e.preventDefault(); e.stopPropagation();
+    togglePlatformMenu(false); $("#platformSwitch")?.focus();
+  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    const i = items.indexOf(document.activeElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+  }
+});
+document.addEventListener("click", (e) => {
+  const menu = $("#platformMenu");
+  if (!menu || menu.hidden || e.target.closest(".platform-switch-wrap")) return;
+  togglePlatformMenu(false);
+});
+document.addEventListener("keydown", onChoiceKeydown);
+$("#platformChoiceModal [data-close-choice]")?.addEventListener("click", closePlatformChoice);
+$("#platformChoiceClose")?.addEventListener("click", closePlatformChoice);
+$("#pcCancel")?.addEventListener("click", closePlatformChoice);
+$("#pcChoiceRecord")?.addEventListener("click", () => activateChoice("record"));
+$("#pcChoiceSwitch")?.addEventListener("click", () => activateChoice("switch"));
+$("#pcChoiceBack")?.addEventListener("click", () => activateChoice("back"));
+$("#pcPreviewNoAdd")?.addEventListener("click", previewTransient);
+$("#pcCopyLink")?.addEventListener("click", copyChoiceLink);
+$("#pcRetry")?.addEventListener("click", () => {
+  if (state.choiceRaw) resolveChoiceSource({ raw: state.choiceRaw, id: state.choiceId });
+});
+$("#pcSwitchList")?.addEventListener("click", (e) => {
+  const row = e.target.closest("[data-platform]");
+  if (!row || row.disabled) return;
+  const id = row.dataset.platform;
+  closePlatformChoice();
+  setDefaultPlatform(id, `${platformLabel(id)} is now the default platform`);
+  const input = $("#quickAdd");
+  if (input) { input.value = ""; input.focus(); }
+});
+$("#pcSwitchList")?.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  e.preventDefault();
+  $("#pcChoiceSwitch")?.focus();
+});
+$("#platformFilters")?.addEventListener("click", (e) => {
+  const chip = e.target.closest("[data-filter]");
+  if (!chip) return;
+  state.accountFilter = chip.dataset.filter;
+  renderPlatformFilters();
+  if (state.page === "accounts") renderAccounts();
+});
+
 /* ------------------------------------------------------------------ wiring */
 $$(".nav-item").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
 $$("#viewSeg .seg-btn").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
@@ -4526,11 +5168,20 @@ async function addAccount() {
   const input = $("#quickAdd");
   const value = input.value.trim();
   if (!value) return;
+  // A detected X broadcast opens the decision sheet instead of silently
+  // creating an account. Non-X input keeps the one-click add unchanged.
+  const detected = detectXInput(value);
+  if (detected && state.settings.platform_choice_autoshow !== false && $("#platformChoiceModal")) {
+    showSourceHint(detected);
+    openPlatformChoice(detected);
+    return;
+  }
   addingAccount = true;
   $("#addBtn").disabled = true;
   try {
     const res = await api("/api/accounts", { method: "POST", body: JSON.stringify({ username: value }) });
     input.value = "";
+    hideSourceHint();  // a programmatic clear does not fire an input event
     toast(`Added @${res.account?.username || value}`, "success");
     setTimeout(async () => {
       try { await api(`/api/accounts/${encodeURIComponent(res.account.username)}/check`, { method: "POST" }); } catch (_) {}
@@ -5220,6 +5871,7 @@ $("#cookieGateSetup").addEventListener("click", ackCookieGateForHelper);
 $("#cookieGateContinue").addEventListener("click", () => ackCookieGate(false));
 document.addEventListener("keydown", (e) => {
   if ($("#playerModal").classList.contains("open") || $("#editorModal").classList.contains("open")) return;
+  if ($("#platformChoiceModal")?.classList.contains("open")) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")
     || document.activeElement?.isContentEditable;
   if (e.key === "/" && !typing) {
@@ -5245,7 +5897,8 @@ document.addEventListener("keydown", (e) => {
 // behind the overlay.
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Tab") return;
-  const modal = $("#cookieHelper")?.classList.contains("open") ? $("#cookieHelper")
+  const modal = $("#platformChoiceModal")?.classList.contains("open") ? $("#platformChoiceModal")
+    : $("#cookieHelper")?.classList.contains("open") ? $("#cookieHelper")
     : $("#cookieGate")?.classList.contains("open") ? $("#cookieGate")
     : $("#playerModal").classList.contains("open") ? $("#playerModal")
     : $("#editorModal").classList.contains("open") ? $("#editorModal") : null;

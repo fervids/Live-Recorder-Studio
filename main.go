@@ -23,8 +23,9 @@ import (
 
 	"github.com/egoist/mygo"
 
-	_ "github.com/fervids/Live-Recorder-Studio/internal/platforms/tiktok"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
+	_ "github.com/fervids/Live-Recorder-Studio/internal/platforms/tiktok"
+	_ "github.com/fervids/Live-Recorder-Studio/internal/platforms/x"
 	"github.com/fervids/Live-Recorder-Studio/internal/server"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/store"

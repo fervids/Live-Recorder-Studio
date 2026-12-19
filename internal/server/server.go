@@ -507,6 +507,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, r, 200, s.bootstrap())
 	case p == "/api/accounts":
 		s.writeJSON(w, r, 200, map[string]any{"accounts": s.State.AccountsPublic(true)})
+	case p == "/api/platforms":
+		s.writeJSON(w, r, 200, s.State.PlatformList())
 	case p == "/api/settings":
 		s.writeJSON(w, r, 200, map[string]any{"settings": s.State.SettingsSnapshot()})
 	case p == "/api/update/status":
@@ -807,6 +809,86 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	body := func() (map[string]any, *requestError) { return ctx.bodyObject() }
 
 	switch {
+	case p == "/api/accounts/preview-source-cancel":
+		// Cancellation is client-side via AbortController; accept the
+		// notification so the UI never logs a 404 for an optional hint.
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/preview-url":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		raw := strings.TrimSpace(pythonLikeStr(data["url"]))
+		token, ok := registerTransientPreview(raw)
+		if !ok {
+			s.writeError(w, r, "Unsupported or unsafe preview URL", 400)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{
+			"ok":    true,
+			"token": token,
+			"url":   "/hls/" + token + "/playlist.m3u8?q=0",
+		})
+	case p == "/api/accounts/preview-source":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		raw := strings.TrimSpace(pythonLikeStr(data["input"]))
+		if raw == "" {
+			raw = strings.TrimSpace(pythonLikeStr(data["username"]))
+		}
+		if raw == "" {
+			s.writeError(w, r, "Input is required", 400)
+			return
+		}
+		provider, info, err := s.State.ResolveSource(r.Context(), raw)
+		if err != nil {
+			s.writeError(w, r, err.Error(), 400)
+			return
+		}
+		stateName := ""
+		if parts := strings.SplitN(info.RawStatus, "/", 2); len(parts) > 0 {
+			stateName = parts[0]
+		}
+		if stateName == "" {
+			if info.IsUnknown {
+				stateName = "ERROR"
+			} else if info.IsLive {
+				stateName = "RUNNING"
+			} else {
+				stateName = "ENDED"
+			}
+		}
+		accountKey := info.Username
+		if accountKey == "" {
+			accountKey = state.SanitizeUsername(raw)
+		}
+		s.writeJSON(w, r, 200, map[string]any{
+			"platform":    provider.ID(),
+			"account_key": accountKey,
+			"live":        info.IsLive,
+			"state":       stateName,
+			"title":       info.Title,
+			"viewers":     info.Viewers,
+			"thumbnail":   info.CoverURL,
+			"stream_url":  info.LiveURL,
+			"error":       info.Error,
+		})
+	case p == "/api/platforms/default":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		id := strings.TrimSpace(pythonLikeStr(data["id"]))
+		if !s.State.SetDefaultPlatform(id) {
+			s.writeError(w, r, "Unknown platform", 400)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{"ok": true, "platform": strings.ToLower(id)})
 	case p == "/api/accounts":
 		data, rerr := body()
 		if rerr != nil {

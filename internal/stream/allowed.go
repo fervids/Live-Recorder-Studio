@@ -22,6 +22,9 @@ var allowedHosts = []string{
 	"byteoversea.cn",
 	"ttlivecdn.com",
 	"byteimg.com",
+	// X (Twitter) serves live/replay playback from this CDN. Whole-label
+	// matching also covers prod-fastly-*.video.pscp.tv.
+	"video.pscp.tv",
 }
 
 // dnsLookupIPAddr resolves a host for Allowed. It is a package variable so

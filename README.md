@@ -29,6 +29,7 @@ The app is built with [MyGo](https://github.com/egoist/mygo), and we are proud t
 ## Features
 
 - Live preview with a multiview grid and HLS proxying, so quality switching just works
+- X (Twitter) broadcasts too: paste a broadcast link, choose to record it, switch platform, or go back to TikTok
 - Auto-record creators the moment they go live, on a roughly 60 second detection window
 - Several recordings at once, saved into per-creator folders
 - Capture that survives CDN reconnects, timestamp jumps and network blips instead of freezing or ending early
