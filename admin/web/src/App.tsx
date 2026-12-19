@@ -831,7 +831,7 @@ export default function App() {
         </div>
 
         <footer className="pb-4 text-xs text-zinc-600">
-          Anonymous telemetry only · 90-day retention · Source: Cloudflare D1 · Desktop clients are opt-in (Settings checkbox, off by default) and can turn it off anytime or with TLR_TELEMETRY=0
+          Anonymous telemetry only · 90-day retention · Source: Cloudflare D1 · Desktop clients have it on by default (Settings checkbox) and can turn it off anytime or with TLR_TELEMETRY=0
         </footer>
       </main>
     </div>

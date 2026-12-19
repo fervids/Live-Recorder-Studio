@@ -36,10 +36,8 @@ short-lived counter rows, pruned after two hours. The stored last-seen IP
 lives only on the installation row (never on events) and is erased with
 that row by `POST /api/telemetry/forget`.
 
-Telemetry is opt-in on the client (off by default since the change in
-`internal/state`: fresh installs start disabled, and pre-existing installs
-are switched off once by a load-time migration). Users opt in via
-**Settings → Send anonymous telemetry**, and can opt back out there, with
+Telemetry is on by default on the client (fresh installs start enabled).
+Users can turn it off via **Settings → Send anonymous telemetry**, with
 `TLR_TELEMETRY=0`, or by pointing `telemetry_endpoint`/`TLR_TELEMETRY_ENDPOINT`
 elsewhere. Opting out clears the local queue and calls
 `POST /api/telemetry/forget`, which erases that installation's rows.

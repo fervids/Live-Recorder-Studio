@@ -147,7 +147,7 @@ func TestUsableStreamURLs(t *testing.T) {
 	}
 	got := usableFromStreams(streams)
 	// ao filtering happens in ParseRoomStreams; usable filter checks format
-	// and URL shape only. HLS is kept for Kick/IVS-backed platforms.
+	// and URL shape only. HLS playlists stay in the usable set.
 	if len(got) != 3 || got[0] != "https://cdn/a.flv" || got[1] != "https://cdn/a.m3u8" {
 		t.Errorf("usable = %v", got)
 	}

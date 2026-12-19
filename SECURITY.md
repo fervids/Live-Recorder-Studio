@@ -32,7 +32,7 @@ SmartScreen warning until a paid Authenticode certificate is configured.
 
 ## If your antivirus flags the app
 
-Behavioral sandboxes and heuristic antivirus engines regularly flag this app (for example a high Triage score with `TROJAN`/`SPYWARE` tags). The flagged behaviors are documented features: a signature-verified self-updater that downloads and relaunches updated binaries, a bundled `ffmpeg.exe`, a WebView2-hosted window whose browser child processes probe the registry, an opt-in cookie helper that reads TikTok cookies from a private Edge window over loopback-only remote debugging, and an update check at startup. Telemetry is off by default (opt-in in Settings) and sends nothing until enabled. There is no persistence mechanism, process injection, or credential collection beyond the user-started cookie helper; the local server binds `127.0.0.1` only.
+Behavioral sandboxes and heuristic antivirus engines regularly flag this app (for example a high Triage score with `TROJAN`/`SPYWARE` tags). The flagged behaviors are documented features: a signature-verified self-updater that downloads and relaunches updated binaries, a bundled `ffmpeg.exe`, a WebView2-hosted window whose browser child processes probe the registry, an opt-in cookie helper that reads TikTok cookies from a private Edge window over loopback-only remote debugging, and an update check at startup. Telemetry is on by default and can be turned off in Settings. There is no persistence mechanism, process injection, or credential collection beyond the user-started cookie helper; the local server binds `127.0.0.1` only.
 
 If a product quarantines the app anyway:
 

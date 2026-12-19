@@ -1,0 +1,15 @@
+# Marketing site for Live Recorder Studio (Workers Static Assets).
+# Hosted the same way as the admin dashboard (admin/web/wrangler.toml):
+# a static-assets Worker on a Cloudflare custom domain, deployed separately
+# from the telemetry Worker and the dashboard in admin/.
+# public/ is generated from the repo-root index.html by deploy.ps1:
+#   powershell -File site\deploy.ps1
+name = "live-recorder-studio-site"
+compatibility_date = "2025-09-01"
+
+[assets]
+directory = "./public"
+
+[[routes]]
+pattern = "studio.ianlab.net.eu.org"
+custom_domain = true

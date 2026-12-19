@@ -24,7 +24,6 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/platform"
-	"github.com/fervids/Live-Recorder-Studio/internal/platforms/kick"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
@@ -1180,10 +1179,6 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		}
 	}
 	cookies, deviceID := s.cookieProfile(acc.CookieProfile)
-	platformID := "tiktok"
-	if acc.Platform != "" {
-		platformID = acc.Platform
-	}
 	var prefetched []tiktok.Stream
 	var prefetchedAt float64
 	if automatic {
@@ -1205,17 +1200,6 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		PrefetchedStreams: prefetched,
 		PrefetchedAt:      prefetchedAt,
 		NewAPI: func(proxyOverride string) recorder.API {
-			if platformID != "tiktok" {
-				api := tiktok.NewAPI(tiktok.Options{
-					Proxy:           proxyOverride,
-					Cookies:         cookies,
-					DeviceID:        deviceID,
-					Profile:         profile,
-					Pacer:           pacer,
-					DefaultTimeoutS: timeout,
-				})
-				return kickplatform.NewRecorderAPI(api, acc.Username)
-			}
 			return tiktok.NewAPI(tiktok.Options{
 				Proxy:           proxyOverride,
 				Cookies:         cookies,

@@ -35,7 +35,7 @@ import (
 // Version mirrors Info.VERSION (src/utils/enums.py) and is the single
 // source of truth for the Go build; release packaging overrides it via
 // -ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z".
-var Version = "8.2.6"
+var Version = "8.2.7"
 
 // SharedDiscordClientID mirrors discord_rpc.SHARED_CLIENT_ID (a public
 // identifier, not a secret).
@@ -265,12 +265,9 @@ func DefaultSettings() map[string]any {
 		"human_window_enabled":  false,
 		"update_check_enabled":  true,
 		"update_last_check":     "",
-		// Telemetry is opt-in: off unless the user enables it in Settings.
-		// telemetry_optin_migrated stamps the one-time reset in mergeLoad
-		// that turns the old seeded-on default off in existing installs.
-		"telemetry_enabled":        false,
-		"telemetry_optin_migrated": false,
-		"telemetry_endpoint":       "",
+		// Telemetry is on by default and can be turned off in Settings.
+		"telemetry_enabled":  true,
+		"telemetry_endpoint": "",
 	}
 }
 
@@ -674,14 +671,6 @@ func (s *State) mergeLoad(p store.Payload) {
 		}
 	}
 	NormaliseWindowMaterial(s.Settings)
-	// Telemetry is opt-in. Installs from before the opt-in default carry
-	// the old seeded-on value in their stored settings even if the user
-	// never chose it, so reset it to off exactly once and stamp the
-	// marker: anyone who turns it back on afterwards keeps their choice.
-	if !settingBool(s.Settings, "telemetry_optin_migrated", false) {
-		s.Settings["telemetry_enabled"] = false
-		s.Settings["telemetry_optin_migrated"] = true
-	}
 
 	for _, raw := range p.Accounts {
 		name := SanitizeUsername(raw["username"])

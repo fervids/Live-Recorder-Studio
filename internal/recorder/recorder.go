@@ -322,9 +322,8 @@ func isUsableStreamURL(raw string) bool {
 	if strings.HasPrefix(lowered, "rtmp://") || strings.HasPrefix(lowered, "rtmps://") {
 		return false
 	}
-	// HLS playlists are valid capture inputs (Kick and other IVS-backed
-	// platforms serve .m3u8), so they stay in the usable set. Only RTMP is
-	// excluded here, as before.
+	// HLS playlists are valid capture inputs, so they stay in the usable
+	// set. Only RTMP is excluded here, as before.
 	return true
 }
 

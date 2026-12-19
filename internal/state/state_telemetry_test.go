@@ -8,46 +8,40 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/store"
 )
 
-// Telemetry is opt-in: the default is off, and installs that predate the
-// opt-in default (stored settings without the migration marker, including
-// the old seeded-on value) are reset to off exactly once on load.
+// Telemetry is on by default; the setting remains available to turn it off.
 
-func TestTelemetryDefaultOff(t *testing.T) {
+func TestTelemetryDefaultOn(t *testing.T) {
 	s := newTestState(t, nil)
-	if got := s.SettingBool("telemetry_enabled", true); got {
-		t.Errorf("fresh install telemetry_enabled = true, want false (opt-in)")
-	}
-	if got := s.SettingsSnapshot()["telemetry_optin_migrated"]; got != true {
-		t.Errorf("telemetry_optin_migrated = %v, want true after load", got)
-	}
-}
-
-func TestTelemetryOptinMigrationResetsLegacyDefault(t *testing.T) {
-	s := newTestState(t, func(p *store.Payload) {
-		p.Settings = map[string]any{"telemetry_enabled": true}
-	})
-	if got := s.SettingBool("telemetry_enabled", true); got {
-		t.Errorf("legacy stored telemetry_enabled leaked through migration, want reset to false")
-	}
-	if got := s.SettingsSnapshot()["telemetry_optin_migrated"]; got != true {
-		t.Errorf("telemetry_optin_migrated = %v, want true after migration", got)
-	}
-}
-
-func TestTelemetryOptinMigrationKeepsExplicitChoice(t *testing.T) {
-	s := newTestState(t, func(p *store.Payload) {
-		p.Settings = map[string]any{
-			"telemetry_enabled":        true,
-			"telemetry_optin_migrated": true,
-		}
-	})
 	if got := s.SettingBool("telemetry_enabled", false); !got {
-		t.Errorf("post-migration telemetry_enabled = false, want preserved true")
+		t.Errorf("fresh install telemetry_enabled = false, want true (on by default)")
+	}
+}
+
+func TestTelemetryStoredChoicePreserved(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		s := newTestState(t, func(p *store.Payload) {
+			p.Settings = map[string]any{"telemetry_enabled": want}
+		})
+		if got := s.SettingBool("telemetry_enabled", !want); got != want {
+			t.Errorf("stored telemetry_enabled = %v, want %v", got, want)
+		}
+	}
+}
+
+func TestStartTelemetryCreatesClientWhenEnabled(t *testing.T) {
+	s := newTestState(t, nil)
+	s.startTelemetry()
+	if s.telemetryClient() == nil {
+		t.Fatal("telemetry client not created while telemetry is enabled")
+	}
+	if _, err := os.Stat(filepath.Join(s.dataDir, "telemetry_state.json")); err != nil {
+		t.Errorf("telemetry_state.json missing (stat err = %v), want it created while enabled", err)
 	}
 }
 
 func TestStartTelemetrySkippedWhenDisabled(t *testing.T) {
 	s := newTestState(t, nil)
+	s.Settings["telemetry_enabled"] = false
 	s.startTelemetry()
 	if s.telemetryClient() != nil {
 		t.Fatal("telemetry client created while telemetry is disabled")

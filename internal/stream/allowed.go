@@ -22,9 +22,6 @@ var allowedHosts = []string{
 	"byteoversea.cn",
 	"ttlivecdn.com",
 	"byteimg.com",
-	// Kick serves live playback from Amazon IVS. Host is validated by the
-	// same suffix/DNS rules as every other entry.
-	"playback.live-video.net",
 }
 
 // dnsLookupIPAddr resolves a host for Allowed. It is a package variable so

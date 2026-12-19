@@ -17,7 +17,7 @@
 - Tracks viewers, sessions and recording time; account avatars cached for instant rendering
 - All outbound requests behave like one coherent human browser session
 - Recordings, accounts and cookies stay on your PC
-- Anonymous telemetry (off by default; one checkbox to turn on)
+- Anonymous telemetry (on by default; one checkbox to turn off)
 - Checks for signed updates at startup and offers a one-click install-and-restart when a newer release exists
 
 ## Pages

@@ -15,7 +15,7 @@
 | Theme | Dark | Dark or light |
 | Window material | Flat | Flat (default), Liquid Glass, or Mica |
 | Update check on startup | On | |
-| Anonymous telemetry | Off (opt-in) | See [Privacy and telemetry](Privacy-and-Telemetry.md) |
+| Anonymous telemetry | On | See [Privacy and telemetry](Privacy-and-Telemetry.md) |
 
 ## Window material
 

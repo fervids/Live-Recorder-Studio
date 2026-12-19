@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v8.2.6"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v8.2.7"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
   <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
   <img src="assets/badges/go.svg" width="110" height="32" alt="Go 1.27+">
@@ -88,7 +88,7 @@ The in-app MyGo updater only talks to GitHub Releases over HTTPS from allow-list
 
 Recordings, accounts and cookies stay on your PC, and nothing is uploaded unless you set up a webhook yourself.
 
-Telemetry is **off by default** (opt-in). If you turn it on in **Settings → Send anonymous telemetry**, it feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. It sends a random installation ID, app version, launch and heartbeat times, recording counts and durations, tracked creator handles, coarse hardware info and coarse error codes. It never sends stream URLs, filenames, cookies, your IP address from the app side, or any recording content. Turning it off (or setting `TLR_TELEMETRY=0`) deletes the queued events on this PC and asks the server to erase that installation. Installs from before telemetry became opt-in are switched off once on upgrade; turn it back on in Settings if you want it. Full details: [Privacy and telemetry in the wiki](wiki/Privacy-and-Telemetry.md).
+Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. It sends a random installation ID, app version, launch and heartbeat times, recording counts and durations, tracked creator handles, coarse hardware info and coarse error codes. It never sends stream URLs, filenames, cookies, your IP address from the app side, or any recording content. Turn it off in **Settings → Send anonymous telemetry** (or set `TLR_TELEMETRY=0`) to delete the queued events on this PC and ask the server to erase that installation. Full details: [Privacy and telemetry in the wiki](wiki/Privacy-and-Telemetry.md).
 
 ## Android
 
@@ -107,7 +107,7 @@ Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy 
 
 ## Releases
 
-**v8.2.6** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
+**v8.2.7** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
 
 ## Help and contributing
 

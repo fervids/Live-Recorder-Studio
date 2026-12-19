@@ -24,7 +24,7 @@ type ResolveContext struct {
 // Provider is implemented by every supported live platform.
 type Provider interface {
 	// ID is the stable, lowercase platform key stored on accounts
-	// ("tiktok", "kick", ...).
+	// (for example "tiktok").
 	ID() string
 	// DisplayName is the human-facing label.
 	DisplayName() string
@@ -79,8 +79,8 @@ func All() []Provider {
 }
 
 // Detect picks the provider that recognises raw input and parses it.
-// Specific platforms are tried before the tiktok default so that a
-// tiktok-shaped bare username does not shadow a kick URL.
+// Specific providers are tried before the tiktok default so that a
+// tiktok-shaped bare username does not shadow a recognised URL.
 func Detect(raw string) (Provider, string, string, bool) {
 	for _, p := range All() {
 		if p.ID() == "tiktok" {
