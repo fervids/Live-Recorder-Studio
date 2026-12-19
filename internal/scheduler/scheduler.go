@@ -46,6 +46,7 @@ type AccountRef struct {
 	Recording     bool
 	RoomID        string
 	HasRoom       bool
+	CookieStatus  string
 }
 
 // GateAPI is the cookie-less batched liveness client used by the batch

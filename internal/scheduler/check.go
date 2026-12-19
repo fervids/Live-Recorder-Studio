@@ -165,7 +165,7 @@ batches:
 			if automatic && result != nil && truthy(result["live"]) &&
 				!truthy(result["recording"]) && s.autoRecordEnabled() {
 				if acc, ok := s.Host.Account(name); ok && acc.AutoRecord &&
-					!s.Host.IsStarting(name) {
+					!s.Host.IsStarting(name) && acc.CookieStatus != "expired" && acc.CookieStatus != "blocked" {
 					s.Host.StartRecording(name, true)
 				}
 			}

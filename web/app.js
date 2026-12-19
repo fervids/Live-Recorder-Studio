@@ -1576,10 +1576,21 @@ function accountRowDeltaKey(acc) {
     Number(acc.viewers || 0), Number(acc.last_checked || 0),
     (acc.tags || []).join(), String(acc.notes || ""), Number(acc.priority || 0),
     Number(acc.cookie_profile ?? 0), Boolean(acc.auto_record), acc.avatar_cached || "", acc.avatar || "",
+    acc.cookie_status || "", acc.platform || "",
     // Record-button/recording state comes from job fields; transitions are
     // rare, so including them does not reintroduce churn.
     String(acc.job_status || "idle"), Boolean(acc.recording),
   ].join("\u0001");
+}
+
+function cookieBadge(acc) {
+  const status = acc.cookie_status;
+  if (!status || status === "ok") return "";
+  if (status === "expired" || status === "blocked") {
+    const label = status === "expired" ? "cookies expired" : "rate-limited/blocked";
+    return `<span class="cookie-chip bad" data-act="cookies" role="button" tabindex="0" title="Cookies need attention — auto-record is paused. Click to re-check cookies">${label}</span>`;
+  }
+  return `<span class="cookie-chip dim" title="Cookie status could not be determined">cookie ?</span>`;
 }
 
 function buildAccountRow(acc, idx) {
@@ -1598,7 +1609,7 @@ function buildAccountRow(acc, idx) {
       <div class="acc-id">
         <div class="avatar">${avatarHtml(acc)}</div>
         <div class="acc-text">
-          <div class="acc-name">@${esc(acc.username)}</div>
+          <div class="acc-name">@${esc(acc.username)} ${cookieBadge(acc)}</div>
           <div class="acc-sub">${esc(acc.nickname || acc.title || (acc.room_id ? `room ${acc.room_id}` : "not checked yet"))}</div>
         </div>
       </div>
@@ -1628,6 +1639,22 @@ function buildAccountRow(acc, idx) {
         <button class="mini-btn danger" data-act="remove" aria-label="Remove @${esc(acc.username)}">✕</button>
       </div>`;
 
+    const cookieChip = row.querySelector('[data-act="cookies"]');
+    if (cookieChip) {
+      const checkCookies = async () => {
+        const original = cookieChip.textContent;
+        cookieChip.textContent = "checking…";
+        try {
+          const res = await api(`/api/accounts/${encodeURIComponent(acc.username)}/check-cookies`, { method: "POST" });
+          toast(res?.cookie_status === "ok" ? "Cookies are working" : `Cookie status: ${res?.cookie_status || "unknown"}`, res?.cookie_status === "ok" ? "success" : "warn");
+        } catch (e) { toast(e.message, "error"); }
+        finally { cookieChip.textContent = original; }
+      };
+      cookieChip.addEventListener("click", checkCookies);
+      cookieChip.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); checkCookies(); }
+      });
+    }
     const checkBtn = row.querySelector('[data-act="check"]');
     checkBtn.addEventListener("click", async () => {
       if (checkBtn.disabled) return;

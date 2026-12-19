@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="149" height="32" viewBox="0 0 149 32" role="img" aria-label="RELEASE v8.2.4">
-  <rect x="0.5" y="0.5" width="148" height="31" rx="15.5" fill="#161B22" stroke="#30363D"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="150" height="32" viewBox="0 0 150 32" role="img" aria-label="RELEASE v8.2.5">
+  <rect x="0.5" y="0.5" width="149" height="31" rx="15.5" fill="#161B22" stroke="#30363D"/>
   <g transform="translate(12 9)" fill="none" stroke="#4AC26B" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 2.2h4.4L12 7.6 6.6 13H2.2Z"/><circle cx="4.7" cy="4.7" r="0.95" fill="#4AC26B" stroke="none"/></g>
   <text x="34" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.1" fill="#8B949E">RELEASE</text>
-  <text x="100.5" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="650" letter-spacing="0.2" fill="#E6EDF3">v8.2.4</text>
+  <text x="100.5" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="650" letter-spacing="0.2" fill="#E6EDF3">v8.2.5</text>
 </svg>

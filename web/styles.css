@@ -711,6 +711,13 @@ body.mv .strip.grid-mode .tile.video { aspect-ratio: auto; min-height: 0; height
 }
 .status-chip.live { color: #ff8a9b; background: rgba(255,59,92,.1); border-color: rgba(255,59,92,.25); }
 .status-chip .sdot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.cookie-chip {
+  display: inline-flex; align-items: center; font-size: 9.5px; font-weight: 500;
+  padding: 1px 6px; margin-left: 4px; border-radius: 10px; vertical-align: middle;
+  border: 1px solid var(--border-soft); color: var(--muted); background: #16181c;
+}
+.cookie-chip.bad { color: #ffb454; background: rgba(255,180,84,.12); border-color: rgba(255,180,84,.28); cursor: pointer; }
+.cookie-chip.dim { color: var(--faint); }
 .num { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .acc-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .acc-row > .acc-sub { min-width: 0; }

@@ -413,7 +413,14 @@ func (a *API) retryDelay(status int, headers http.Header, attempt int) float64 {
 	if a.pacer == nil {
 		return 0
 	}
-	return a.pacer.RetryDelay(status, headers, attempt)
+	d := a.pacer.RetryDelay(status, headers, attempt)
+	if d <= 0 {
+		return 0
+	}
+	// Jitter retry waits by +/-20% so a wave of accounts does not retry in
+	// lockstep (anti-detection hardening, Phase 1b).
+	factor := 0.8 + 0.4*a.rng.Float64()
+	return d * factor
 }
 
 // getThirdParty mirrors _get_third_party (cookie-free paced GET).

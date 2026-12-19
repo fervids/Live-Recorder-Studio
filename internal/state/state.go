@@ -22,6 +22,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
+	"github.com/fervids/Live-Recorder-Studio/internal/platform"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
@@ -34,7 +35,7 @@ import (
 // Version mirrors Info.VERSION (src/utils/enums.py) and is the single
 // source of truth for the Go build; release packaging overrides it via
 // -ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z".
-var Version = "8.2.4"
+var Version = "8.2.5"
 
 // SharedDiscordClientID mirrors discord_rpc.SHARED_CLIENT_ID (a public
 // identifier, not a secret).
@@ -244,6 +245,7 @@ func DefaultSettings() map[string]any {
 		"rate_saver":            true,
 		"cookie_gate_ack":       false,
 		"offline_backoff_max":   900,
+		"resume_window_seconds": 120,
 		"fingerprint_profile":   "chrome136",
 		"locale":                "en-US",
 		"http2_enabled":         true,
@@ -293,6 +295,16 @@ func NormaliseWindowMaterial(settings map[string]any) {
 // ---------------------------------------------------------------------------
 
 var usernameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+func platformOrDefault(v any) string {
+	if s, ok := v.(string); ok {
+		s = strings.TrimSpace(s)
+		if s != "" {
+			return s
+		}
+	}
+	return "tiktok"
+}
 
 func SanitizeUsername(value any) string {
 	s, ok := value.(string)
@@ -466,6 +478,7 @@ func ReadCookieProfiles(cookiesPath string) []CookieProfile {
 
 type Account struct {
 	Username      string
+	Platform      string
 	AutoRecord    bool
 	Added         float64
 	Live          bool
@@ -493,6 +506,11 @@ type Account struct {
 	AvatarCacheSource  string
 	AvatarCacheAt      float64
 	AvatarCacheRetryAt float64
+
+	// Cookie health (Phase 1a). "ok", "expired", or "blocked".
+	CookieStatus    string
+	CookieCheckedAt float64
+	LastFailureKind string
 }
 
 func normalizeTags(v any) []string {
@@ -563,6 +581,8 @@ type State struct {
 	nextCheck       map[string]float64
 	checkBackoff    map[string]int
 	manualStop      map[string]bool
+	resumePending   map[string]bool
+	offlineSince    map[string]float64
 	lastJobEnd      map[string]float64
 	starting        map[string]bool
 	profileCacheSig string
@@ -618,7 +638,9 @@ func New(st *store.Store, dataDir, cookiesPath string) *State {
 		checking:     map[string]bool{},
 		nextCheck:    map[string]float64{},
 		checkBackoff: map[string]int{},
-		manualStop:   map[string]bool{},
+		manualStop:    map[string]bool{},
+		resumePending: map[string]bool{},
+		offlineSince:  map[string]float64{},
 		lastJobEnd:   map[string]float64{},
 		starting:     map[string]bool{},
 		apiPool:      map[string][]*pooledAPI{},
@@ -674,6 +696,7 @@ func (s *State) mergeLoad(p store.Payload) {
 		}
 		acc := &Account{
 			Username:      name,
+			Platform:      platformOrDefault(raw["platform"]),
 			AutoRecord:    truthy(raw["auto_record"]),
 			Added:         toFloatLoose(raw["added"], float64(time.Now().Unix())),
 			RoomID:        strValue(raw["room_id"]),
@@ -825,6 +848,7 @@ func (s *State) payloadLocked() store.Payload {
 		}
 		accounts = append(accounts, map[string]any{
 			"username":       a.Username,
+			"platform":       a.Platform,
 			"auto_record":    a.AutoRecord,
 			"added":          a.Added,
 			"room_id":        a.RoomID,
@@ -1090,6 +1114,7 @@ func (s *State) publicAccountLocked(a *Account, includeStreams bool) map[string]
 	}
 	return map[string]any{
 		"username":       a.Username,
+		"platform":       a.Platform,
 		"auto_record":    a.AutoRecord,
 		"live":           a.Live,
 		"viewers":        a.Viewers,
@@ -1111,6 +1136,9 @@ func (s *State) publicAccountLocked(a *Account, includeStreams bool) map[string]
 		"tags":           tags,
 		"notes":          a.Notes,
 		"priority":       a.Priority,
+		"cookie_status":  a.CookieStatus,
+		"cookie_checked_at": a.CookieCheckedAt,
+		"last_failure_kind": a.LastFailureKind,
 	}
 }
 
@@ -1143,8 +1171,19 @@ func (s *State) broadcastAccounts() {
 
 // insertAccount mirrors _insert_account, returning (public, created).
 func (s *State) insertAccount(input string) (map[string]any, bool) {
-	username, url := ParseInput(input)
+	provider, username, url, _ := platform.Detect(input)
+	if provider == nil {
+		provider = platform.Get("tiktok")
+	}
+	if username == "" && url == "" {
+		// Fall back to legacy ParseInput for inputs the providers did not claim.
+		username, url = ParseInput(input)
+	}
 	name := SanitizeUsername(username)
+	platformID := "tiktok"
+	if provider != nil {
+		platformID = provider.ID()
+	}
 	if name == "" && url != "" {
 		// Short link: resolve once over the network (guest profile 0).
 		if resolved := s.resolveUsernameFromURL(url); resolved != "" {
@@ -1165,6 +1204,7 @@ func (s *State) insertAccount(input string) (map[string]any, bool) {
 	cp := int64(len(s.accounts) % maxInt(1, profileCount))
 	acc := &Account{
 		Username:      name,
+		Platform:      platformID,
 		Added:         float64(time.Now().Unix()),
 		Streams:       []tiktok.Stream{},
 		CookieProfile: &cp,
@@ -1200,6 +1240,8 @@ func (s *State) RemoveAccount(name string) {
 	delete(s.stats, key)
 	delete(s.jobs, key)
 	delete(s.manualStop, key)
+	delete(s.resumePending, key)
+	delete(s.offlineSince, key)
 	delete(s.nextCheck, key)
 	delete(s.checkBackoff, key)
 	delete(s.lastJobEnd, key)
@@ -1298,6 +1340,27 @@ func (s *State) Reorder(order []string) {
 	s.mu.Unlock()
 	s.Save()
 	s.broadcastAccounts()
+}
+
+// ProviderFor returns the platform provider for an account (defaults to tiktok).
+func (s *State) ProviderFor(acc *Account) platform.Provider {
+	if acc != nil && acc.Platform != "" {
+		if p := platform.Get(acc.Platform); p != nil {
+			return p
+		}
+	}
+	return platform.Get("tiktok")
+}
+
+// PlatformFor is a convenience for callers that only have a username.
+func (s *State) PlatformFor(name string) platform.Provider {
+	key := strings.ToLower(strings.TrimSpace(name))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if acc, ok := s.accounts[key]; ok {
+		return s.ProviderFor(acc)
+	}
+	return platform.Get("tiktok")
 }
 
 func (s *State) AccountCount() int {

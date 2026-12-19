@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -22,6 +23,8 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
+	"github.com/fervids/Live-Recorder-Studio/internal/platform"
+	"github.com/fervids/Live-Recorder-Studio/internal/platforms/kick"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
@@ -643,6 +646,85 @@ func (s *State) checkAccount(name string, respectSchedule, waitForCheck bool) (m
 	return s.checkAccountClaimed(key, name)
 }
 
+// classifyCookieError maps platform error text to a cookie-health verdict.
+// Empty string means the error is unrelated to authentication.
+func classifyCookieError(msg string) string {
+	if msg == "" {
+		return ""
+	}
+	low := strings.ToLower(msg)
+	authMarkers := []string{
+		"login required", "add your cookies", "cookies.json", "captcha",
+		"country blocked", "country blacklisted", "private, login",
+		"account is private", "live is private", "follow the creator",
+		"authentication", "unauthorized", "session expired",
+	}
+	for _, m := range authMarkers {
+		if strings.Contains(low, m) {
+			return "expired"
+		}
+	}
+	if strings.Contains(low, "blocked") || strings.Contains(low, "rate limit") {
+		return "blocked"
+	}
+	return ""
+}
+
+// CheckCookieHealth actively probes the cookie profile assigned to an account
+// and records the verdict. It is safe to call from an HTTP handler.
+// resumeWindowS is how long a dropped stream may stay offline before the
+// pending auto-resume is abandoned (Phase 1c).
+func (s *State) resumeWindowS() float64 {
+	v := toFloatLoose(s.Setting("resume_window_seconds"), 120)
+	if v < 0 {
+		return 0
+	}
+	if v > 3600 {
+		return 3600
+	}
+	return v
+}
+
+func (s *State) CheckCookieHealth(name string) (string, error) {
+	key := strings.ToLower(strings.TrimSpace(name))
+	s.mu.Lock()
+	acc := s.accounts[key]
+	if acc == nil {
+		s.mu.Unlock()
+		return "", errors.New("account not found")
+	}
+	provider := s.ProviderFor(acc)
+	accUsername := acc.Username
+	cookieProfile := acc.CookieProfile
+	platformID := acc.Platform
+	s.mu.Unlock()
+
+	cookies, deviceID := s.cookieProfile(cookieProfile)
+	rc := platform.ResolveContext{
+		Ctx:      context.Background(),
+		Cookies:  cookies,
+		DeviceID: deviceID,
+		Proxy:    s.SettingString("proxy"),
+		TimeoutS: s.requestTimeoutS(),
+	}
+	status, err := provider.CheckCookies(rc)
+	if status == "" {
+		status = "unknown"
+	}
+	s.mu.Lock()
+	if current := s.accounts[key]; current != nil {
+		current.CookieStatus = status
+		current.CookieCheckedAt = float64(time.Now().Unix())
+	}
+	s.mu.Unlock()
+	if platformID != "tiktok" {
+		// Non-authenticated platforms always report ok.
+		_ = accUsername
+	}
+	s.broadcastAccounts()
+	return status, err
+}
+
 func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	s.mu.Lock()
 	accRef := s.accounts[key]
@@ -661,9 +743,34 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	if roomID != "" && float64(time.Now().Unix())-roomResolvedAt > 86400 {
 		roomID = ""
 	}
+	// Determine platform for this account (defaults to tiktok).
+	platformID := "tiktok"
+	s.mu.Lock()
+	if accRef2 := s.accounts[key]; accRef2 != nil && accRef2.Platform != "" {
+		platformID = accRef2.Platform
+	}
+	s.mu.Unlock()
+
 	var info liveinfo.Info
 	if s.fetchOverride != nil {
 		info = s.fetchOverride(accUsername, "", roomID)
+	} else if platformID != "tiktok" {
+		prov := platform.Get(platformID)
+		if prov == nil {
+			prov = platform.Get("tiktok")
+		}
+		rc := platform.ResolveContext{
+			Ctx:      context.Background(),
+			Cookies:  cookies,
+			DeviceID: deviceID,
+			Proxy:    s.SettingString("proxy"),
+			TimeoutS: s.requestTimeoutS(),
+		}
+		if resolved, err := prov.Resolve(rc, accUsername, "", roomID); err != nil {
+			info = liveinfo.Info{IsUnknown: true, Error: err.Error()}
+		} else {
+			info = resolved
+		}
 	} else {
 		fetcher := s.fetcherFor(cookies, deviceID)
 		info = fetcher.Fetch(context.Background(), accUsername, "", roomID)
@@ -746,6 +853,19 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	} else {
 		accNow.Error = info.Error
 	}
+	// Cookie health (Phase 1a): classify auth/login failures surfaced by the
+	// platform fetch so the UI can badge the account and auto-record can pause.
+	switch classified := classifyCookieError(info.Error); {
+	case classified != "":
+		accNow.CookieStatus = classified
+	case info.IsUnknown:
+		// Network uncertainty is not a cookie verdict; keep last status.
+	case info.Error != "":
+		accNow.CookieStatus = "unknown"
+	default:
+		accNow.CookieStatus = "ok"
+	}
+	accNow.CookieCheckedAt = float64(time.Now().Unix())
 	if fetchAvatarBlob != "" {
 		accNow.avatarCached = fetchAvatarBlob
 		accNow.AvatarCacheSource = info.AvatarURL
@@ -841,6 +961,22 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	// Python logs with the (possibly re-resolved) username; accUsername is
 	// the pre-check name, matching on the common path.
 	s.Log(logLevel, msg)
+	// Phase 1c: if an auto-recording ended because the stream dropped and the
+	// creator came back within the resume window, start a fresh recording.
+	if info.IsLive {
+		window := s.resumeWindowS() // Setting() locks s.mu — call before locking
+		s.mu.Lock()
+		pending := s.resumePending[key]
+		since := s.offlineSince[key]
+		shouldResume := pending && since > 0 && float64(time.Now().Unix())-since <= window
+		delete(s.resumePending, key)
+		delete(s.offlineSince, key)
+		s.mu.Unlock()
+		if shouldResume {
+			s.Log("info", fmt.Sprintf("Stream reconnected — resuming recording for @%s.", accUsername))
+			s.StartRecording(name, true)
+		}
+	}
 	s.Broadcast("account", map[string]any{"account": pubNoStreams})
 	if becameLive {
 		username := accUsername
@@ -1044,6 +1180,10 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		}
 	}
 	cookies, deviceID := s.cookieProfile(acc.CookieProfile)
+	platformID := "tiktok"
+	if acc.Platform != "" {
+		platformID = acc.Platform
+	}
 	var prefetched []tiktok.Stream
 	var prefetchedAt float64
 	if automatic {
@@ -1065,6 +1205,17 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		PrefetchedStreams: prefetched,
 		PrefetchedAt:      prefetchedAt,
 		NewAPI: func(proxyOverride string) recorder.API {
+			if platformID != "tiktok" {
+				api := tiktok.NewAPI(tiktok.Options{
+					Proxy:           proxyOverride,
+					Cookies:         cookies,
+					DeviceID:        deviceID,
+					Profile:         profile,
+					Pacer:           pacer,
+					DefaultTimeoutS: timeout,
+				})
+				return kickplatform.NewRecorderAPI(api, acc.Username)
+			}
 			return tiktok.NewAPI(tiktok.Options{
 				Proxy:           proxyOverride,
 				Cookies:         cookies,
@@ -1135,6 +1286,8 @@ func (s *State) StopRecording(name string) {
 		return
 	}
 	s.manualStop[key] = true
+	delete(s.resumePending, key)
+	delete(s.offlineSince, key)
 	s.mu.Unlock()
 	job.RequestStop()
 	s.Log("info", fmt.Sprintf("Stopping @%s…", username))
@@ -1224,10 +1377,26 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		accepts := false
 		s.mu.Lock()
 		if !superseded {
-			if _, ok := s.accounts[key]; ok {
+			if accRef, ok := s.accounts[key]; ok {
 				s.lastJobEnd[key] = float64(time.Now().Unix())
 				delete(s.jobProgress, key)
 				accepts = true
+				if stats.Status == "error" {
+					kind, _, _ := telemetry.ClassifyError(stats.Message, "recording")
+					accRef.LastFailureKind = kind
+					// Phase 1c: arm resume for a dropped live stream (not a
+					// permanent failure such as ffmpeg missing or disk full).
+					if kind == "stream_unavailable" || kind == "stream_stalled" {
+						if accRef.AutoRecord {
+							s.resumePending[key] = true
+							s.offlineSince[key] = float64(time.Now().Unix())
+						}
+					}
+				} else if stats.Status == "done" {
+					accRef.LastFailureKind = ""
+					delete(s.resumePending, key)
+					delete(s.offlineSince, key)
+				}
 				st, ok := s.stats[key]
 				if !ok {
 					st = map[string]any{"samples": [][]int64{}, "sessions": int64(0), "seconds": 0.0}

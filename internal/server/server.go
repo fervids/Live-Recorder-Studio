@@ -1065,6 +1065,13 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			case "check":
 				acc, _ := s.State.CheckAccount(name, false)
 				s.writeJSON(w, r, 200, map[string]any{"account": acc})
+			case "check-cookies":
+				status, err := s.State.CheckCookieHealth(name)
+				if err != nil {
+					s.writeError(w, r, err.Error(), 400)
+					return
+				}
+				s.writeJSON(w, r, 200, map[string]any{"cookie_status": status, "account": s.State.PublicAccount(name)})
 			case "record":
 				s.writeJSON(w, r, 200, map[string]any{"account": s.State.StartRecording(name, false)})
 			case "stop":

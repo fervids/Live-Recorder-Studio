@@ -58,7 +58,8 @@ func TestPublicAccountShape(t *testing.T) {
 		"username", "auto_record", "live", "viewers", "likes", "title",
 		"nickname", "avatar", "cover", "avatar_cached", "room_id", "streams",
 		"last_checked", "error", "recording", "elapsed", "bytes",
-		"job_status", "cookie_profile", "tags", "notes", "priority",
+		"job_status", "cookie_profile", "tags", "notes", "priority", "platform",
+		"cookie_status", "cookie_checked_at", "last_failure_kind",
 	}
 	if len(pub) != len(want) {
 		t.Fatalf("public keys = %d, want %d: %v", len(pub), len(want), keys(pub))
@@ -73,6 +74,22 @@ func TestPublicAccountShape(t *testing.T) {
 	}
 	if pub["avatar_cached"] != nil {
 		t.Errorf("avatar_cached = %v, want nil without cache", pub["avatar_cached"])
+	}
+}
+
+func TestClassifyCookieError(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"", ""},
+		{"Captcha required or country blocked. Use a VPN", "expired"},
+		{"Account is private, login required. Please add your cookies", "expired"},
+		{"Live is private, login required", "expired"},
+		{"HTTP 429 rate limit", "blocked"},
+		{"dial tcp: connection refused", ""},
+	}
+	for _, c := range cases {
+		if got := classifyCookieError(c.in); got != c.want {
+			t.Errorf("classifyCookieError(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

@@ -47,8 +47,9 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		AutoRecord: acc.AutoRecord,
 		Live:       acc.Live,
 		Recording:  recording,
-		RoomID:     acc.RoomID,
-		HasRoom:    acc.RoomID != "",
+		RoomID:       acc.RoomID,
+		HasRoom:      acc.RoomID != "",
+		CookieStatus: acc.CookieStatus,
 	}, true
 }
 
