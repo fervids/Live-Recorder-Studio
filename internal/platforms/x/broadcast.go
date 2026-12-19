@@ -54,14 +54,35 @@ type statusPayload struct {
 	} `json:"source"`
 }
 
-func newClient(proxy string, timeout time.Duration) *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	if proxy != "" {
-		if parsed, err := url.Parse(proxy); err == nil {
-			transport.Proxy = http.ProxyURL(parsed)
-		}
+// validProxy only accepts a complete proxy URL. A bare placeholder such as
+// "proxy.example" parses successfully but has no scheme; Go would then try
+// to dial it as a proxy host and every request would fail. Ignore it and go
+// direct instead.
+func validProxy(raw string) *url.URL {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
 	}
-	return &http.Client{Transport: transport, Timeout: timeout}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return nil
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https", "socks5", "socks5h":
+		return u
+	default:
+		return nil
+	}
+}
+
+func newClient(proxy string, timeout time.Duration) (*http.Client, bool) {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	usedProxy := false
+	if parsed := validProxy(proxy); parsed != nil {
+		transport.Proxy = http.ProxyURL(parsed)
+		usedProxy = true
+	}
+	return &http.Client{Transport: transport, Timeout: timeout}, usedProxy
 }
 
 func getJSON(ctx context.Context, client *http.Client, rawURL string, dst any) error {
@@ -117,11 +138,23 @@ func FetchBroadcast(ctx context.Context, id, proxy string, timeoutS float64) (Br
 	if timeoutS <= 0 {
 		timeoutS = 20
 	}
-	client := newClient(proxy, time.Duration(timeoutS*float64(time.Second)))
+	timeout := time.Duration(timeoutS * float64(time.Second))
+	client, usedProxy := newClient(proxy, timeout)
+	// A stale or malformed proxy setting must not make X broadcasts unusable:
+	// retry once without the proxy if the proxied request fails.
+	get := func(rawURL string, dst any) error {
+		err := getJSON(ctx, client, rawURL, dst)
+		if err != nil && usedProxy {
+			direct, _ := newClient("", timeout)
+			client, usedProxy = direct, false
+			err = getJSON(ctx, client, rawURL, dst)
+		}
+		return err
+	}
 
 	var payload broadcastPayload
 	showURL := apiBase + "/broadcasts/show.json?ids=" + url.QueryEscape(id) + "&include_events=true"
-	if err := getJSON(ctx, client, showURL, &payload); err != nil {
+	if err := get(showURL, &payload); err != nil {
 		return result, err
 	}
 
@@ -153,7 +186,7 @@ func FetchBroadcast(ctx context.Context, id, proxy string, timeoutS float64) (Br
 
 	var status statusPayload
 	statusURL := apiBase + "/live_video_stream/status/" + url.PathEscape(result.MediaKey)
-	if err := getJSON(ctx, client, statusURL, &status); err != nil {
+	if err := get(statusURL, &status); err != nil {
 		return result, err
 	}
 	result.StreamStatus = status.Source.Status

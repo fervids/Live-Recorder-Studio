@@ -137,6 +137,22 @@ func TestResolveAPIFailure(t *testing.T) {
 	}
 }
 
+func TestResolveWithBrokenProxySetting(t *testing.T) {
+	fakeXAPI(t, "RUNNING")
+	for _, proxy := range []string{"proxy.example", "http://127.0.0.1:1", "ftp://proxy.example:21"} {
+		info, err := (XProvider{}).Resolve(platform.ResolveContext{Proxy: proxy}, "x_"+testBroadcastID, "", "")
+		if err != nil || info.IsUnknown || !info.IsLive {
+			t.Errorf("proxy %q: live=%v unknown=%v err=%v (%s)", proxy, info.IsLive, info.IsUnknown, err, info.Error)
+		}
+	}
+	if validProxy("proxy.example") != nil || validProxy("ftp://proxy.example:21") != nil {
+		t.Error("invalid proxy accepted")
+	}
+	if validProxy("http://proxy.local:8080") == nil {
+		t.Error("valid proxy rejected")
+	}
+}
+
 func TestValidPlaybackURL(t *testing.T) {
 	if !validPlaybackURL(testPlayback) {
 		t.Error("real X playback URL rejected")

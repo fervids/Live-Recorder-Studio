@@ -4592,6 +4592,14 @@ function platformGlyph(id) {
   return id === "x" ? "𝕏" : id === "kick" ? "▶" : "♪";
 }
 
+function friendlyChoiceError(msg) {
+  const text = String(msg || "");
+  if (/proxyconnect|no such host|dial tcp|connection refused|i\/o timeout|context deadline|certificate/i.test(text)) {
+    return "Can't reach X. Check your connection or the proxy in Settings → Proxy.";
+  }
+  return text;
+}
+
 // Accept x.com|twitter.com/i/broadcasts/<id> (with optional protocol/host
 // prefix and query/fragment) and bare broadcast IDs. "@handle" never matches.
 function detectXInput(raw) {
@@ -4921,10 +4929,10 @@ async function resolveChoiceSource(info) {
     const st = String(res?.state || "").toUpperCase();
     if (st === "RUNNING" || (!st && res?.live === true)) setPlatformChoiceState("live");
     else if (st === "ENDED" || st === "NOT_STARTED") setPlatformChoiceState("ended");
-    else setPlatformChoiceState("error", res?.error || "");
+    else setPlatformChoiceState("error", friendlyChoiceError(res?.error || ""));
   } catch (e) {
     if (state.choiceController !== controller || e?.name === "AbortError") return;
-    setPlatformChoiceState("error", e?.message || "");
+    setPlatformChoiceState("error", friendlyChoiceError(e?.message || ""));
   } finally {
     if (state.choiceController === controller) state.choiceController = null;
   }
