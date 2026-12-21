@@ -1090,7 +1090,7 @@ function renderStrip() {
     const cover = acc.cover || acc.avatar;
     el.innerHTML = `
       <div class="tile-fallback">${esc(initial(acc.username))}</div>
-      ${cover ? `<img src="${esc(cover)}" alt="" onerror="this.remove()"/>` : ""}
+      ${cover ? `<img src="${esc(cover)}" alt="" width="150" height="200" onerror="this.remove()"/>` : ""}
       <div class="tile-shade"></div>
       <span class="tile-live">LIVE</span>
       ${isRecording(acc) ? '<span class="tile-rec"></span>' : ""}
@@ -1569,10 +1569,10 @@ function avatarContentType(b64) {
 // refreshable fallback, and its failure falls back to initials.
 function avatarHtml(acc) {
   if (acc.avatar_cached) {
-    return `<img src="${esc("data:" + avatarContentType(acc.avatar_cached) + ";base64," + acc.avatar_cached)}"/>`;
+    return `<img src="${esc("data:" + avatarContentType(acc.avatar_cached) + ";base64," + acc.avatar_cached)}" alt="${esc(acc.username)} avatar"/>`;
   }
   if (acc.avatar) {
-    return `<img src="${esc(acc.avatar)}" onerror="avatarFallback(this)" data-user="${esc(acc.username)}"/>`;
+    return `<img src="${esc(acc.avatar)}" alt="${esc(acc.username)} avatar" onerror="avatarFallback(this)" data-user="${esc(acc.username)}"/>`;
   }
   return esc(initial(acc.username));
 }
@@ -1973,10 +1973,12 @@ function renderWatchlist() {
     return;
   }
   state.accounts.forEach((acc) => {
-    const row = document.createElement("div");
+    const row = document.createElement("button");
+    row.type = "button";
     row.className = "watch-row" + (state.hero?.username === acc.username ? " active" : "");
+    row.setAttribute("aria-label", `${acc.username}, ${acc.live ? "live, play" : "offline"}`);
     row.innerHTML = `
-      <span class="watch-dot ${acc.live ? "live" : ""}"></span>
+      <span class="watch-dot ${acc.live ? "live" : ""}" aria-hidden="true"></span>
       <span class="watch-name">@${esc(acc.username)}</span>
       <span class="watch-viewers">${acc.live ? fmtNum(acc.viewers) : ""}</span>`;
     row.addEventListener("click", () => {
@@ -2150,7 +2152,7 @@ function renderRecordings() {
       .join(" · ");
     row.innerHTML = `
       <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""}/></label>
-      <div class="rec-thumb">${thumbnail ? `<img src="${esc(thumbnail)}" alt="" />` : '<span>▶</span>'}</div>
+      <div class="rec-thumb">${thumbnail ? `<img src="${esc(thumbnail)}" alt="" width="64" height="48" />` : '<span>▶</span>'}</div>
       <div>
         <div class="rec-name">${esc(rec.name)}</div>
         <div class="rec-sub">${esc(when)}${metaLine ? ` · ${esc(metaLine)}` : ""}${rec.faststart === false ? ' · <b class="warn-text">not seekable</b>' : ""}</div>
