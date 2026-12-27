@@ -157,8 +157,15 @@ describe("telemetry ingestion", () => {
 describe("admin auth and endpoints", () => {
   it("requires auth for admin endpoints", async () => {
     const { env, deps } = setup();
-    const anon = await handleRequest(new Request("http://worker.test/api/admin/overview"), env, deps);
+    const anon = await handleRequest(
+      new Request("http://worker.test/api/admin/overview", {
+        headers: { Origin: "http://localhost:5173" },
+      }),
+      env,
+      deps,
+    );
     expect(anon.status).toBe(401);
+    expect(anon.headers.get("Access-Control-Allow-Origin")).toBe("http://localhost:5173");
     const wrong = await handleRequest(adminGet("/api/admin/overview", "nope"), env, deps);
     expect(wrong.status).toBe(401);
   });
