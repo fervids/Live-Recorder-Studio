@@ -18,7 +18,7 @@ import (
 
 func clearTelemetryEnv(t *testing.T) {
 	t.Helper()
-	keys := []string{"TLR_TELEMETRY", "TLR_TELEMETRY_ENDPOINT", "CI", "PYTEST_CURRENT_TEST"}
+	keys := []string{"TLR_TELEMETRY", "TLR_TELEMETRY_ENDPOINT", "TLR_TEST_BUILD", "CI", "PYTEST_CURRENT_TEST"}
 	saved := map[string]*string{}
 	for _, k := range keys {
 		if v, ok := os.LookupEnv(k); ok {
@@ -603,6 +603,30 @@ func TestEnvDisableSwitches(t *testing.T) {
 	c3 := NewClient(statePath(t), enabledTrue(), coll.url())
 	if !c3.Enabled() {
 		t.Errorf("CI=false must not disable telemetry")
+	}
+}
+
+func TestTestBuildNeverSendsTelemetry(t *testing.T) {
+	clearTelemetryEnv(t)
+	coll := newCollector(t)
+
+	for _, v := range []string{"1", "true", "yes", "on"} {
+		t.Setenv("TLR_TEST_BUILD", v)
+		if !EnvDisabled() || !IsTestBuild() {
+			t.Errorf("TLR_TEST_BUILD=%q must mark a test build", v)
+		}
+		c := NewClient(statePath(t), enabledTrue(), coll.url())
+		c.Start()
+		c.AppStarted()
+		c.Heartbeat()
+		c.FlushSync(0)
+		c.Stop(0)
+		if c.Enabled() || c.Queued() != 0 {
+			t.Errorf("TLR_TEST_BUILD=%q client enabled=%v queued=%d, want false/0", v, c.Enabled(), c.Queued())
+		}
+	}
+	if got := len(coll.requests()); got != 0 {
+		t.Errorf("test build posted %d request(s) to the collector, want 0", got)
 	}
 }
 

@@ -50,3 +50,19 @@ func TestStartTelemetrySkippedWhenDisabled(t *testing.T) {
 		t.Errorf("telemetry_state.json exists (stat err = %v), want none created while disabled", err)
 	}
 }
+
+func TestTestBuildNeverCreatesTelemetryClient(t *testing.T) {
+	s := newTestState(t, nil)
+	s.SetTelemetryDisabledByBuild(true)
+	s.startTelemetry()
+	s.RefreshTelemetry()
+	if s.telemetryClient() != nil {
+		t.Fatal("telemetry client created in a test build")
+	}
+	if _, err := os.Stat(filepath.Join(s.dataDir, "telemetry_state.json")); !os.IsNotExist(err) {
+		t.Errorf("telemetry_state.json exists (stat err = %v), want none in a test build", err)
+	}
+	if pub := s.TelemetryPublic(); pub["disabled_by_build"] != true {
+		t.Errorf("TelemetryPublic disabled_by_build = %v, want true", pub["disabled_by_build"])
+	}
+}

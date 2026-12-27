@@ -130,6 +130,41 @@ export interface FeedRow {
   error_kind: string | null;
   error_detail: string | null;
   recording_seconds: number | null;
+  /** Number of identical events collapsed into this feed row. */
+  occurrences: number;
+}
+
+export type FeedbackCategory = "bug" | "idea" | "question" | "other";
+
+export interface FeedbackItem {
+  id: number;
+  install_short: string;
+  category: FeedbackCategory;
+  message: string;
+  app_version: string | null;
+  os: string | null;
+  created_at: number;
+  reply_count: number;
+  last_reply_at: number | null;
+}
+
+/** Maintainer answer delivered to the install that submitted the feedback. */
+export interface ReplyItem {
+  id: number;
+  feedback_id: number;
+  message: string;
+  created_at: number;
+}
+
+/** Maximum replies returned to one install by GET /api/telemetry/replies. */
+export const MAX_REPLIES = 25;
+
+/** Redacted feedback ready to store; version and os come from the install row. */
+export interface ValidFeedback {
+  install_id: string;
+  category: FeedbackCategory;
+  message: string;
+  created_at: number;
 }
 
 export interface InstallationRow {
@@ -157,20 +192,37 @@ export interface InstallationRow {
   snapshot: Record<string, number | string | string[]> | null;
 }
 
+export type HealthStatus = "healthy" | "idle" | "client_errors";
+
 export interface HealthDiag {
   generated_at: number;
+  status: HealthStatus;
+  status_reason: string;
   events_total: number;
   events_last_hour: number;
   errors_last_hour: number;
   error_rate_last_hour: number | null;
   installs_active_1h: number;
+  duplicate_installs: number;
   oldest_event_at: number | null;
   newest_event_at: number | null;
 }
 
+export interface IngestResult {
+  accepted: number;
+  duplicates: number;
+  installs_merged: number;
+}
+
+export interface DedupeResult {
+  events_removed: number;
+  installs_merged: number;
+}
+
 export interface Store {
   ping(): Promise<boolean>;
-  ingest(events: ValidEvent[]): Promise<number>;
+  ingest(events: ValidEvent[]): Promise<IngestResult>;
+  dedupeInstalls(): Promise<DedupeResult>;
   forgetInstall(installId: string): Promise<boolean>;
   rateHit(key: string, windowStart: number, amount: number): Promise<number>;
   overview(now: number): Promise<Overview>;
@@ -179,8 +231,17 @@ export interface Store {
   recordingStats(since: number): Promise<Overview["recordings_7d"]>;
   errorsGrouped(since: number, limit?: number): Promise<ErrorGroupRow[]>;
   feed(limit: number): Promise<FeedRow[]>;
+  submitFeedback(feedback: ValidFeedback): Promise<void>;
+  feedback(limit: number): Promise<FeedbackItem[]>;
+  addFeedbackReply(feedbackId: number, message: string, now: number): Promise<ReplyItem | null>;
+  repliesForInstall(installId: string): Promise<ReplyItem[]>;
   installations(limit: number, offset: number): Promise<{ rows: InstallationRow[]; total: number }>;
   insights(now: number): Promise<Insights>;
   health(now: number): Promise<HealthDiag>;
-  prune(eventOlderThan: number, rateOlderThan: number): Promise<{ eventsDeleted: number; rateDeleted: number }>;
+  prune(eventOlderThan: number, rateOlderThan: number): Promise<{
+    eventsDeleted: number;
+    rateDeleted: number;
+    feedbackDeleted: number;
+    repliesDeleted: number;
+  }>;
 }

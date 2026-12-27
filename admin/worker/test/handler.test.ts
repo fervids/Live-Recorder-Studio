@@ -120,13 +120,27 @@ describe("telemetry ingestion", () => {
 
   it("rate limits per installation per minute", async () => {
     const { env, deps, store } = setup();
-    const batchOf = (n: number) => Array.from({ length: n }, () => event({ type: "heartbeat" }));
-    expect((await handleRequest(post("/api/telemetry", { events: batchOf(50) }), env, deps)).status).toBe(200);
-    expect((await handleRequest(post("/api/telemetry", { events: batchOf(50) }), env, deps)).status).toBe(200);
+    const batchOf = (n: number, start = 0) => Array.from({ length: n }, (_, i) =>
+      event({ type: "heartbeat", ts: iso(NOW - 7200 + (start + i) * 10) }));
+    expect((await handleRequest(post("/api/telemetry", { events: batchOf(50, 0) }), env, deps)).status).toBe(200);
+    expect((await handleRequest(post("/api/telemetry", { events: batchOf(50, 50) }), env, deps)).status).toBe(200);
     const third = await handleRequest(post("/api/telemetry", { events: batchOf(50) }), env, deps);
     expect(third.status).toBe(429);
     expect(third.headers.get("Retry-After")).toBeTruthy();
     expect(store.events).toHaveLength(100);
+  });
+
+  it("drops telemetry tagged by a test build before touching D1", async () => {
+    const { env, deps, store } = setup();
+    const res = await handleRequest(
+      post("/api/telemetry", { events: [event()] }, { "X-TLR-Test-Build": "1" }),
+      env,
+      deps,
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, accepted: 0, dropped_test_build: true });
+    expect(store.events).toHaveLength(0);
+    expect(store.installs.size).toBe(0);
   });
 
   it("forget erases an installation", async () => {

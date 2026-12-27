@@ -60,6 +60,7 @@ export interface FeedItem {
   error_kind: string | null;
   error_detail: string | null;
   recording_seconds: number | null;
+  occurrences: number;
 }
 
 export interface InstallationSnapshot {
@@ -91,13 +92,35 @@ export interface Installation {
   snapshot: InstallationSnapshot | null;
 }
 
+export interface FeedbackItem {
+  id: number;
+  install_short: string;
+  category: "bug" | "idea" | "question" | "other";
+  message: string;
+  app_version: string | null;
+  os: string | null;
+  created_at: number;
+  reply_count: number;
+  last_reply_at: number | null;
+}
+
+export interface ReplyItem {
+  id: number;
+  feedback_id: number;
+  message: string;
+  created_at: number;
+}
+
 export interface HealthDiag {
   generated_at: number;
+  status: "healthy" | "idle" | "client_errors";
+  status_reason: string;
   events_total: number;
   events_last_hour: number;
   errors_last_hour: number;
   error_rate_last_hour: number | null;
   installs_active_1h: number;
+  duplicate_installs: number;
   oldest_event_at: number | null;
   newest_event_at: number | null;
 }

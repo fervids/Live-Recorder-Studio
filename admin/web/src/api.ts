@@ -4,6 +4,7 @@
 
 import type {
   ErrorGroup,
+  FeedbackItem,
   FeedItem,
   HealthDiag,
   Insights,
@@ -11,6 +12,7 @@ import type {
   Overview,
   RangeName,
   RecordingStats,
+  ReplyItem,
   SeriesRow,
   VersionRow,
 } from "./types";
@@ -64,10 +66,23 @@ export const api = {
   errors: (range: RangeName) =>
     request<{ range: RangeName; groups: ErrorGroup[] }>(`/api/admin/errors?range=${range}`),
   feed: (limit = 30) => request<{ feed: FeedItem[] }>(`/api/admin/feed?limit=${limit}`),
+  feedback: (limit = 50) => request<{ feedback: FeedbackItem[] }>(`/api/admin/feedback?limit=${limit}`),
+  replyToFeedback: (id: number, message: string) =>
+    request<{ ok: true; reply: ReplyItem }>(`/api/admin/feedback/${id}/reply`, {
+      method: "POST",
+      headers: { "X-TLR-Admin": "1" },
+      body: JSON.stringify({ message }),
+    }),
   installations: (limit: number, offset: number) =>
     request<{ installations: Installation[]; total: number; limit: number; offset: number }>(
       `/api/admin/installations?limit=${limit}&offset=${offset}`,
     ),
+  dedupe: () =>
+    request<{ events_removed: number; installs_merged: number }>("/api/admin/dedupe", {
+      method: "POST",
+      headers: { "X-TLR-Admin": "1" },
+      body: "{}",
+    }),
   health: () => request<HealthDiag>("/api/admin/health"),
   insights: () => request<Insights>("/api/admin/insights"),
 };

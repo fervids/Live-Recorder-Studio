@@ -29,6 +29,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
+	"github.com/fervids/Live-Recorder-Studio/internal/telemetry"
 	"github.com/fervids/Live-Recorder-Studio/internal/updater"
 	"github.com/fervids/Live-Recorder-Studio/internal/videoedit"
 )
@@ -626,6 +627,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, r, 200, out)
 	case p == "/api/telemetry/status":
 		s.writeJSON(w, r, 200, s.State.TelemetryPublic())
+	case p == "/api/feedback/replies":
+		s.feedbackRepliesHandler(w, r)
 	case p == "/api/ui/heartbeat":
 		s.TouchUI()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
@@ -1108,6 +1111,8 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		}
 		s.TouchUI()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/feedback":
+		s.feedbackHandler(w, r, ctx)
 	case p == "/api/ui/show":
 		if _, rerr := body(); rerr != nil {
 			s.fail(w, r, rerr)
@@ -1196,6 +1201,199 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	default:
 		s.writeError(w, r, "Not found", 404)
 	}
+}
+
+// POST /api/feedback forwards a short in-app note to the telemetry service so
+// it lands in the maintainer's admin dashboard. It shares the anonymous install
+// ID and endpoint with telemetry and refuses when telemetry is off.
+func (s *Server) feedbackHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
+	data, rerr := ctx.bodyObject()
+	if rerr != nil {
+		s.fail(w, r, rerr)
+		return
+	}
+	pub := s.State.TelemetryPublic()
+	if telemetry.EnvDisabled() || pub["disabled_by_build"] == true ||
+		pub["enabled_setting"] == false || !s.State.SettingBool("telemetry_enabled", true) {
+		s.writeError(w, r, "Feedback needs telemetry enabled.", 409)
+		return
+	}
+	installID, _ := pub["install_id"].(string)
+	installID = strings.TrimSpace(installID)
+	if installID == "" {
+		s.writeError(w, r, "Feedback needs telemetry enabled.", 409)
+		return
+	}
+	category, _ := data["category"].(string)
+	category = strings.ToLower(strings.TrimSpace(category))
+	switch category {
+	case "bug", "idea", "question", "other":
+	default:
+		category = "other"
+	}
+	message, _ := data["message"].(string)
+	message = strings.TrimSpace(message)
+	if message == "" {
+		s.writeError(w, r, "Write a message first.", 400)
+		return
+	}
+	if runes := []rune(message); len(runes) > 1000 {
+		message = string(runes[:1000])
+	}
+	// TelemetryPublic resolves the same endpoint as the telemetry client
+	// (setting, then TLR_TELEMETRY_ENDPOINT, then DefaultEndpoint), so feedback
+	// always follows the collector this install is actually using.
+	endpoint := ""
+	if ep, ok := pub["endpoint"].(string); ok {
+		endpoint = strings.TrimSpace(ep)
+	}
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(s.State.SettingString("telemetry_endpoint"))
+	}
+	if endpoint == "" {
+		endpoint = telemetry.DefaultEndpoint
+	}
+	endpoint = strings.TrimRight(endpoint, "/")
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
+		s.writeError(w, r, "Feedback service is not configured.", 503)
+		return
+	}
+	payload, err := json.Marshal(map[string]string{
+		"install_id": installID,
+		"category":   category,
+		"message":    message,
+	})
+	if err != nil {
+		s.writeError(w, r, "Could not send feedback.", 500)
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost,
+		endpoint+"/api/telemetry/feedback", bytes.NewReader(payload))
+	if err != nil {
+		s.writeError(w, r, "Could not send feedback.", 503)
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", "LiveRecorderStudio-Telemetry/1")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		s.writeError(w, r, "Could not reach the feedback service. Try again later or use GitHub Issues.", 503)
+		return
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		if msg, ok := out["error"].(string); ok && msg != "" {
+			s.writeError(w, r, cleanFeedbackError(msg), resp.StatusCode)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+		return
+	}
+	msg := ""
+	if out != nil {
+		msg, _ = out["error"].(string)
+	}
+	if msg == "" {
+		msg = fmt.Sprintf("Feedback service returned HTTP %d.", resp.StatusCode)
+	}
+	s.writeError(w, r, cleanFeedbackError(msg), resp.StatusCode)
+}
+
+func cleanFeedbackError(msg string) string {
+	msg = strings.TrimSpace(msg)
+	if r := []rune(msg); len(r) > 240 {
+		msg = string(r[:240])
+	}
+	if msg == "" {
+		return "Could not send feedback. Try again later or use GitHub Issues."
+	}
+	return msg
+}
+
+// GET /api/feedback/replies fetches replies to this install's feedback from the
+// telemetry service. Telemetry-off or any upstream failure yields an empty list
+// so the UI never has to handle an error.
+func (s *Server) feedbackRepliesHandler(w http.ResponseWriter, r *http.Request) {
+	empty := func() { s.writeJSON(w, r, 200, map[string]any{"replies": []any{}}) }
+	pub := s.State.TelemetryPublic()
+	if telemetry.EnvDisabled() || pub["disabled_by_build"] == true ||
+		pub["enabled_setting"] == false || !s.State.SettingBool("telemetry_enabled", true) {
+		empty()
+		return
+	}
+	installID, _ := pub["install_id"].(string)
+	installID = strings.TrimSpace(installID)
+	if installID == "" {
+		empty()
+		return
+	}
+	endpoint := ""
+	if ep, ok := pub["endpoint"].(string); ok {
+		endpoint = strings.TrimSpace(ep)
+	}
+	if endpoint == "" {
+		endpoint = strings.TrimSpace(s.State.SettingString("telemetry_endpoint"))
+	}
+	if endpoint == "" {
+		endpoint = telemetry.DefaultEndpoint
+	}
+	endpoint = strings.TrimRight(endpoint, "/")
+	if !strings.HasPrefix(endpoint, "http://") && !strings.HasPrefix(endpoint, "https://") {
+		empty()
+		return
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet,
+		endpoint+"/api/telemetry/replies?install_id="+url.QueryEscape(installID), nil)
+	if err != nil {
+		empty()
+		return
+	}
+	req.Header.Set("User-Agent", "LiveRecorderStudio-Telemetry/1")
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		empty()
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		empty()
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 256*1024))
+	if err != nil {
+		empty()
+		return
+	}
+	var out struct {
+		Replies []struct {
+			ID         float64 `json:"id"`
+			FeedbackID float64 `json:"feedback_id"`
+			Message    string  `json:"message"`
+			CreatedAt  float64 `json:"created_at"`
+		} `json:"replies"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		empty()
+		return
+	}
+	replies := make([]map[string]any, 0, len(out.Replies))
+	for _, item := range out.Replies {
+		if item.ID < 1 || strings.TrimSpace(item.Message) == "" {
+			continue
+		}
+		replies = append(replies, map[string]any{
+			"id":          int64(item.ID),
+			"feedback_id": int64(item.FeedbackID),
+			"message":     item.Message,
+			"created_at":  int64(item.CreatedAt),
+		})
+	}
+	s.writeJSON(w, r, 200, map[string]any{"replies": replies})
 }
 
 // ---------------------------------------------------------------------------

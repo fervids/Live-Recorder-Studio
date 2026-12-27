@@ -30,6 +30,8 @@ go test ./...
 
 Anything built with `TLR_TEST_BUILD=1` says so explicitly inside the app: the window title, the boot screen, a sidebar badge and a persistent banner all read **TEST BUILD**. Set `TLR_TEST_BUILD=0` to keep the notice off a local build. Official release builds never carry the TEST BUILD tag.
 
+Test builds never send telemetry, even with the setting on: the app checks `TLR_TEST_BUILD` and the `test_build` marker beside the exe before creating a telemetry client, and the collector drops any batch carrying `X-TLR-Test-Build: 1`.
+
 ## Releasing
 
 Bump `Version` in `internal/state/state.go` and `version` in `mygo.json` (they must match; `scripts\build-go.ps1` checks), update `README.md` and `assets/badges/release.svg`, and add `docs/releases/vX.Y.Z.md` with just the highlights (see `docs/releases/TEMPLATE.md`). `scripts/release-notes.ps1` turns those highlights into the published GitHub release notes (with a clear download table and an explanation of the technical assets) and into `CHANGELOG.md`, which MyGo embeds for the in-app release notes window. Commit and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.

@@ -145,6 +145,8 @@ func main() {
 	defer st.Close()
 
 	appState := state.New(st, dataDir, paths.CookiesPath())
+	// Test builds never contribute telemetry to the production collector.
+	appState.SetTelemetryDisabledByBuild(testBuild())
 	webFS, err := fs.Sub(webEmbed, "web")
 	if err != nil {
 		log.Fatalf("web assets: %v", err)

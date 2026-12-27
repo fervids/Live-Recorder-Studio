@@ -35,6 +35,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 )
 
 // DefaultEndpoint is the production collector (telemetry.DEFAULT_ENDPOINT).
@@ -241,12 +243,36 @@ func defaultEndpoint() string {
 
 var falseyEnv = map[string]bool{"0": true, "false": true, "no": true, "off": true, "": true}
 
+// TestBuildHeader is sent by test builds so the collector can drop their
+// events even if a build somehow bypasses the client-side block.
+const TestBuildHeader = "X-TLR-Test-Build"
+
+// IsTestBuild reports whether this binary is a test build, using the same
+// signals as main.go's testBuild(): TLR_TEST_BUILD or a test_build marker
+// beside the executable (staged by scripts/build-go.ps1 for the installer
+// and portable zip).
+func IsTestBuild() bool {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("TLR_TEST_BUILD"))) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	for _, dir := range []string{paths.ExeDir(), "."} {
+		if _, err := os.Stat(filepath.Join(dir, "test_build")); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // EnvDisabled reports whether the environment disables telemetry
-// (TLR_TELEMETRY falsey, CI truthy, or PYTEST_CURRENT_TEST set), mirroring
-// Python's env_disabled().
+// (test builds, TLR_TELEMETRY falsey, CI truthy, or PYTEST_CURRENT_TEST set),
+// mirroring Python's env_disabled() plus the test-build guard.
 func EnvDisabled() bool { return envDisabled() }
 
 func envDisabled() bool {
+	if IsTestBuild() {
+		return true
+	}
 	if raw, ok := os.LookupEnv(enabledEnv); ok && falseyEnv[strings.ToLower(strings.TrimSpace(raw))] {
 		return true
 	}
@@ -938,6 +964,9 @@ func (c *Client) postOutcome(url string, payload []byte, timeoutS float64) (outc
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "LiveRecorderStudio-Telemetry/1")
+	if IsTestBuild() {
+		req.Header.Set(TestBuildHeader, "1")
+	}
 	client := c.httpClient
 	if client == nil {
 		client = http.DefaultClient

@@ -1,19 +1,28 @@
 // D1-backed Store. The `events` table is the source of truth for every
 // metric; `installations` holds only last-seen/version roll-up per install.
 
-import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
+import { eventDedupeKey, machineKey, machineKeyFromRow } from "./dedupe";
+import { MAX_REPLIES } from "./types";
+import { FEEDBACK_CATEGORIES, SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
 import type {
   D1Like,
+  D1Prepared,
+  DedupeResult,
   DistributionRow,
   ErrorGroupRow,
+  FeedbackCategory,
+  FeedbackItem,
   FeedRow,
   HealthDiag,
+  IngestResult,
   InstallationRow,
   Insights,
   Overview,
+  ReplyItem,
   SeriesRow,
   Store,
   ValidEvent,
+  ValidFeedback,
   VersionRow,
 } from "./types";
 
@@ -24,9 +33,17 @@ function num(row: Record<string, unknown> | null | undefined, key: string, fallb
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
+function fmtRoundPct(value: number | null): string {
+  return `${Math.round((value ?? 0) * 100)}%`;
+}
+
 function changesOf(result: unknown): number {
   const meta = (result as { meta?: { changes?: unknown } } | null)?.meta;
   return typeof meta?.changes === "number" ? meta.changes : 0;
+}
+
+function lastRowId(result: unknown): number {
+  return num((result as { meta?: Record<string, unknown> } | null)?.meta, "last_row_id");
 }
 
 export class D1Store implements Store {
@@ -41,93 +58,309 @@ export class D1Store implements Store {
     }
   }
 
-  async ingest(events: ValidEvent[]): Promise<number> {
-    if (!events.length) return 0;
-    const statements = [];
+  async ingest(events: ValidEvent[]): Promise<IngestResult> {
+    if (!events.length) return { accepted: 0, duplicates: 0, installs_merged: 0 };
+
+    // A machine that regenerates its local install UUID (reinstall, cleared
+    // app data, opt-out) would otherwise show up as a second installation.
+    // Merge into the oldest installation with the same machine fingerprint.
+    const canonical = new Map<string, string>();
+    const keysToCheck = new Set<string>();
     for (const e of events) {
-      statements.push(
-        this.db
-          .prepare(
-            `INSERT INTO installations (
-               install_id, first_seen_at, last_seen_at, last_heartbeat_at,
-               last_session_id, app_version, os, arch, account_count_last,
-               snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(install_id) DO UPDATE SET
-               first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
-               last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
-               last_heartbeat_at = CASE
-                 WHEN excluded.last_heartbeat_at IS NULL THEN last_heartbeat_at
-                 ELSE MAX(COALESCE(last_heartbeat_at, 0), excluded.last_heartbeat_at)
-               END,
-               last_session_id = excluded.last_session_id,
-               app_version = COALESCE(excluded.app_version, app_version),
-               os = COALESCE(excluded.os, os),
-               arch = COALESCE(excluded.arch, arch),
-               account_count_last = COALESCE(excluded.account_count_last, account_count_last),
-               snapshot_json = CASE
-                 WHEN excluded.snapshot_json IS NULL THEN snapshot_json
-                 ELSE excluded.snapshot_json
-               END,
-               snapshot_at = CASE
-                 WHEN excluded.snapshot_at IS NULL THEN snapshot_at
-                 WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_at
-                 ELSE snapshot_at
-               END,
-               last_ip = CASE
-                 WHEN excluded.last_ip IS NULL THEN last_ip
-                 ELSE excluded.last_ip
-               END,
-               ip_country = CASE
-                 WHEN excluded.last_ip IS NULL THEN ip_country
-                 ELSE excluded.ip_country
-               END,
-               last_ip_at = CASE
-                 WHEN excluded.last_ip IS NULL THEN last_ip_at
-                 ELSE excluded.last_ip_at
-               END`,
-          )
-          .bind(
-            e.install_id,
-            e.occurred_at,
-            e.occurred_at,
-            e.type === "heartbeat" ? e.occurred_at : null,
-            e.session_id,
-            e.app_version,
-            e.os,
-            e.arch,
-            e.account_count,
-            e.snapshot ? JSON.stringify(e.snapshot) : null,
-            e.snapshot ? e.occurred_at : null,
-            e.client_ip,
-            e.ip_country,
-            e.client_ip ? e.received_at : null,
-          ),
-      );
-      statements.push(
-        this.db
-          .prepare(
-            `INSERT OR IGNORE INTO events (
-               event_id, install_id, event_type, occurred_at, received_at,
-               app_version, os, arch, session_id, duration_sec,
-               recording_seconds, file_size_mb, automatic,
-               concurrent_recordings, account_count, error_kind, error_stage,
-               error_detail, cdn_index, cdn_count, snapshot_json, username)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .bind(
-            e.event_id, e.install_id, e.type, e.occurred_at, e.received_at,
-            e.app_version, e.os, e.arch, e.session_id, e.duration_sec,
-            e.recording_seconds, e.file_size_mb, e.automatic,
-            e.concurrent_recordings, e.account_count, e.error_kind, e.error_stage,
-            e.error_detail, e.cdn_index, e.cdn_count,
-            e.snapshot ? JSON.stringify(e.snapshot) : null,
-            e.username,
-          ),
-      );
+      const key = machineKey(e.client_ip, e.snapshot);
+      if (key) keysToCheck.add(key);
     }
-    await this.db.batch(statements);
-    return events.length;
+    for (const key of keysToCheck) {
+      const { results } = await this.db
+        .prepare(
+          "SELECT install_id FROM installations WHERE machine_key = ? ORDER BY first_seen_at ASC, install_id ASC LIMIT 1",
+        )
+        .bind(key)
+        .all<Record<string, unknown>>();
+      const canonicalId = typeof results[0]?.install_id === "string" ? results[0].install_id : null;
+      if (!canonicalId) continue;
+      for (const e of events) {
+        if (e.install_id !== canonicalId && machineKey(e.client_ip, e.snapshot) === key) {
+          canonical.set(e.install_id, canonicalId);
+        }
+      }
+    }
+
+    const statements: D1Prepared[] = [];
+    const eventIndexes: number[] = [];
+    const seenEventIds = new Set<string>();
+    const seenKeys = new Set<string>();
+    let batchDuplicates = 0;
+
+    for (const e of events) {
+      const installId = canonical.get(e.install_id) ?? e.install_id;
+      const ev: ValidEvent = installId === e.install_id ? e : { ...e, install_id: installId };
+      const dedupeKey = eventDedupeKey(ev);
+      if (seenEventIds.has(ev.event_id) || seenKeys.has(dedupeKey)) {
+        batchDuplicates++;
+        continue;
+      }
+      seenEventIds.add(ev.event_id);
+      seenKeys.add(dedupeKey);
+      statements.push(this.installationUpsert(ev, machineKey(ev.client_ip, ev.snapshot)));
+      statements.push(this.eventInsert(ev, dedupeKey));
+      eventIndexes.push(statements.length - 1);
+    }
+    if (!statements.length) {
+      return { accepted: 0, duplicates: batchDuplicates, installs_merged: canonical.size };
+    }
+
+    const results = await this.db.batch(statements);
+    let accepted = 0;
+    let dbDuplicates = 0;
+    for (const idx of eventIndexes) {
+      if (changesOf(results[idx]) > 0) accepted++;
+      else dbDuplicates++;
+    }
+
+    // Re-key any older events of merged installs before deleting the rows.
+    for (const [dupId, canonicalId] of canonical) {
+      await this.db
+        .prepare("UPDATE OR IGNORE events SET install_id = ? WHERE install_id = ?")
+        .bind(canonicalId, dupId)
+        .run();
+      await this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(dupId).run();
+      await this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(dupId).run();
+    }
+
+    return {
+      accepted,
+      duplicates: batchDuplicates + dbDuplicates,
+      installs_merged: canonical.size,
+    };
+  }
+
+  private installationUpsert(e: ValidEvent, mKey: string | null) {
+    return this.db
+      .prepare(
+        `INSERT INTO installations (
+           install_id, first_seen_at, last_seen_at, last_heartbeat_at,
+           last_session_id, app_version, os, arch, account_count_last,
+           snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at, machine_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(install_id) DO UPDATE SET
+           first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
+           last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
+           last_heartbeat_at = CASE
+             WHEN excluded.last_heartbeat_at IS NULL THEN last_heartbeat_at
+             ELSE MAX(COALESCE(last_heartbeat_at, 0), excluded.last_heartbeat_at)
+           END,
+           last_session_id = excluded.last_session_id,
+           app_version = COALESCE(excluded.app_version, app_version),
+           os = COALESCE(excluded.os, os),
+           arch = COALESCE(excluded.arch, arch),
+           account_count_last = COALESCE(excluded.account_count_last, account_count_last),
+           snapshot_json = CASE
+             WHEN excluded.snapshot_json IS NULL THEN snapshot_json
+             WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_json
+             ELSE snapshot_json
+           END,
+           snapshot_at = CASE
+             WHEN excluded.snapshot_at IS NULL THEN snapshot_at
+             WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_at
+             ELSE snapshot_at
+           END,
+           last_ip = CASE
+             WHEN excluded.last_ip IS NULL THEN last_ip
+             ELSE excluded.last_ip
+           END,
+           ip_country = CASE
+             WHEN excluded.last_ip IS NULL THEN ip_country
+             ELSE excluded.ip_country
+           END,
+           last_ip_at = CASE
+             WHEN excluded.last_ip IS NULL THEN last_ip_at
+             ELSE excluded.last_ip_at
+           END,
+           machine_key = CASE
+             WHEN excluded.machine_key IS NULL THEN machine_key
+             ELSE excluded.machine_key
+           END`,
+      )
+      .bind(
+        e.install_id,
+        e.occurred_at,
+        e.occurred_at,
+        e.type === "heartbeat" ? e.occurred_at : null,
+        e.session_id,
+        e.app_version,
+        e.os,
+        e.arch,
+        e.account_count,
+        e.snapshot ? JSON.stringify(e.snapshot) : null,
+        e.snapshot ? e.occurred_at : null,
+        e.client_ip,
+        e.ip_country,
+        e.client_ip ? e.received_at : null,
+        mKey,
+      );
+  }
+
+  private eventInsert(e: ValidEvent, dedupeKey: string) {
+    return this.db
+      .prepare(
+        `INSERT OR IGNORE INTO events (
+           event_id, install_id, event_type, occurred_at, received_at,
+           app_version, os, arch, session_id, duration_sec,
+           recording_seconds, file_size_mb, automatic,
+           concurrent_recordings, account_count, error_kind, error_stage,
+           error_detail, cdn_index, cdn_count, snapshot_json, username, dedupe_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(
+        e.event_id, e.install_id, e.type, e.occurred_at, e.received_at,
+        e.app_version, e.os, e.arch, e.session_id, e.duration_sec,
+        e.recording_seconds, e.file_size_mb, e.automatic,
+        e.concurrent_recordings, e.account_count, e.error_kind, e.error_stage,
+        e.error_detail, e.cdn_index, e.cdn_count,
+        e.snapshot ? JSON.stringify(e.snapshot) : null,
+        e.username,
+        dedupeKey,
+      );
+  }
+
+  // Backfill for rows written before migration 0005: assign dedupe keys,
+  // remove duplicate events, then merge installations with the same machine.
+  async dedupeInstalls(): Promise<DedupeResult> {
+    let eventsRemoved = 0;
+    for (let pass = 0; pass < 20; pass++) {
+      const { results } = await this.db
+        .prepare(
+          `SELECT id, install_id, event_type, occurred_at, error_kind, error_stage,
+                  error_detail, username, recording_seconds, file_size_mb, automatic
+           FROM events WHERE dedupe_key IS NULL ORDER BY id ASC LIMIT 50`,
+        )
+        .all<Record<string, unknown>>();
+      if (!results.length) break;
+      const statements: D1Prepared[] = [];
+      for (const r of results) {
+        const key = eventDedupeKey({
+          install_id: String(r.install_id),
+          type: r.event_type as ValidEvent["type"],
+          occurred_at: num(r, "occurred_at"),
+          error_kind: (r.error_kind as string | null) ?? null,
+          error_stage: (r.error_stage as string | null) ?? null,
+          error_detail: (r.error_detail as string | null) ?? null,
+          username: (r.username as string | null) ?? null,
+          recording_seconds: typeof r.recording_seconds === "number" ? r.recording_seconds : null,
+          file_size_mb: typeof r.file_size_mb === "number" ? r.file_size_mb : null,
+          automatic: typeof r.automatic === "number" ? r.automatic : null,
+        } as ValidEvent);
+        statements.push(
+          this.db.prepare("UPDATE OR IGNORE events SET dedupe_key = ? WHERE id = ? AND dedupe_key IS NULL")
+            .bind(key, num(r, "id")),
+          this.db.prepare("DELETE FROM events WHERE id = ? AND dedupe_key IS NULL")
+            .bind(num(r, "id")),
+        );
+      }
+      const out = await this.db.batch(statements);
+      for (let i = 0; i < results.length; i++) {
+        if (changesOf(out[i * 2 + 1]) > 0) eventsRemoved++;
+      }
+      if (results.length < 50) break;
+    }
+
+    const { results: installs } = await this.db
+      .prepare(
+        `SELECT install_id, first_seen_at, last_seen_at, last_heartbeat_at,
+                last_session_id, app_version, os, arch, account_count_last,
+                snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at, machine_key
+         FROM installations ORDER BY first_seen_at ASC, install_id ASC`,
+      )
+      .all<Record<string, unknown>>();
+    const byMachine = new Map<string, Record<string, unknown>>();
+    let installsMerged = 0;
+    for (const row of installs) {
+      const key = typeof row.machine_key === "string" && row.machine_key
+        ? row.machine_key
+        : machineKeyFromRow(row.last_ip, row.snapshot_json);
+      if (!key) continue;
+      const canonical = byMachine.get(key);
+      if (!canonical) {
+        if (!row.machine_key) {
+          await this.db.prepare("UPDATE installations SET machine_key = ? WHERE install_id = ?")
+            .bind(key, String(row.install_id)).run();
+        }
+        byMachine.set(key, row);
+        continue;
+      }
+      const dupId = String(row.install_id);
+      const canonId = String(canonical.install_id);
+      await this.db.prepare("UPDATE OR IGNORE events SET install_id = ? WHERE install_id = ?")
+        .bind(canonId, dupId).run();
+      await this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(dupId).run();
+      await this.db
+        .prepare(
+          `UPDATE installations SET
+             first_seen_at = MIN(first_seen_at, ?),
+             last_seen_at = MAX(last_seen_at, ?),
+             last_heartbeat_at = CASE
+               WHEN ? IS NULL THEN last_heartbeat_at
+               ELSE MAX(COALESCE(last_heartbeat_at, 0), ?)
+             END,
+             app_version = COALESCE(?, app_version),
+             os = COALESCE(?, os),
+             arch = COALESCE(?, arch),
+             account_count_last = COALESCE(?, account_count_last),
+             snapshot_json = CASE
+               WHEN ? IS NULL THEN snapshot_json
+               WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
+               ELSE snapshot_json
+             END,
+             snapshot_at = CASE
+               WHEN ? IS NULL THEN snapshot_at
+               WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
+               ELSE snapshot_at
+             END,
+             last_ip = CASE
+               WHEN ? IS NULL THEN last_ip
+               WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
+               ELSE last_ip
+             END,
+             ip_country = CASE
+               WHEN ? IS NULL THEN ip_country
+               WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
+               ELSE ip_country
+             END,
+             last_ip_at = CASE
+               WHEN ? IS NULL THEN last_ip_at
+               ELSE MAX(COALESCE(last_ip_at, 0), ?)
+             END
+           WHERE install_id = ?`,
+        )
+        .bind(
+          num(row, "first_seen_at"), num(row, "last_seen_at"),
+          typeof row.last_heartbeat_at === "number" ? row.last_heartbeat_at : null,
+          typeof row.last_heartbeat_at === "number" ? row.last_heartbeat_at : null,
+          (row.app_version as string | null) ?? null,
+          (row.os as string | null) ?? null,
+          (row.arch as string | null) ?? null,
+          typeof row.account_count_last === "number" ? row.account_count_last : null,
+          (row.snapshot_json as string | null) ?? null,
+          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
+          (row.snapshot_json as string | null) ?? null,
+          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
+          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
+          (row.last_ip as string | null) ?? null,
+          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
+          (row.last_ip as string | null) ?? null,
+          (row.ip_country as string | null) ?? null,
+          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
+          (row.ip_country as string | null) ?? null,
+          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
+          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
+          canonId,
+        )
+        .run();
+      await this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(dupId).run();
+      installsMerged++;
+    }
+    return { events_removed: eventsRemoved, installs_merged: installsMerged };
   }
 
   async forgetInstall(installId: string): Promise<boolean> {
@@ -138,6 +371,8 @@ export class D1Store implements Store {
     await this.db.batch([
       this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(installId),
       this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(installId),
+      this.db.prepare("DELETE FROM feedback WHERE install_id = ?").bind(installId),
+      this.db.prepare("DELETE FROM feedback_replies WHERE install_id = ?").bind(installId),
     ]);
     return num(before, "n") > 0;
   }
@@ -300,15 +535,18 @@ export class D1Store implements Store {
   }
 
   async errorsGrouped(since: number, limit = 20): Promise<ErrorGroupRow[]> {
+    // Group by kind + detail only: splitting by stage produced two identical
+    // rows for the same error when app_error and recording_failed share a kind.
     const { results } = await this.db
       .prepare(
         `SELECT COALESCE(error_kind, 'other') AS error_kind,
-                COALESCE(error_stage, 'app') AS error_stage,
-                NULLIF(error_detail, '') AS error_detail,
+                MAX(COALESCE(error_stage, 'app')) AS error_stage,
+                NULLIF(NULLIF(error_detail, ''), 'unclassified') AS error_detail,
                 COUNT(*) AS count, MAX(occurred_at) AS last_seen_at
          FROM events
          WHERE occurred_at >= ? AND event_type IN ('app_error', 'recording_failed')
-         GROUP BY error_kind, error_detail, error_stage ORDER BY count DESC LIMIT ?`,
+         GROUP BY COALESCE(error_kind, 'other'), NULLIF(NULLIF(error_detail, ''), 'unclassified')
+         ORDER BY count DESC LIMIT ?`,
       )
       .bind(since, limit)
       .all<Record<string, unknown>>();
@@ -322,25 +560,121 @@ export class D1Store implements Store {
   }
 
   async feed(limit: number): Promise<FeedRow[]> {
+    // Fetch a wider window and collapse identical consecutive events within
+    // 60s, so a client retrying or erroring repeatedly doesn't flood the feed.
     const { results } = await this.db
       .prepare(
         `SELECT id, substr(install_id, 1, 8) AS install_short, event_type,
                 occurred_at, received_at, app_version, os, error_kind, error_detail, recording_seconds
          FROM events ORDER BY id DESC LIMIT ?`,
       )
+      .bind(Math.min(limit * 4, 400))
+      .all<Record<string, unknown>>();
+    const out: FeedRow[] = [];
+    let lastKey = "";
+    for (const r of results) {
+      const detail = r.error_detail === "unclassified" ? null : ((r.error_detail as string | null) ?? null);
+      const row: FeedRow = {
+        id: num(r, "id"),
+        install_short: String(r.install_short ?? ""),
+        event_type: String(r.event_type ?? ""),
+        occurred_at: num(r, "occurred_at"),
+        received_at: num(r, "received_at"),
+        app_version: (r.app_version as string | null) ?? null,
+        os: (r.os as string | null) ?? null,
+        error_kind: (r.error_kind as string | null) ?? null,
+        error_detail: detail,
+        recording_seconds: typeof r.recording_seconds === "number" ? r.recording_seconds : null,
+        occurrences: 1,
+      };
+      const key = [row.install_short, row.event_type, row.error_kind, row.error_detail,
+        row.recording_seconds, row.app_version].join("\x1f");
+      const prev = out[out.length - 1];
+      if (prev && key === lastKey && Math.abs(prev.occurred_at - row.occurred_at) <= 60) {
+        prev.occurrences++;
+        continue;
+      }
+      out.push(row);
+      lastKey = key;
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  async submitFeedback(feedback: ValidFeedback): Promise<void> {
+    // Version and OS come from the installation row, never from the client.
+    const install = await this.db
+      .prepare("SELECT app_version, os FROM installations WHERE install_id = ?")
+      .bind(feedback.install_id)
+      .first<Record<string, unknown>>();
+    const appVersion = typeof install?.app_version === "string" ? install.app_version : null;
+    const os = typeof install?.os === "string" ? install.os : null;
+    await this.db
+      .prepare(
+        `INSERT INTO feedback (install_id, category, message, app_version, os, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .bind(feedback.install_id, feedback.category, feedback.message, appVersion, os, feedback.created_at)
+      .run();
+  }
+
+  async feedback(limit: number): Promise<FeedbackItem[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT f.id, substr(f.install_id, 1, 8) AS install_short, f.category, f.message,
+                f.app_version, f.os, f.created_at,
+                COALESCE(r.reply_count, 0) AS reply_count, r.last_reply_at
+         FROM feedback f
+         LEFT JOIN (
+           SELECT feedback_id, COUNT(*) AS reply_count, MAX(created_at) AS last_reply_at
+           FROM feedback_replies GROUP BY feedback_id
+         ) r ON r.feedback_id = f.id
+         ORDER BY f.created_at DESC, f.id DESC LIMIT ?`,
+      )
       .bind(limit)
       .all<Record<string, unknown>>();
     return results.map((r) => ({
       id: num(r, "id"),
       install_short: String(r.install_short ?? ""),
-      event_type: String(r.event_type ?? ""),
-      occurred_at: num(r, "occurred_at"),
-      received_at: num(r, "received_at"),
+      category: (FEEDBACK_CATEGORIES.has(String(r.category)) ? String(r.category) : "other") as FeedbackCategory,
+      message: String(r.message ?? ""),
       app_version: (r.app_version as string | null) ?? null,
       os: (r.os as string | null) ?? null,
-      error_kind: (r.error_kind as string | null) ?? null,
-      error_detail: (r.error_detail as string | null) ?? null,
-      recording_seconds: typeof r.recording_seconds === "number" ? r.recording_seconds : null,
+      created_at: num(r, "created_at"),
+      reply_count: num(r, "reply_count"),
+      last_reply_at: typeof r.last_reply_at === "number" ? r.last_reply_at : null,
+    }));
+  }
+
+  async addFeedbackReply(feedbackId: number, message: string, now: number): Promise<ReplyItem | null> {
+    const feedbackRow = await this.db
+      .prepare("SELECT install_id FROM feedback WHERE id = ?")
+      .bind(feedbackId)
+      .first<Record<string, unknown>>();
+    const installId = typeof feedbackRow?.install_id === "string" ? feedbackRow.install_id : null;
+    if (!installId) return null;
+    const result = await this.db
+      .prepare(
+        "INSERT INTO feedback_replies (feedback_id, install_id, message, created_at) VALUES (?, ?, ?, ?)",
+      )
+      .bind(feedbackId, installId, message, now)
+      .run();
+    return { id: lastRowId(result), feedback_id: feedbackId, message, created_at: now };
+  }
+
+  async repliesForInstall(installId: string): Promise<ReplyItem[]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT id, feedback_id, message, created_at FROM feedback_replies
+         WHERE install_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+      )
+      .bind(installId, MAX_REPLIES)
+      .all<Record<string, unknown>>();
+    return results.map((r) => ({
+      id: num(r, "id"),
+      feedback_id: num(r, "feedback_id"),
+      message: String(r.message ?? ""),
+      created_at: num(r, "created_at"),
     }));
   }
 
@@ -531,13 +865,37 @@ export class D1Store implements Store {
     const bounds = await this.db
       .prepare("SELECT COUNT(*) AS total, MIN(occurred_at) AS oldest, MAX(occurred_at) AS newest FROM events")
       .first<Record<string, unknown>>();
+    const errorRate = eventsLastHour ? errorsLastHour / eventsLastHour : null;
+    // "API degraded" used to mean any >=20% error share, including one error
+    // out of four events. Require a real signal before calling it out.
+    const status: HealthDiag["status"] = eventsLastHour === 0
+      ? "idle"
+      : (errorsLastHour >= 5 && errorRate !== null && errorRate >= 0.2)
+        ? "client_errors"
+        : "healthy";
+    const status_reason = status === "idle"
+      ? "No events in the last hour"
+      : status === "client_errors"
+        ? `${fmtRoundPct(errorRate)} of ${eventsLastHour} events were client errors in the last hour`
+        : "Ingestion is receiving events without an elevated client error rate";
+    const dupRow = await this.db
+      .prepare(
+        `SELECT COALESCE(SUM(n - 1), 0) AS duplicates FROM (
+           SELECT COUNT(*) AS n FROM installations
+           WHERE machine_key IS NOT NULL GROUP BY machine_key HAVING n > 1
+         )`,
+      )
+      .first<Record<string, unknown>>();
     return {
       generated_at: now,
+      status,
+      status_reason,
       events_total: num(bounds, "total"),
       events_last_hour: eventsLastHour,
       errors_last_hour: errorsLastHour,
-      error_rate_last_hour: eventsLastHour ? errorsLastHour / eventsLastHour : null,
+      error_rate_last_hour: errorRate,
       installs_active_1h: await this.countSince("installations", "last_seen_at", hourAgo),
+      duplicate_installs: num(dupRow, "duplicates"),
       oldest_event_at: typeof bounds?.oldest === "number" ? bounds.oldest : null,
       newest_event_at: typeof bounds?.newest === "number" ? (bounds.newest as number) : null,
     };
@@ -552,6 +910,21 @@ export class D1Store implements Store {
       .prepare("DELETE FROM rate_limits WHERE window_start < ?")
       .bind(rateOlderThan)
       .run();
-    return { eventsDeleted: changesOf(eventsResult), rateDeleted: changesOf(rateResult) };
+    // Delete replies before feedback so their own deletions are counted here
+    // (feedback deletion also cascades to any remaining replies).
+    const replyResult = await this.db
+      .prepare("DELETE FROM feedback_replies WHERE created_at < ?")
+      .bind(eventOlderThan)
+      .run();
+    const feedbackResult = await this.db
+      .prepare("DELETE FROM feedback WHERE created_at < ?")
+      .bind(eventOlderThan)
+      .run();
+    return {
+      eventsDeleted: changesOf(eventsResult),
+      rateDeleted: changesOf(rateResult),
+      feedbackDeleted: changesOf(feedbackResult),
+      repliesDeleted: changesOf(replyResult),
+    };
   }
 }
