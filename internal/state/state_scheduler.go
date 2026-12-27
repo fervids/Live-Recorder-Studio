@@ -2,6 +2,7 @@ package state
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -316,10 +317,36 @@ func (s *State) DataDir() string { return s.dataDir }
 
 // SetUpdateLastCheck persists the last update-check timestamp (updater hook).
 func (s *State) SetUpdateLastCheck(ts string) {
+	s.SetUpdateMeta("update_last_check", ts)
+}
+
+// SetUpdateMeta persists a string value in settings used by the updater
+// (last seen version, release notes, staged version).
+func (s *State) SetUpdateMeta(key, value string) {
 	s.mu.Lock()
-	s.Settings["update_last_check"] = ts
+	s.Settings[key] = value
 	s.mu.Unlock()
 	s.Save()
+}
+
+// ActiveRecordingNames returns the usernames of jobs currently recording.
+// The updater uses this to warn before restarting or staging an update that
+// would end live captures.
+func (s *State) ActiveRecordingNames() []string {
+	s.mu.Lock()
+	jobs := make(map[string]*recorder.Job, len(s.jobs))
+	for k, j := range s.jobs {
+		jobs[k] = j
+	}
+	s.mu.Unlock()
+	var names []string
+	for k, j := range jobs {
+		if j != nil && j.IsRunning() {
+			names = append(names, k)
+		}
+	}
+	sort.Strings(names)
+	return names
 }
 
 // IsActiveRecordingPath reports whether p (canonicalized) is the output

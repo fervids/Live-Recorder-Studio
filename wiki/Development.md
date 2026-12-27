@@ -32,7 +32,7 @@ Anything built with `TLR_TEST_BUILD=1` says so explicitly inside the app: the wi
 
 ## Releasing
 
-Bump `Version` in `internal/state/state.go` and `version` in `mygo.json` (they must match; `scripts\build-go.ps1` checks), update `README.md` and `assets/badges/release.svg`, and add `docs/releases/vX.Y.Z.md`. Commit and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
+Bump `Version` in `internal/state/state.go` and `version` in `mygo.json` (they must match; `scripts\build-go.ps1` checks), update `README.md` and `assets/badges/release.svg`, and add `docs/releases/vX.Y.Z.md` with just the highlights (see `docs/releases/TEMPLATE.md`). `scripts/release-notes.ps1` turns those highlights into the published GitHub release notes (with a clear download table and an explanation of the technical assets) and into `CHANGELOG.md`, which MyGo embeds for the in-app release notes window. Commit and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
 
 ## Code signing (optional)
 

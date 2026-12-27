@@ -35,7 +35,7 @@ import (
 // Version mirrors Info.VERSION (src/utils/enums.py) and is the single
 // source of truth for the Go build; release packaging overrides it via
 // -ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z".
-var Version = "8.2.8"
+var Version = "8.2.9"
 
 // SharedDiscordClientID mirrors discord_rpc.SHARED_CLIENT_ID (a public
 // identifier, not a secret).
@@ -263,8 +263,12 @@ func DefaultSettings() map[string]any {
 		"adaptive_enabled":      true,
 		"max_detect_delay_s":    120,
 		"human_window_enabled":  false,
-		"update_check_enabled":  true,
-		"update_last_check":     "",
+		"update_check_enabled":     true,
+		"update_last_check":        "",
+		"update_last_seen_version": "",
+		"update_notes":             "",
+		"update_notes_version":     "",
+		"update_staged_version":    "",
 		// Telemetry is on by default and can be turned off in Settings.
 		"telemetry_enabled":  true,
 		"telemetry_endpoint": "",

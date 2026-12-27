@@ -97,27 +97,40 @@
       <div class="update-banner is-warn" id="testBuildBanner" hidden role="status" aria-live="polite">
         <div class="update-banner-icon" aria-hidden="true">⚠</div>
         <div class="update-banner-copy">
-          <strong>TEST BUILD — not a release</strong>
-          <span>This is a test build from the testing branch: expect bugs, and don't share, publish or rely on it. Stable builds come from version tags.</span>
+          <strong>TEST BUILD</strong>
+          <span>This came from the testing branch and can break. Please don't share it or rely on it. Stable releases come from version tags.</span>
         </div>
       </div>
-      <div class="update-banner" id="updateBanner" hidden role="status" aria-live="polite">
-        <div class="update-banner-icon" aria-hidden="true">↻</div>
+      <div class="update-banner is-update" id="updateBanner" hidden role="status" aria-live="polite">
+        <div class="update-banner-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+        </div>
         <div class="update-banner-copy">
-          <strong id="updateTitle">New update</strong>
-          <span id="updateDetail">A newer version is available on GitHub.</span>
+          <div class="update-banner-head">
+            <strong id="updateTitle">New update available</strong>
+            <span class="update-version-pill" id="updateVersionPill" hidden></span>
+          </div>
+          <span id="updateDetail">A newer version is available.</span>
+          <div class="update-warning" id="updateWarning" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5M12 17v.01"/></svg>
+            <span id="updateWarningText"></span>
+          </div>
+          <div class="update-progress" id="updateProgress" hidden><i id="updateProgressBar"></i></div>
         </div>
         <div class="update-banner-actions">
           <button class="btn btn-primary btn-sm" id="updateInstallBtn">Install and restart</button>
-          <a class="btn btn-ghost btn-sm" id="updateOpenBtn" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest" target="_blank" rel="noopener">Open release</a>
+          <button class="btn btn-ghost btn-sm btn-notes" id="updateNotesBtn">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v16H6.5A2.5 2.5 0 0 0 4 21V5.5Z"/><path d="M8 7h7M8 11h5"/></svg>
+            See what's new
+          </button>
           <button class="btn btn-ghost btn-sm" id="updateDismissBtn">Later</button>
         </div>
       </div>
       <div class="update-banner is-warn" id="cookieBanner" hidden role="status" aria-live="polite">
         <div class="update-banner-icon" aria-hidden="true">!</div>
         <div class="update-banner-copy">
-          <strong id="cookieBannerTitle">Cookies are needed for reliable live detection</strong>
-          <span>Without cookies TikTok challenges requests, so some live streams may be unavailable. Add a cookie profile on the Cookies page.</span>
+          <strong id="cookieBannerTitle">Add cookies for reliable live detection</strong>
+          <span>TikTok challenges requests without cookies, so some streams won't show as live. Set up a cookie profile on the Cookies page.</span>
         </div>
         <div class="update-banner-actions">
           <button class="btn btn-primary btn-sm" id="cookieBannerSetup">Set up cookies</button>
@@ -245,39 +258,39 @@
         <div class="update-banner is-warn" id="cookiePageWarning" role="status">
           <div class="update-banner-icon" aria-hidden="true">!</div>
           <div class="update-banner-copy">
-            <strong>Cookies are effectively required</strong>
-            <span>Without them TikTok challenges requests and live checks report accounts as offline even while they are streaming. Use the automatic helper below — it takes about a minute.</span>
+            <strong>Cookies are required</strong>
+            <span>TikTok challenges requests without cookies, so live checks report accounts as offline even while they stream. The helper below takes about a minute.</span>
           </div>
         </div>
         <div class="card cookie-easy">
           <div class="card-head">
-            <h3>Easiest way: get cookies automatically</h3>
-            <span class="muted">No extension, no copying, no technical steps</span>
+            <h3>Get cookies automatically</h3>
+            <span class="muted">Recommended</span>
           </div>
           <div class="cookie-easy-body">
             <div class="cookie-steps">
               <div><b>1</b><span>We open a private TikTok window for you.</span></div>
               <div><b>2</b><span>You log in like you normally do.</span></div>
-              <div><b>3</b><span>Come back here and press <b>I'm logged in</b>. We save the cookies and use them for all your accounts.</span></div>
+              <div><b>3</b><span>Come back here and press <b>Save cookies</b>. We'll store them and use them for all your accounts.</span></div>
             </div>
             <button class="btn btn-primary" id="cookieHelperStart">Start cookie helper</button>
-            <p class="muted">The helper window is temporary and separate from your browser. Cookies go straight into this app, are never displayed, and never leave your PC.</p>
+            <p class="muted">The helper window is temporary and separate from your browser. Cookies go straight into this app and stay on this PC.</p>
           </div>
         </div>
         <div class="card">
           <div class="card-head">
             <h3>Already have cookies? Paste them here</h3>
-            <span class="muted">Manual option — the helper above is easier</span>
+            <span class="muted">Manual option</span>
           </div>
           <div class="cookie-tutorial">
             <p>In Edge or Chrome, install the <b>Cookie-Editor</b> extension, log in to <a href="https://www.tiktok.com" target="_blank" rel="noopener">tiktok.com</a>, click the extension, then <b>Export → JSON</b>. Paste the result in the form below.</p>
-            <p class="muted"><b>Never share this JSON.</b> It contains your login session. Profiles are stored locally, values are never shown in the app, and backups leave them out on purpose. Cookies expire, so repeat this if checks start failing again.</p>
+            <p class="muted">This JSON contains your login session, so don't share it. Profiles stay on this PC, aren't shown in the app, and are left out of backups. Cookies expire, so repeat this when checks start failing.</p>
           </div>
         </div>
         <div class="card">
           <div class="card-head">
             <h3>Cookie profiles</h3>
-            <span class="muted">Stored locally — sent only to TikTok, never to third parties</span>
+            <span class="muted">Stored on this PC, sent only to TikTok</span>
           </div>
           <div class="cookie-list" id="cookieList"></div>
         </div>
@@ -407,7 +420,7 @@
               </label>
               <label>Video encoder <span class="muted">(used for repair / bitrate)</span>
                 <select class="input" id="setEncoder">
-                  <option value="auto">Auto — GPU when available</option>
+                  <option value="auto">Auto (GPU when available)</option>
                   <option value="h264_nvenc">NVIDIA NVENC</option>
                   <option value="h264_qsv">Intel Quick Sync</option>
                   <option value="h264_amf">AMD AMF</option>
@@ -449,12 +462,12 @@
               <label>Concurrent live checks
                 <input class="input" id="setCheckConc" type="number" min="1" max="8" />
               </label>
-              <label>Max autoplay tiles (Multiview) <span class="muted">(extra live feeds render paused, click to play — high values can crash the window on weak GPUs)</span>
+              <label>Max autoplay tiles (Multiview) <span class="muted">(extra live feeds stay paused until you click them; high values can crash the window on weak GPUs)</span>
                 <input class="input" id="setGridMax" type="number" min="1" max="9" />
               </label>
               <label class="check">
                 <input type="checkbox" id="setRateSaver" />
-                Rate-limit saver (batch liveness gate + offline backoff)
+                Rate-limit saver (batched checks and slower offline retries)
               </label>
               <label>Max offline backoff (seconds)
                 <input class="input" id="setOfflineBackoff" type="number" min="65" step="60" />
@@ -469,22 +482,20 @@
               <label>Webhook URL <span class="muted">(Discord-compatible)</span>
                 <input class="input" id="setWebhook" placeholder="https://discord.com/api/webhooks/..." spellcheck="false" />
               </label>
-              <label class="check" title="Shows a Discord Rich Presence (“now playing”) status while the app is open: what you are recording or previewing, with a GitHub button. Visible to your Discord friends. Off by default.">
+              <label class="check" title='Shows a Discord Rich Presence ("now playing") status while the app is open. Your Discord friends can see what you are recording or previewing, along with a GitHub button. Off by default.'>
                 <input type="checkbox" id="setDiscordPresence" /> Discord Rich Presence status (now playing, optional)
               </label>
-              <label>Discord Application ID <span class="muted">(optional — the built-in app is used by default)</span>
+              <label>Discord Application ID <span class="muted">(optional, the built-in app is used by default)</span>
                 <input class="input" id="setDiscordClientId" inputmode="numeric" autocomplete="off" placeholder="Leave blank to use the built-in app" spellcheck="false" />
               </label>
               <div class="muted">
-                Just tick the box above — the status uses the project's built-in
-                Discord app, so there is nothing to register. Paste an ID here
-                only if you registered your own Discord app and want the status
-                under its name and artwork instead. The status only ever shows
-                public creator handles — never stream URLs, filenames or paths —
-                and connects automatically whenever Discord is running. The
-                GitHub button shows on your profile to other people (Discord
-                hides buttons on your own profile), and the status text and
-                artwork link to the repository as well.
+                Tick the box above to use the project's built-in Discord app.
+                Paste an ID here only if you registered your own Discord app and
+                want the status to show its name and artwork. The status shows
+                public creator handles only, not stream URLs, filenames or paths,
+                and connects whenever Discord is running. Other people see a
+                GitHub button on your profile, and the status text and artwork
+                link to the repository. Discord hides buttons on your own profile.
                 <span id="discordStatus"></span>
               </div>
               <label class="check"><input type="checkbox" id="setNotifyLive" /> Notify when an account goes live</label>
@@ -505,32 +516,29 @@
               </label>
               <label class="check">
                 <input type="checkbox" id="setUpdateCheck" />
-                Check for updates on startup
+                Automatically check for updates while the app is running
               </label>
               <label class="check">
                 <input type="checkbox" id="setTelemetry" />
                 Send anonymous telemetry (app health only; on by default)
               </label>
               <div class="muted" id="telemetryInfo">
-                Sends: app version, launches, heartbeats, session length,
-                recording counts/durations/sizes, coarse error types with a short
-                error code (never the error text), the
-                TikTok usernames you track (so per-creator recording activity
-                can be shown), and coarse hardware info (CPU/GPU model, cores,
-                RAM, OS version). A random installation ID is stored on this PC only.
-                The collector server also sees your public IP when the app
-                connects and keeps the last-seen IP/country on this
-                installation's admin-only record.
-                <b>Never</b> sent: stream URLs, room IDs, recording filenames,
-                cookies/credentials, account notes, your hostname or OS
-                account name, or video content.
-                Turning this off stops collection and asks the server to
-                forget this installation. <span id="telemetryStatus"></span>
+                Sends your app version, launch and heartbeat times, session length,
+                recording counts and sizes, short error codes, the TikTok handles
+                you track, and rough hardware info (CPU/GPU model, cores, RAM,
+                OS version). Each install gets a random ID stored on this PC. The
+                collector server also sees your public IP and keeps the last-seen
+                IP and country on an admin-only record for that install.
+                It does not send stream URLs, room IDs, filenames, cookies,
+                account notes, your hostname, your Windows username, or any video.
+                Turning this off stops collection and asks the server to delete
+                this installation's record. <span id="telemetryStatus"></span>
               </div>
               <div class="row gap-8">
                 <button class="btn btn-ghost" id="healthBtn">System health</button>
                 <button class="btn btn-ghost" id="backupBtn">Backup state</button>
                 <button class="btn btn-ghost" id="checkUpdateBtn">Check for updates</button>
+                <button class="btn btn-ghost" id="settingsNotesBtn">What's new</button>
                 <span class="muted" id="healthText"></span>
               </div>
               <div class="row gap-8" style="margin-top:8px">
@@ -543,7 +551,7 @@
           <div class="card">
             <div class="card-head"><h3>Human-like requests</h3><span class="pill">polite &amp; coherent</span></div>
             <div class="form">
-              <div class="muted">Makes the client coherent and polite: one Chrome 136 identity across UA, client hints and TLS, headers matched to each request type, and cookies scoped so they are never sent to signers, CDNs or assets. Honors 429 / Retry-After with adaptive slowdown, and does not bypass service protections. Media and webhook paths are deliberately unchanged.</div>
+              <div class="muted">The app uses one Chrome 136 identity across the user agent, client hints and TLS. Headers match each request type, and cookies are scoped so signers, CDNs and asset requests don't get them. On 429 or Retry-After the app slows down instead of pushing past the limit. Media and webhook requests take their own paths.</div>
               <label>Browser profile
                 <select class="input" id="setFingerprintProfile" data-setting="fingerprint_profile">
                   <option value="chrome136" selected>Chrome 136 (coherent)</option>
@@ -796,9 +804,9 @@
     <div class="cookie-gate-icon" aria-hidden="true">🍪</div>
     <h2 id="cookieHelperTitle">Get your cookies automatically</h2>
     <ol class="cookie-helper-steps">
-      <li>A TikTok window opened. <b>Log in</b> there (phone, email or QR — whatever you normally use).</li>
+      <li>A TikTok window opened. <b>Log in</b> there (phone, email or QR, whichever you normally use).</li>
       <li>Come back to this window. We'll notice when you're logged in.</li>
-      <li>Press <b>Save cookies</b>. We'll set up your cookie profile and use it for every account.</li>
+      <li>Press <b>Save cookies</b>. We'll store a profile and apply it to your accounts.</li>
     </ol>
     <div class="cookie-helper-status" id="cookieHelperStatus" role="status" aria-live="polite">Starting the helper window…</div>
     <label class="cookie-helper-name">Profile name
@@ -808,7 +816,7 @@
       <button class="btn btn-primary" id="cookieHelperSave" disabled>Save cookies</button>
       <button class="btn btn-ghost" id="cookieHelperCancel">Cancel</button>
     </div>
-    <p class="cookie-gate-fine">Your login stays in the temporary helper window. Nothing is shown in the app and nothing is uploaded.</p>
+    <p class="cookie-gate-fine">The helper window is temporary. Cookies are saved on this PC and never displayed in the app.</p>
   </div>
 </div>
 
@@ -817,13 +825,58 @@
   <div class="cookie-gate-dialog">
     <div class="cookie-gate-icon" aria-hidden="true">!</div>
     <h2 id="cookieGateTitle">Set up cookies to detect live streams</h2>
-    <p>TikTok challenges requests that have no cookies. Without a cookie profile, live checks will usually report your accounts as <b>offline even while they are streaming</b>, and some streams cannot be previewed or recorded at all.</p>
-    <p class="muted">The easiest way takes about a minute: we open a TikTok window, you log in, and we save the cookies automatically. No copying or technical steps.</p>
+    <p>TikTok challenges requests without cookies. Live checks will usually say your accounts are <b>offline even while they are streaming</b>, and some streams can't be previewed or recorded.</p>
+    <p class="muted">We can open a private TikTok window so you can log in. It takes about a minute, and the app saves the cookies for you.</p>
     <div class="cookie-gate-actions">
       <button class="btn btn-primary" id="cookieGateSetup">Get cookies automatically</button>
       <button class="btn btn-ghost" id="cookieGateContinue">Continue without cookies</button>
     </div>
-    <p class="cookie-gate-fine">Without cookies, some live streams may be unavailable.</p>
+    <p class="cookie-gate-fine">You can skip this, but some streams won't be available.</p>
+  </div>
+</div>
+
+<!-- Custom release notes window: opened from the update banner ("See what's
+     new"), from Settings, and automatically once after an update restarts. -->
+<div class="modal" id="releaseNotesModal" role="dialog" aria-modal="true" aria-labelledby="releaseNotesTitle" aria-hidden="true">
+  <div class="modal-backdrop" data-close-notes></div>
+  <div class="notes-dialog">
+    <div class="notes-hero">
+      <div class="notes-glow" aria-hidden="true"></div>
+      <div class="notes-eyebrow" id="notesEyebrow">RELEASE NOTES</div>
+      <div class="notes-heading">
+        <span class="notes-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="m12 2 1.9 6.1L20 10l-6.1 1.9L12 18l-1.9-6.1L4 10l6.1-1.9L12 2Z"/><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16Z"/></svg>
+        </span>
+        <h2 id="releaseNotesTitle">What's new</h2>
+      </div>
+      <div class="notes-meta" id="notesMeta"></div>
+    </div>
+    <div class="notes-body" id="notesBody"></div>
+    <div class="notes-foot">
+      <a class="btn btn-ghost btn-sm" id="updateOpenBtn" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest" target="_blank" rel="noopener">View on GitHub ↗</a>
+      <span class="spacer"></span>
+      <button class="btn btn-ghost btn-sm" id="notesCloseBtn">Close</button>
+      <button class="btn btn-primary btn-sm" id="notesInstallBtn" hidden>Install and restart</button>
+    </div>
+  </div>
+</div>
+
+<!-- Recording protection: restarting for an update ends live captures, so ask
+     before overriding the warning. -->
+<div class="modal" id="updateRecordingsModal" role="dialog" aria-modal="true" aria-labelledby="recUpdateTitle" aria-hidden="true">
+  <div class="modal-backdrop" data-close-recupdate></div>
+  <div class="confirm-dialog">
+    <div class="confirm-icon" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5M12 17v.01"/></svg>
+    </div>
+    <h2 id="recUpdateTitle">You're recording right now</h2>
+    <p>Restarting for this update will <b>end your active recordings</b>. Anything not yet saved to the MP4 is lost, and you'll be disappointed.</p>
+    <div class="confirm-list" id="recUpdateList"></div>
+    <p class="confirm-foot">The update can wait. Stop your recordings, then press <b>Install and restart</b> again.</p>
+    <div class="cookie-gate-actions">
+      <button class="btn btn-primary" id="recUpdateWait">Wait for recordings</button>
+      <button class="btn btn-ghost danger-action" id="recUpdateAnyway">Update anyway</button>
+    </div>
   </div>
 </div>
 

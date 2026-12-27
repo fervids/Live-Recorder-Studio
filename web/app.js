@@ -176,7 +176,11 @@ async function api(path, opts = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch (_) {}
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.data = data; // structured errors (e.g. recordings_active)
+    throw err;
+  }
   return data;
 }
 
@@ -232,7 +236,7 @@ function applyCookieWarning() {
   const title = $("#cookieBannerTitle");
   if (title) {
     title.textContent = !state.cookieProfiles || !state.cookieProfiles.length
-      ? "Cookies are needed for reliable live detection"
+      ? "Add cookies for reliable live detection"
       : "Assign a cookie profile to every tracked account";
   }
 }
@@ -348,16 +352,99 @@ function ackCookieGate(setup) {
   } else {
     cookieWarningDismissed = true;
     applyCookieWarning();
-    toast("Continuing without cookies — some live streams may be unavailable.", "warn");
+    toast("Continuing without cookies. Some streams won't be available.", "warn");
   }
 }
 
 /* --------------------------------------------------------------- updates */
+const RELEASES_LATEST = "https://github.com/fervids/Live-Recorder-Studio/releases/latest";
 let updateDismissed = false;
+let updateDismissedVersion = "";
 // A manual "check now" is answered asynchronously (the POST returns while
 // the check runs in the background), so remember the click until a terminal
 // state arrives over SSE and surface that outcome as a toast.
 let updateCheckRequested = false;
+let updateInstallBusy = false;
+let updateStageRequested = false;
+let updateProgress = { downloaded: 0, total: 0 };
+
+// Usernames with a live recording in progress. The server status list is
+// authoritative; the account/job snapshots are a conservative fallback while
+// an SSE job event is still in flight.
+function activeRecordings() {
+  const names = new Set();
+  const fromServer = state.update?.recording_names;
+  if (Array.isArray(fromServer) && fromServer.length) {
+    for (const n of fromServer) names.add("@" + String(n).replace(/^@/, ""));
+    return [...names];
+  }
+  for (const acc of state.accounts || []) {
+    if (acc.recording || ["starting", "recording"].includes(acc.job_status)) {
+      names.add("@" + String(acc.username || "").replace(/^@/, ""));
+    }
+  }
+  for (const [key, job] of Object.entries(state.jobs || {})) {
+    if (job && ["starting", "recording"].includes(job.status)) {
+      names.add("@" + key.replace(/^@/, ""));
+    }
+  }
+  return [...names];
+}
+
+function renderUpdateBanner() {
+  const banner = $("#updateBanner");
+  if (!banner) return;
+  const u = state.update || {};
+  if (!u.available || updateDismissed) {
+    banner.hidden = true;
+    return;
+  }
+  banner.hidden = false;
+  const version = String(u.latest || u.tag || "").replace(/^v/, "");
+  const kind = u.upgrade_type ? ` · ${u.upgrade_type}` : "";
+  const ready = !!u.ready && !updateInstallBusy;
+  const installing = u.state === "installing" || updateInstallBusy;
+
+  $("#updateTitle").textContent = ready ? "Update ready to apply" : "New update available";
+  const pill = $("#updateVersionPill");
+  pill.hidden = !version;
+  pill.textContent = version ? `v${version}${kind}` : "";
+
+  const active = activeRecordings();
+  const detail = $("#updateDetail");
+  if (installing) {
+    detail.textContent = "Downloading the update and checking its signature…";
+  } else if (ready) {
+    detail.textContent = "The update is ready. Restart when you want to use the new version.";
+  } else if (active.length) {
+    detail.textContent = "A newer version is available. Let your recordings finish first, then install it.";
+  } else if (u.can_stage) {
+    detail.textContent = "Downloading the update in the background…";
+  } else {
+    detail.textContent = "A newer version is available. See what's new, then install it when you're ready.";
+  }
+
+  const warn = $("#updateWarning");
+  warn.hidden = active.length === 0;
+  if (active.length) {
+    const shown = active.slice(0, 3).join(", ") + (active.length > 3 ? "…" : "");
+    $("#updateWarningText").textContent = active.length === 1
+      ? `${shown} is recording. Updating will end it, so the update can wait.`
+      : `${active.length} recordings in progress (${shown}). Updating will end them, so the update can wait.`;
+  }
+
+  const progress = $("#updateProgress");
+  const pct = updateProgress.total > 0
+    ? Math.min(100, Math.round((updateProgress.downloaded / updateProgress.total) * 100))
+    : 0;
+  progress.hidden = !(installing || ready);
+  $("#updateProgressBar").style.width = ready ? "100%" : `${installing ? pct : 0}%`;
+
+  const installBtn = $("#updateInstallBtn");
+  installBtn.disabled = installing;
+  installBtn.textContent = active.length ? "Install and restart…" : (ready ? "Restart to update" : "Install and restart");
+  installBtn.classList.toggle("is-warn-action", active.length > 0);
+}
 
 function applyUpdateStatus(update) {
   if (!update) return;
@@ -368,49 +455,235 @@ function applyUpdateStatus(update) {
   } else if (update.state === "up_to_date" && updateCheckRequested) {
     updateCheckRequested = false;
     toast("You're up to date", "success");
-  } else if (update.state === "available") {
+  } else if (["available", "ready", "installing"].includes(update.state)) {
     updateCheckRequested = false;
   }
-  const banner = $("#updateBanner");
-  if (!banner) return;
-  if (!update.available || updateDismissed) {
-    banner.hidden = true;
-    return;
-  }
-  banner.hidden = false;
-  banner.classList.remove("is-error");
-  const kind = update.upgrade_type ? ` (${update.upgrade_type})` : "";
-  $("#updateTitle").textContent = `New update: v${update.latest || update.tag || ""}${kind}`;
-  $("#updateDetail").textContent = update.state === "installing"
-    ? "Installing the signed update…"
-    : "Install and restart applies the signed update; Open release downloads it manually.";
-  $("#updateOpenBtn").href = update.url
-    || "https://github.com/fervids/Live-Recorder-Studio/releases/latest";
+  renderUpdateBanner();
+  maybeStageAvailableUpdate();
 }
 
-async function installUpdate() {
-  const btn = $("#updateInstallBtn");
-  const openBtn = $("#updateOpenBtn");
-  if (btn) btn.disabled = true;
-  if (openBtn) openBtn.style.pointerEvents = "none";
-  $("#updateDetail").textContent = "Downloading the signed update…";
+// When an update is found while the app is idle, download it in the background
+// so applying it later is just a restart. Never stage during a recording.
+async function maybeStageAvailableUpdate() {
+  const u = state.update;
+  if (!u || u.can_stage !== true || u.available !== true || u.ready === true) return;
+  if (activeRecordings().length > 0 || updateStageRequested || updateInstallBusy) return;
+  updateStageRequested = true;
   try {
-    await api("/api/update/install", { method: "POST", body: "{}" });
-    toast("Update installed — restarting…", "success");
+    await api("/api/update/stage", { method: "POST", body: "{}" });
+  } catch (_) {
+    // Best effort: manual install still works if background staging fails.
+  } finally {
+    updateStageRequested = false;
+  }
+}
+
+function syncUpdateRecordingWarning() {
+  renderUpdateBanner();
+  maybeStageAvailableUpdate();
+}
+
+function openRecordingsWarning(names = []) {
+  const modal = $("#updateRecordingsModal");
+  if (!modal) return;
+  $("#recUpdateList").innerHTML = (names || [])
+    .map((n) => `<span>@${esc(String(n).replace(/^@/, ""))}</span>`).join("");
+  state.modalReturnFocus = document.activeElement;
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  $("#recUpdateWait")?.focus();
+}
+
+function closeRecordingsWarning() {
+  const modal = $("#updateRecordingsModal");
+  if (!modal) return;
+  modal.classList.remove("open");
+  modal.setAttribute("aria-hidden", "true");
+  if (state.modalReturnFocus?.isConnected) state.modalReturnFocus.focus();
+  state.modalReturnFocus = null;
+}
+
+async function installUpdate(force = false) {
+  if (updateInstallBusy) return;
+  const active = activeRecordings();
+  if (active.length && !force) {
+    openRecordingsWarning(active);
+    return;
+  }
+  closeRecordingsWarning();
+  updateInstallBusy = true;
+  updateProgress = { downloaded: 0, total: 0 };
+  renderUpdateBanner();
+  try {
+    await api("/api/update/install", { method: "POST", body: JSON.stringify({ force: !!force }) });
+    toast("Update installed. Restarting…", "success");
+    closeReleaseNotes();
   } catch (e) {
-    if (btn) btn.disabled = false;
-    if (openBtn) openBtn.style.pointerEvents = "";
-    $("#updateDetail").textContent = "A newer version is available.";
-    // Builds without signed updates (development/portable without the
-    // updater) fall back to the manual release download.
+    if (e.data?.code === "recordings_active") {
+      openRecordingsWarning(e.data.recordings || active);
+      return;
+    }
+    // Builds without signed updates (dev/portable) fall back to the release page.
     if (/not available in this build/i.test(e.message || "")) {
-      toast("Signed install isn't available in this build — opening the release page.", "warn");
-      const url = state.update?.url || openBtn?.href;
-      if (url) window.open(url, "_blank", "noopener");
+      toast("This build can't install signed updates. Opening the release page.", "warn");
+      window.open(state.update?.url || RELEASES_LATEST, "_blank", "noopener");
     } else {
       toast(e.message || "Update install failed.", "error");
     }
+  } finally {
+    updateInstallBusy = false;
+    renderUpdateBanner();
   }
+}
+
+// Safe Markdown subset for release notes: escape first, then allow only
+// http(s) links and simple formatting. Untrusted release bodies can never
+// inject script or markup into the WebView.
+function renderMarkdown(src) {
+  const lines = String(src || "").replace(/\r\n?/g, "\n").split("\n");
+  const inline = (s) => s
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, label, url) =>
+      `<a href="${url}" target="_blank" rel="noopener">${label}</a>`)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+  const cells = (row) => row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+  const isSep = (row) => /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(row);
+  let html = "";
+  let inFence = false, fenceLang = "", codeBuf = [], listType = null, para = [];
+  const closeList = () => { if (listType) { html += `</${listType}>`; listType = null; } };
+  const closePara = () => { if (para.length) { html += `<p>${inline(para.join(" "))}</p>`; para = []; } };
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i];
+    const line = esc(raw);
+    if (/^```/.test(raw.trim())) {
+      closePara(); closeList();
+      if (!inFence) { inFence = true; fenceLang = raw.trim().slice(3).trim(); codeBuf = []; }
+      else {
+        const lang = fenceLang.replace(/[^a-z0-9_-]/gi, "");
+        html += `<pre><code${lang ? ` class="lang-${esc(lang)}"` : ""}>${codeBuf.join("\n")}</code></pre>`;
+        inFence = false; codeBuf = [];
+      }
+      continue;
+    }
+    if (inFence) { codeBuf.push(line); continue; }
+    if (!raw.trim()) { closePara(); closeList(); continue; }
+
+    // Collapsible "what are the other files?" sections from release notes.
+    if (/^<details>\s*$/i.test(raw.trim())) {
+      closePara(); closeList();
+      let summary = "Details";
+      const inner = [];
+      let depth = 1;
+      while (++i < lines.length) {
+        if (/^<summary>(.*?)<\/summary>\s*$/i.test(lines[i].trim())) {
+          summary = lines[i].trim().replace(/^<summary>/i, "").replace(/<\/summary>\s*$/i, "");
+          continue;
+        }
+        if (/^<details>\s*$/i.test(lines[i].trim())) { depth++; }
+        if (/^<\/details>\s*$/i.test(lines[i].trim())) {
+          if (--depth === 0) break;
+        }
+        inner.push(lines[i]);
+      }
+      html += `<details><summary>${inline(esc(summary))}</summary><div>${renderMarkdown(inner.join("\n"))}</div></details>`;
+      continue;
+    }
+    if (/^<\/details>\s*$/i.test(raw.trim())) continue;
+    if (/^<summary>.*<\/summary>\s*$/i.test(raw.trim())) continue;
+
+    // Markdown tables (download choices, comparison rows).
+    if (raw.trim().startsWith("|") && i + 1 < lines.length && isSep(lines[i + 1])) {
+      closePara(); closeList();
+      const head = cells(raw);
+      const rows = [];
+      i++; // skip separator
+      while (i + 1 < lines.length && lines[i + 1].trim().startsWith("|")) {
+        rows.push(cells(lines[++i]));
+      }
+      const ths = head.map((c) => c ? `<th>${inline(esc(c))}</th>` : `<th><span class="sr-only">Option</span></th>`).join("");
+      const trs = rows.map((r) => "<tr>" + r.map((c) => `<td>${inline(esc(c))}</td>`).join("") + "</tr>").join("");
+      html += `<table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>`;
+      continue;
+    }
+
+    const h = /^(#{1,5})\s+(.+)$/.exec(raw);
+    if (h) { closePara(); closeList(); html += `<h${h[1].length}>${inline(esc(h[2]))}</h${h[1].length}>`; continue; }
+    if (/^(-{3,}|\*{3,})$/.test(raw.trim())) { closePara(); closeList(); html += "<hr>"; continue; }
+    const ul = /^\s*[-*+]\s+(.+)$/.exec(raw);
+    const ol = /^\s*\d+\.\s+(.+)$/.exec(raw);
+    if (ul || ol) {
+      closePara();
+      const type = ul ? "ul" : "ol";
+      if (listType !== type) { closeList(); html += `<${type}>`; listType = type; }
+      html += `<li>${inline(esc((ul || ol)[1]))}</li>`;
+      continue;
+    }
+    const bq = /^>\s?(.*)$/.exec(raw);
+    if (bq) { closePara(); closeList(); html += `<blockquote>${inline(esc(bq[1]))}</blockquote>`; continue; }
+    closeList();
+    para.push(raw.trim());
+  }
+  closePara(); closeList();
+  if (inFence) html += `<pre><code>${codeBuf.join("\n")}</code></pre>`;
+  return html;
+}
+
+async function openReleaseNotes(opts = {}) {
+  const modal = $("#releaseNotesModal");
+  if (!modal) return;
+  const u = state.update || {};
+  const mode = opts.mode || "current";
+  const version = String(opts.version || (mode === "upcoming" ? (u.latest || "") : ($("#version")?.textContent || ""))).replace(/^v/, "");
+  let notes = opts.notes || (mode === "upcoming" ? (u.notes || "") : "");
+  let publishedAt = opts.publishedAt || (mode === "upcoming" ? (u.published_at || "") : "");
+  let url = (mode !== "post" && u.url) || RELEASES_LATEST;
+  if (!notes && version) {
+    try {
+      const res = await api("/api/update/notes?version=" + encodeURIComponent(version));
+      notes = res.notes || "";
+      publishedAt = publishedAt || res.published_at || "";
+      if (url === RELEASES_LATEST && res.url) url = res.url;
+    } catch (_) {}
+  }
+
+  $("#notesEyebrow").textContent = mode === "post" ? "JUST UPDATED" : (mode === "upcoming" ? "NEW RELEASE" : "RELEASE NOTES");
+  $("#releaseNotesTitle").textContent = mode === "post"
+    ? `Welcome to v${version || "the latest version"}`
+    : (version ? `What's new in v${version}` : "What's new");
+  const meta = [];
+  if (version) meta.push(`<span class="pill">v${esc(version)}</span>`);
+  const date = publishedAt ? new Date(publishedAt) : null;
+  if (date && !isNaN(date.getTime())) {
+    meta.push(`<span>${esc(date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }))}</span>`);
+  }
+  if (mode === "upcoming" && u.upgrade_type) meta.push(`<span>${esc(u.upgrade_type)} update</span>`);
+  $("#notesMeta").innerHTML = meta.join("");
+
+  const body = $("#notesBody");
+  body.innerHTML = notes && notes.trim()
+    ? renderMarkdown(notes)
+    : `<p class="notes-empty">This release has no written notes. The changelog is on GitHub.</p>`;
+  body.scrollTop = 0;
+  $("#updateOpenBtn").href = url || RELEASES_LATEST;
+
+  const installBtn = $("#notesInstallBtn");
+  installBtn.hidden = !(u.available && mode !== "post");
+  installBtn.textContent = u.ready ? "Restart to update" : "Install and restart";
+
+  state.modalReturnFocus = document.activeElement;
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  $("#notesCloseBtn")?.focus();
+}
+
+function closeReleaseNotes() {
+  const modal = $("#releaseNotesModal");
+  if (!modal) return;
+  modal.classList.remove("open");
+  modal.setAttribute("aria-hidden", "true");
+  if (state.modalReturnFocus?.isConnected) state.modalReturnFocus.focus();
+  state.modalReturnFocus = null;
 }
 
 async function refreshUpdateStatus() {
@@ -424,6 +697,19 @@ async function checkForUpdates() {
     applyUpdateStatus((await api("/api/update/check", { method: "POST" })).update);
   } catch (e) { updateCheckRequested = false; toast(e.message, "error"); }
 }
+
+// Returning to the window after a sleep or a long background session: ask the
+// server for a fresh check without nagging with a toast, at most every 5 min.
+let lastFocusCheckAt = 0;
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible") return;
+  if (state.update?.auto_check === false) return;
+  if (Date.now() - lastFocusCheckAt < 5 * 60 * 1000) return;
+  lastFocusCheckAt = Date.now();
+  api("/api/update/check", { method: "POST" })
+    .then((res) => applyUpdateStatus(res.update))
+    .catch(() => {});
+});
 
 /* -------------------------------------------------------------- test build */
 // A test build (testing branch / TLR_TEST_BUILD=1) announces itself: sidebar
@@ -669,7 +955,7 @@ function startFlv(url, retries = 0) {
         $("#heroSpinner").classList.remove("on");
         $("#heroStage").classList.remove("connecting");
         state.heroStreamFailed = true;
-        $("#heroHint").textContent = "No playable stream — check again";
+        $("#heroHint").textContent = "No playable stream. Check again";
         renderHero();
         return;
       }
@@ -704,7 +990,7 @@ function startHls(url, retries = 0) {
           $("#heroSpinner").classList.remove("on");
           $("#heroStage").classList.remove("connecting");
           state.heroStreamFailed = true;
-          $("#heroHint").textContent = "No playable stream — check again";
+          $("#heroHint").textContent = "No playable stream. Check again";
           renderHero();
           return;
         }
@@ -766,7 +1052,7 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
     $("#heroSpinner").classList.remove("on");
     $("#heroStage").classList.remove("connecting");
     state.heroStreamFailed = true;
-    $("#heroHint").textContent = "No playable stream — check again";
+    $("#heroHint").textContent = "No playable stream. Check again";
     renderHero();
     toast(`Preview: ${e?.message || "playback failed"}`, "warn");
   } finally {
@@ -883,7 +1169,7 @@ function renderHero() {
   const busy = isBusy(acc);
   const status = recStatus(acc);
   btn.disabled = busy || (!acc.live && !recording);
-  btn.title = !acc.live && !recording ? "Account is offline — check live first" : "";
+  btn.title = !acc.live && !recording ? "Account is offline. Check live first" : "";
   btn.classList.toggle("recording", recording);
   btn.classList.toggle("busy", busy);
   // Job ticks call renderHero several times a second. Replacing innerHTML
@@ -1055,7 +1341,7 @@ function renderStrip() {
   destroyGridPlayers();
   strip.innerHTML = "";
   if (!state.accounts.length) {
-    strip.innerHTML = `<div class="strip-empty">No accounts yet — add a @username in the top bar.</div>`;
+    strip.innerHTML = `<div class="strip-empty">No accounts yet. Add a @username in the top bar.</div>`;
     return;
   }
   if (!live.length) {
@@ -1131,7 +1417,7 @@ function buildGridPlaceholder(m) {
     </div>
     <div class="tile-body">
       <div class="tile-name">@${esc(m.username)}</div>
-      <div class="tile-meta">${pending ? "Checking TikTok…" : "Added — not live yet"}</div>
+      <div class="tile-meta">${pending ? "Checking TikTok…" : "Added, not live yet"}</div>
     </div>`;
   if (pending) {
     el.querySelector("[data-remove]").addEventListener("click", (e) => {
@@ -1366,7 +1652,7 @@ function renderGrid(live) {
   strip.innerHTML = "";
 
   if (!members.length) {
-    strip.innerHTML = `<div class="strip-empty">No one is live right now. Add an @username above to check them here — Multiview plays up to ${gridPlayerLimit()} live feeds at once, further feeds stay paused until clicked.</div>`;
+    strip.innerHTML = `<div class="strip-empty">No one is live right now. Add an @username above to check them here. Multiview plays up to ${gridPlayerLimit()} live feeds at once; the rest stay paused until you click them.</div>`;
     return;
   }
 
@@ -1588,7 +1874,7 @@ function cookieBadge(acc) {
   if (!status || status === "ok") return "";
   if (status === "expired" || status === "blocked") {
     const label = status === "expired" ? "cookies expired" : "rate-limited/blocked";
-    return `<span class="cookie-chip bad" data-act="cookies" role="button" tabindex="0" title="Cookies need attention — auto-record is paused. Click to re-check cookies">${label}</span>`;
+    return `<span class="cookie-chip bad" data-act="cookies" role="button" tabindex="0" title="Cookies need attention, so auto-record is paused. Click to check them again">${label}</span>`;
   }
   return `<span class="cookie-chip dim" title="Cookie status could not be determined">cookie ?</span>`;
 }
@@ -1626,7 +1912,7 @@ function buildAccountRow(acc, idx) {
            aria-label="Edit tags, notes and priority for @${esc(acc.username)}">${esc((acc.tags || []).join(" · ") || "no tags")} · P${Number(acc.priority || 0)} · CP${Number(acc.cookie_profile ?? 0)} <span class="acc-edit-hint">✎</span></div>
       <div>
         <label class="switch${anyAuto && !master && acc.auto_record ? " warn" : ""}"
-               title="${anyAuto && !master && acc.auto_record ? "Master auto-record is OFF in Settings — this toggle will not record" : "Auto-record when live"}">
+               title="${anyAuto && !master && acc.auto_record ? "Master auto-record is off in Settings, so this toggle won't record" : "Auto-record when live"}">
           <input type="checkbox" ${acc.auto_record ? "checked" : ""} data-auto="${esc(acc.username)}"/>
           <i></i>
         </label>
@@ -1763,7 +2049,7 @@ function renderAccountsHint() {
   if (!hint) return;
   hint.textContent =
     anyAuto && !master
-      ? "Auto-record is on for some accounts — enable the master switch in Settings."
+      ? "Auto-record is on for some accounts. Turn on the master switch in Settings."
       : "Choose which accounts should be recorded automatically";
   hint.classList.toggle("warn-text", anyAuto && !master);
 }
@@ -2008,26 +2294,26 @@ function renderCookieProfiles(profiles) {
       try {
         detail = await api(`/api/cookie-profiles/${p.index}/reveal`, { method: "POST" });
       } catch (e) {
-        $("#cookieFormTitle").textContent = `${p.name} — values hidden (read-only)`;
+        $("#cookieFormTitle").textContent = `${p.name} (values hidden, read-only)`;
         $("#cookieCancel").hidden = false;
         $("#cookieAdd").disabled = true;
-        toast(`Cookies for "${p.name}" cannot be displayed here — read-only.`, "warn");
+        toast(`Cookie values for "${p.name}" are hidden here.`, "warn");
         return;
       }
       // Accept both the flat and profile-wrapped reveal response shapes.
       const revealed = detail?.profile || detail || {};
       const cookies = revealed.cookies;
       if (!cookies || typeof cookies !== "object" || Array.isArray(cookies)) {
-        $("#cookieFormTitle").textContent = `${p.name} — values unavailable (read-only)`;
+        $("#cookieFormTitle").textContent = `${p.name} (values unavailable, read-only)`;
         $("#cookieCancel").hidden = false;
         $("#cookieAdd").disabled = true;
-        toast(`Cookies for "${p.name}" are unavailable — read-only.`, "warn");
+        toast(`Cookie values for "${p.name}" are unavailable here.`, "warn");
         return;
       }
       // Reuse the form below the list instead of a plain prompt full of tokens.
       $("#cookieName").value = p.name || "";
       $("#cookieJson").value = JSON.stringify(cookies, null, 2);
-      $("#cookieFormTitle").textContent = `Edit profile — ${p.name}`;
+      $("#cookieFormTitle").textContent = `Edit profile: ${p.name}`;
       $("#cookieAdd").textContent = "Save profile";
       $("#cookieAdd").disabled = false;
       $("#cookieAdd").dataset.editIndex = String(p.index);
@@ -2147,7 +2433,7 @@ function renderRecordings() {
       if (!confirm(`Repair ${rec.name}? This re-encodes the file to remove long frozen frames and may take a few minutes.`)) return;
       try {
         await api("/api/recordings/repair", { method: "POST", body: JSON.stringify({ path: rec.path }) });
-        toast("Repair started — check Activity for progress", "info");
+        toast("Repair started. Check Activity for progress", "info");
         setTimeout(loadRecordings, 4000);
       } catch (e) { toast(e.message, "error"); }
     });
@@ -2156,10 +2442,10 @@ function renderRecordings() {
       if (!confirm(`Optimize ${rec.name} for seeking? This remuxes the file without re-encoding.`)) return;
       try {
         const res = await api("/api/recordings/optimize", { method: "POST", body: JSON.stringify({ path: rec.path }) });
-        toast("Optimize started — check Activity for progress", "info");
+        toast("Optimize started. Check Activity for progress", "info");
         const token = res?.job || res?.token;
         if (token) await pollOptimizeJob(token);
-        toast("Optimized — seeking should work now", "success");
+        toast("Optimized. Seeking should work now", "success");
         loadRecordings();
       } catch (e) { toast(e.message, "error"); }
     });
@@ -2188,7 +2474,7 @@ function renderRecordings() {
       // "pending": another program still holds the file open.  It is gone
       // from the list; the server finishes removing it automatically.
       toast(data?.pending
-        ? "Deleted — file was in use; removal will finish automatically"
+        ? "Deleted. The file was in use, so removal will finish automatically"
         : "Deleted", data?.pending ? "info" : "success");
       loadRecordings();
     });
@@ -3248,7 +3534,7 @@ function updateEditSelection(writeInputs = false) {
   const metaText = $("#editMetaInfo").textContent;
   $("#editMetaInfo").textContent = dur
     ? `${editFps().toFixed(2)} fps · ${Math.round(dur * editFps())} frames`
-    : (metaText === "Loading metadata…" ? metaText : "Metadata unavailable — saving disabled");
+    : (metaText === "Loading metadata…" ? metaText : "Metadata unavailable, so saving is disabled");
   $("#editSave").disabled = state.editBusy || !dur || !!state.editResult;
   updateEditReadout();
   return { s, e, dur };
@@ -3438,7 +3724,7 @@ async function openRecordingEditor(rec) {
   const dur = editDuration();
   if (!dur) {
     updateEditSelection();
-    $("#editMetaInfo").textContent = "Metadata unavailable — saving disabled";
+    $("#editMetaInfo").textContent = "Metadata unavailable, so saving is disabled";
     editSeek(0, true);
     return;
   }
@@ -3533,7 +3819,7 @@ function pollEditJob(jobId, token) {
     };
     const tick = async () => {
       if (token !== state.editToken) { finish(reject, new Error("cancelled")); return; }
-      if (Date.now() > deadline) { finish(reject, new Error("Trim timed out — check Activity")); return; }
+      if (Date.now() > deadline) { finish(reject, new Error("Trim timed out. Check Activity")); return; }
       try {
         const data = await api(`/api/video/job?id=${encodeURIComponent(jobId)}`);
         if (token !== state.editToken) { finish(reject, new Error("cancelled")); return; }
@@ -3551,7 +3837,7 @@ function pollEditJob(jobId, token) {
       } catch (e) {
         if (token !== state.editToken) { finish(reject, new Error("cancelled")); return; }
         if (++failures >= 5) { finish(reject, e); return; }
-        showEditProgress(0, `Connection issue (${e.message}) — retrying…`);
+        showEditProgress(0, `Connection issue (${e.message}). Retrying…`);
       }
       state.editPollTimer = setTimeout(tick, 350);
     };
@@ -3567,7 +3853,7 @@ function waitForHeavyJob(heavyToken, editToken) {
     const deadline = Date.now() + 20 * 1000;
     const tick = async () => {
       if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
-      if (Date.now() > deadline) { reject(new Error("Trim is still queued — check Activity")); return; }
+      if (Date.now() > deadline) { reject(new Error("Trim is still queued. Check Activity")); return; }
       try {
         const data = await api(`/api/heavy-job?id=${encodeURIComponent(heavyToken)}`);
         // Cancellation/close/supersede can happen while this request is in
@@ -3576,7 +3862,7 @@ function waitForHeavyJob(heavyToken, editToken) {
         const job = data?.job || {};
         if (job.id) { resolve(job.id); return; }
         if (job.status === "error") { reject(new Error(job.error || "Trim failed")); return; }
-        showEditProgress(0, "Queued — waiting for a trim slot…");
+        showEditProgress(0, "Queued, waiting for a trim slot…");
       } catch (e) {
         if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
         // Transient poll failure: keep waiting until the deadline.
@@ -3596,7 +3882,7 @@ async function pollOptimizeJob(token) {
   const deadline = Date.now() + 10 * 60 * 1000;
   let failures = 0;
   for (;;) {
-    if (Date.now() > deadline) throw new Error("Optimize timed out — check Activity");
+    if (Date.now() > deadline) throw new Error("Optimize timed out. Check Activity");
     let job;
     try {
       const data = await api(`/api/heavy-job?id=${encodeURIComponent(token)}`);
@@ -3619,7 +3905,7 @@ async function pollOptimizeJob(token) {
 async function saveEdit() {
   if (state.editBusy || !state.editRec) return;
   const dur = editDuration();
-  if (!dur) { toast("Metadata unavailable — cannot save", "error"); return; }
+  if (!dur) { toast("Metadata unavailable, so saving is disabled", "error"); return; }
   const { s, e } = editBounds(true);
   if (e - s < EDIT_MIN_LEN) { toast("Select a longer range first", "error"); return; }
   const rec = state.editRec;
@@ -3639,7 +3925,7 @@ async function saveEdit() {
     if (token !== state.editToken) return;
     let jobId = res?.job?.id;
     if (!jobId && res?.status === "queued" && res?.token) {
-      showEditProgress(0, "Queued — waiting for a trim slot…");
+      showEditProgress(0, "Queued, waiting for a trim slot…");
       jobId = await waitForHeavyJob(res.token, token);
       if (token !== state.editToken) return;
     }
@@ -3727,7 +4013,7 @@ function initVideoEditor() {
   $("#editSave").addEventListener("click", saveEdit);
   $("#editOpenResult").addEventListener("click", openEditorResult);
   $("#editCancel").addEventListener("click", () => {
-    if (state.editBusy) { cancelEditSave(); toast("Stopped waiting — trim may still finish in background", "info"); }
+    if (state.editBusy) { cancelEditSave(); toast("Stopped waiting. The trim may still finish in the background", "info"); }
     else closeRecordingEditor();
   });
   ["timeupdate", "seeked", "loadedmetadata", "play", "pause"].forEach((evt) =>
@@ -3780,7 +4066,7 @@ function initVideoEditor() {
     if (!modal.classList.contains("open")) return;
     if (ev.key === "Escape") {
       ev.preventDefault(); ev.stopPropagation();
-      if (state.editBusy) { cancelEditSave(); toast("Stopped waiting — trim may still finish in background", "info"); }
+      if (state.editBusy) { cancelEditSave(); toast("Stopped waiting. The trim may still finish in the background", "info"); }
       else closeRecordingEditor();
       return;
     }
@@ -3949,7 +4235,7 @@ async function loadRequestStats() {
       .join("");
     $("#requestInfo").textContent = data.estimated_saved
       ? "Saved = checks skipped by the gate, not work performed"
-      : "Counters are zero — run a few checks";
+      : "Counters are zero. Run a few checks";
   } catch (e) { if (token === state.requestStatsToken) toast(e.message, "error"); }
 }
 
@@ -3969,7 +4255,7 @@ function renderStats() {
   const wrap = $("#charts");
   wrap.innerHTML = "";
   if (!names.length) {
-    wrap.innerHTML = '<div class="chart-empty">No data yet — check a live account to start sampling viewers.</div>';
+    wrap.innerHTML = '<div class="chart-empty">No data yet. Check a live account to start sampling viewers.</div>';
     return;
   }
   names.forEach((name) => {
@@ -4089,9 +4375,9 @@ function renderDiscordStatus() {
   const d = state.discord || {};
   if (!d.enabled) { el.textContent = ""; return; }
   if (d.state === "connected") el.textContent = "Connected to Discord.";
-  else if (d.state === "invalid") el.textContent = "Discord rejected that Application ID — double-check the ID above.";
-  else if (d.state === "no-id") el.textContent = "No Discord app is configured in this build yet — paste an Application ID above to switch the status on.";
-  else el.textContent = "Waiting for Discord — the status connects automatically when Discord is running.";
+  else if (d.state === "invalid") el.textContent = "Discord rejected that Application ID. Check the ID above.";
+  else if (d.state === "no-id") el.textContent = "This build has no Discord app configured. Paste an Application ID above to turn on the status.";
+  else el.textContent = "Waiting for Discord. The status connects automatically when Discord is running.";
 }
 
 function fillSettings() {
@@ -4243,7 +4529,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     }
     saveBtn.disabled = false;
     saveBtn.textContent = "Save changes";
-    toast("Saving took too long — check Activity and try again.", "warn");
+    toast("Saving took too long. Check Activity and try again.", "warn");
   }, 15000);
   try {
     const res = await api("/api/settings", {
@@ -4411,6 +4697,7 @@ function handleEvent(msg) {
       if (state.page === "accounts") renderAccountsChanged(prevList, state.accounts);
       updateNavBadges();
       renderStudioLive();
+      syncUpdateRecordingWarning();
       break;
     }
     case "account": {
@@ -4424,6 +4711,7 @@ function handleEvent(msg) {
       renderStudioLive();
       if (state.hero?.username === acc.username && acc.live && !heroStreamActive()
           && state.view === "hero" && state.page === "studio") playHero(acc, 0);
+      syncUpdateRecordingWarning();
       break;
     }
     case "job": {
@@ -4439,6 +4727,7 @@ function handleEvent(msg) {
         else if (msg.job.status === "error") playBeep("error");
       }
       renderStudioLive();
+      syncUpdateRecordingWarning();
       break;
     }
     case "recordings":
@@ -4451,19 +4740,24 @@ function handleEvent(msg) {
     case "update_status":
       applyUpdateStatus(msg.update);
       break;
-    case "update_available":
-      updateDismissed = false;
-      applyUpdateStatus(msg.update);
-      toast(`New update: v${msg.update?.latest || msg.update?.tag || ""}`, "success");
-      break;
-    case "update_progress": {
-      const detail = $("#updateDetail");
-      if (detail && msg.total > 0) {
-        const pct = Math.min(100, Math.round((msg.downloaded / msg.total) * 100));
-        detail.textContent = `Installing the signed update… ${pct}%`;
+    case "update_available": {
+      const sameDismissed = msg.update?.latest === updateDismissedVersion;
+      if (!sameDismissed) {
+        updateDismissed = false;
+        toast(`New update: v${msg.update?.latest || msg.update?.tag || ""}. See what's new`, "success");
       }
+      applyUpdateStatus(msg.update);
       break;
     }
+    case "update_ready":
+      updateDismissed = false;
+      applyUpdateStatus(msg.update);
+      toast("Update downloaded. Restart when your recordings are done.", "success");
+      break;
+    case "update_progress":
+      updateProgress = { downloaded: Number(msg.downloaded) || 0, total: Number(msg.total) || 0 };
+      renderUpdateBanner();
+      break;
     case "log": {
       const log = msg.log;
       if (!log) break;
@@ -4503,6 +4797,13 @@ async function bootstrap() {
     cookieWarningDismissed = !!state.settings.cookie_gate_ack;
     applyCookieWarning();
     setView(state.view);
+    // After an update restarts into a new version, welcome the user with the
+    // release notes once (the server consumes the flag on bootstrap).
+    if (data.whats_new) {
+      setTimeout(() => openReleaseNotes({
+        mode: "post", version: data.whats_new.version, notes: data.whats_new.notes,
+      }), 600);
+    }
     connectSSE();
     startUiHeartbeat();
     setInterval(refreshLastChecked, 10000);
@@ -4613,10 +4914,10 @@ async function quickAdd() {
     renderEngine();
     const name = `@${acc?.username || key}`;
     if (res?.live) {
-      toast(`${name} is live — ${res.added ? "added to" : "already in"} Multiview`, "success");
+      toast(`${name} is live (${res.added ? "added to" : "already in"} Multiview)`, "success");
     } else {
       const note = res?.error ? ` (${res.error})` : "";
-      toast(`${name} ${res.added ? "added, currently offline" : "already tracked, offline"}${note} — queued in Multiview`, "warn");
+      toast(`${name} ${res.added ? "added, currently offline" : "already tracked, offline"}${note}. Queued in Multiview`, "warn");
     }
   } catch (e) {
     if (!isCurrent()) return;  // an abort is expected after Cancel
@@ -4669,7 +4970,7 @@ function settlePlaceholderTile(keys, username) {
     badge.innerHTML = "<i></i>OFFLINE";
   }
   const meta = tile.querySelector(".tile-meta");
-  if (meta) meta.textContent = "Added — not live yet";
+  if (meta) meta.textContent = "Added, not live yet";
   const actions = tile.querySelector(".tile-actions");
   if (actions) {
     const key = userKey(username) || keys[0];
@@ -4714,7 +5015,7 @@ async function checkQueuedAccount(key) {
     const live = fresh ? !!fresh.live : !!res?.live;
     if (live) {
       state.queuedAdds.delete(key);
-      toast(`@${acc.username} is live — added to Multiview`, "success");
+      toast(`@${acc.username} is live. Added to Multiview`, "success");
     } else {
       toast(`@${acc.username} is still offline`, "warn");
     }
@@ -4728,7 +5029,7 @@ async function checkQueuedAccount(key) {
       tile.classList.remove("is-pending");
       tile.querySelector(".tile-spinner")?.remove();
       if (badge) badge.innerHTML = "<i></i>OFFLINE";
-      if (meta) meta.textContent = "Added — not live yet";
+      if (meta) meta.textContent = "Added, not live yet";
       tile.querySelectorAll("button").forEach((b) => { b.disabled = false; });
     }
     renderStrip();  // only rebuilds when membership actually changed
@@ -4806,7 +5107,7 @@ $("#cookieAdd").addEventListener("click", async () => {
     state.cookieProfiles = res.profiles || [];
     renderCookieProfiles(state.cookieProfiles);
     applyCookieWarning();
-    toast(`Profile "${name}" ${idx ? "updated" : "added"} — assign it to your accounts on the Accounts page`, "success");
+    toast(`Profile "${name}" ${idx ? "updated" : "added"}. Assign it to your accounts on the Accounts page`, "success");
   } catch (e) { toast(e.message, "error"); }
 });
 
@@ -4962,9 +5263,9 @@ $("#recBulkDelete").addEventListener("click", async () => {
   btn.disabled = false;
   updateRecordingBulkActions();
   if (failed.length) {
-    toast(`Could not delete ${failed.length} of ${paths.length} recording${paths.length === 1 ? "" : "s"} — still selected, try again`, "error");
+    toast(`Could not delete ${failed.length} of ${paths.length} recording${paths.length === 1 ? "" : "s"}. They are still selected, so try again`, "error");
   } else if (pending) {
-    toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"} — ${pending} file${pending === 1 ? "" : "s"} in use elsewhere will finish removing automatically`, "info");
+    toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"}. ${pending} file${pending === 1 ? "" : "s"} in use elsewhere will finish removing automatically`, "info");
   } else {
     toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"}`, "success");
   }
@@ -5174,8 +5475,22 @@ $("#resetSettings").addEventListener("click", async () => {
   await saveSettings("Settings reset to defaults");
 });
 $("#checkUpdateBtn").addEventListener("click", checkForUpdates);
-$("#updateInstallBtn").addEventListener("click", installUpdate);
+$("#settingsNotesBtn").addEventListener("click", () => openReleaseNotes({ mode: "current" }));
+$("#updateNotesBtn").addEventListener("click", () => openReleaseNotes({ mode: "upcoming" }));
+$("#updateInstallBtn").addEventListener("click", () => installUpdate(false));
+$("#notesInstallBtn").addEventListener("click", () => installUpdate(false));
+$("#notesCloseBtn").addEventListener("click", closeReleaseNotes);
+$$("[data-close-notes]").forEach((el) => el.addEventListener("click", closeReleaseNotes));
+$("#recUpdateWait").addEventListener("click", closeRecordingsWarning);
+$$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeRecordingsWarning));
+$("#recUpdateAnyway").addEventListener("click", () => installUpdate(true));
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
+  else if ($("#releaseNotesModal").classList.contains("open")) closeReleaseNotes();
+});
 $("#updateDismissBtn").addEventListener("click", () => {
+  updateDismissedVersion = state.update?.latest || "";
   updateDismissed = true;
   $("#updateBanner").hidden = true;
 });

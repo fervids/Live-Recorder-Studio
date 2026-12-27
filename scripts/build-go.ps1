@@ -170,6 +170,13 @@ if ($IsTestBuild) {
     Write-Host '[i] Removed stale test_build marker from resources'
 }
 
+# Refresh CHANGELOG.md from docs/releases so MyGo embeds clean, curated
+# release notes in the signed update manifest ("See what's new" in the app).
+& (Join-Path $PSScriptRoot 'release-notes.ps1') -Version $Version
+if ($LASTEXITCODE -ne 0) {
+    Fail "Generating CHANGELOG.md failed."
+}
+
 # --- MyGo build: exe + NSIS installer + signed update files in build\ -------
 Write-Host '[1/2] Building with MyGo (go tool mygo build -platform windows/amd64)...'
 & $Go tool mygo build -platform windows/amd64

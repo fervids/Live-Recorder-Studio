@@ -20,10 +20,11 @@ import (
 )
 
 const (
-	Repo           = "fervids/TikTokLiveRecorderStudio"
-	APIURL         = "https://api.github.com/repos/" + Repo + "/releases/latest"
-	ReleasesURL    = "https://github.com/" + Repo + "/releases"
-	checkCooldownS = 60
+	Repo                     = "fervids/TikTokLiveRecorderStudio"
+	APIURL                   = "https://api.github.com/repos/" + Repo + "/releases/latest"
+	ReleasesURL              = "https://github.com/" + Repo + "/releases"
+	checkCooldownS           = 60
+	DefaultAutoCheckInterval = 15 * time.Minute
 )
 
 var versionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
@@ -55,32 +56,38 @@ func IsNewerVersion(candidate, current string) bool {
 }
 
 type statusFields struct {
-	State        string
-	Version      string
-	Available    bool
-	Latest       string
-	Tag          string
-	Notes        string
-	URL          string
-	PublishedAt  string
-	Error        string
-	UpgradeType  string
-	Channel      string
+	State         string
+	Version       string
+	Available     bool
+	Latest        string
+	Tag           string
+	Notes         string
+	URL           string
+	PublishedAt   string
+	Error         string
+	UpgradeType   string
+	Channel       string
+	Ready         bool
+	StagedVersion string
+	NotesVersion  string
 }
 
 func (s statusFields) toMap() map[string]any {
 	return map[string]any{
-		"state":         s.State,
-		"version":       s.Version,
-		"available":     s.Available,
-		"latest":        s.Latest,
-		"tag":           s.Tag,
-		"notes":         s.Notes,
-		"url":           s.URL,
-		"published_at":  s.PublishedAt,
-		"error":         s.Error,
-		"upgrade_type":  s.UpgradeType,
-		"channel":       s.Channel,
+		"state":          s.State,
+		"version":        s.Version,
+		"available":      s.Available,
+		"latest":         s.Latest,
+		"tag":            s.Tag,
+		"notes":          s.Notes,
+		"url":            s.URL,
+		"published_at":   s.PublishedAt,
+		"error":          s.Error,
+		"upgrade_type":   s.UpgradeType,
+		"channel":        s.Channel,
+		"ready":          s.Ready,
+		"staged_version": s.StagedVersion,
+		"notes_version":  s.NotesVersion,
 	}
 }
 
@@ -97,23 +104,37 @@ var ErrInstallUnavailable = errors.New("signed updates are not available in this
 
 // Manager mirrors UpdateManager.
 type Manager struct {
-	mu         sync.Mutex
-	status     statusFields
-	lastCheck  time.Time
-	version    string // current app version reported in status
-	channel    string
-	installing bool
+	mu            sync.Mutex
+	status        statusFields
+	lastCheck     time.Time
+	version       string // current app version reported in status
+	channel       string
+	installing    bool
+	stagedVersion string
+	notes         string
+	notesVersion  string
+
+	autoMu           sync.Mutex
+	autoCheckEnabled bool
+	autoCheckInterval time.Duration
+	autoStop         chan struct{}
+	autoRunning      bool
 
 	// Hooks (set by the app; nil-safe).
-	OnBroadcast     func(kind string, payload map[string]any)
-	OnSaveLastCheck func(isoTimestamp string)
-	OnInstalled     func() // app relaunches after a successful install
+	OnBroadcast        func(kind string, payload map[string]any)
+	OnSaveLastCheck    func(isoTimestamp string)
+	OnSaveUpdateField  func(key, value string)
+	OnActiveRecordings func() []string
+	OnInstalled        func() // app relaunches after a successful install
 
 	// Signed updater hooks (wired to mygo.Updater by main; nil in
 	// development builds and tests, where Enabled reports false).
 	SignedEnabled func() bool
 	SignedCheck   func(ctx context.Context) (*SignedUpdate, error)
 	SignedInstall func(ctx context.Context, progress func(downloaded, total int64)) error
+
+	// ReleaseNotes loads notes bundled with this build for a given version.
+	ReleaseNotes func(version string) string
 
 	// apiURL is overridable in tests.
 	apiURL string
@@ -122,17 +143,34 @@ type Manager struct {
 
 func NewManager(version string) *Manager {
 	return &Manager{
-		version: version,
-		channel: "stable",
+		version:           version,
+		channel:           "stable",
+		autoCheckEnabled:  true,
+		autoCheckInterval: DefaultAutoCheckInterval,
 		status: statusFields{
 			State:   "idle",
 			Version: version,
 			URL:     ReleasesURL,
-		Channel: "stable",
+			Channel: "stable",
 		},
 		apiURL: APIURL,
 		client: &http.Client{},
 	}
+}
+
+// RestoreMeta hydrates staging and release-note metadata from saved state
+// after a restart that did not switch versions yet.
+func (m *Manager) RestoreMeta(stagedVersion, notes, notesVersion string) {
+	m.mu.Lock()
+	m.stagedVersion = strings.TrimPrefix(strings.TrimSpace(stagedVersion), "v")
+	m.notes = notes
+	m.notesVersion = strings.TrimPrefix(strings.TrimSpace(notesVersion), "v")
+	m.status.StagedVersion = m.stagedVersion
+	latest := strings.TrimPrefix(strings.TrimSpace(m.status.Latest), "v")
+	if m.stagedVersion != "" && latest == m.stagedVersion && m.status.Available {
+		m.status.Ready = true
+	}
+	m.mu.Unlock()
 }
 
 func (m *Manager) Channel() string {
@@ -158,15 +196,34 @@ func (m *Manager) SetChannel(channel string) {
 func (m *Manager) Status() map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.snapshotLocked()
+}
+
+// snapshotLocked adds live derived fields (auto-check, staging, recordings)
+// to the status map. Caller must hold m.mu.
+func (m *Manager) snapshotLocked() map[string]any {
 	out := m.status.toMap()
 	out["version"] = m.version
+	out["auto_check"] = m.autoCheckEnabled
+	out["check_interval"] = int(m.autoCheckInterval / time.Second)
+	signed := m.signedEnabledLocked()
+	out["signed"] = signed
+	names := []string{}
+	if m.OnActiveRecordings != nil {
+		if active := m.OnActiveRecordings(); len(active) > 0 {
+			names = active
+		}
+	}
+	out["recording_names"] = names
+	out["can_stage"] = signed && m.signedInstallEnabledLocked() && m.status.Available &&
+		!m.status.Ready && m.stagedVersion != m.status.Latest && len(names) == 0
 	return out
 }
 
 func (m *Manager) set(changes map[string]any) map[string]any {
 	m.mu.Lock()
 	applyStatusChanges(&m.status, changes)
-	snap := m.status.toMap()
+	snap := m.snapshotLocked()
 	m.mu.Unlock()
 	m.broadcast("update_status", map[string]any{"update": snap})
 	return snap
@@ -219,6 +276,18 @@ func applyStatusChanges(s *statusFields, changes map[string]any) {
 			if str, ok := v.(string); ok {
 				s.Channel = str
 			}
+		case "ready":
+			if b, ok := v.(bool); ok {
+				s.Ready = b
+			}
+		case "staged_version":
+			if str, ok := v.(string); ok {
+				s.StagedVersion = str
+			}
+		case "notes_version":
+			if str, ok := v.(string); ok {
+				s.NotesVersion = str
+			}
 		}
 	}
 }
@@ -229,9 +298,134 @@ func (m *Manager) broadcast(kind string, payload map[string]any) {
 	}
 }
 
+func (m *Manager) saveField(key, value string) {
+	switch key {
+	case "update_last_check":
+		if m.OnSaveLastCheck != nil {
+			m.OnSaveLastCheck(value)
+			return
+		}
+	}
+	if m.OnSaveUpdateField != nil {
+		m.OnSaveUpdateField(key, value)
+	}
+}
+
 func (m *Manager) saveLastCheck() {
-	if m.OnSaveLastCheck != nil {
-		m.OnSaveLastCheck(time.Now().UTC().Format("2006-01-02T15:04:05.999999+00:00"))
+	m.saveField("update_last_check", time.Now().UTC().Format("2006-01-02T15:04:05.999999+00:00"))
+}
+
+func (m *Manager) saveNotes(version, notes string) {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	m.mu.Lock()
+	m.notes = notes
+	m.notesVersion = version
+	m.mu.Unlock()
+	if version == "" {
+		return
+	}
+	m.saveField("update_notes_version", version)
+	if notes != "" {
+		m.saveField("update_notes", notes)
+	} else {
+		m.saveField("update_notes", "")
+	}
+}
+
+// NotesFor returns saved release notes for version, falling back to notes
+// bundled with the build. Empty means no notes are available locally.
+func (m *Manager) NotesFor(version string) string {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	m.mu.Lock()
+	notes, nv := m.notes, m.notesVersion
+	m.mu.Unlock()
+	if version != "" && version == nv && notes != "" {
+		return notes
+	}
+	if m.ReleaseNotes != nil {
+		return m.ReleaseNotes(version)
+	}
+	return ""
+}
+
+func (m *Manager) signedEnabledLocked() bool {
+	return m.SignedEnabled != nil && m.SignedCheck != nil && m.SignedEnabled()
+}
+
+func (m *Manager) signedInstallEnabledLocked() bool {
+	return m.SignedEnabled != nil && m.SignedInstall != nil && m.SignedEnabled()
+}
+
+func (m *Manager) activeRecordings() []string {
+	if m.OnActiveRecordings == nil {
+		return nil
+	}
+	return m.OnActiveRecordings()
+}
+
+// AutoCheckEnabled reports whether the in-app background check is on.
+func (m *Manager) AutoCheckEnabled() bool {
+	m.autoMu.Lock()
+	defer m.autoMu.Unlock()
+	return m.autoCheckEnabled
+}
+
+// SetAutoCheckEnabled turns periodic background checks on or off at runtime.
+func (m *Manager) SetAutoCheckEnabled(on bool) {
+	m.autoMu.Lock()
+	was := m.autoCheckEnabled
+	m.autoCheckEnabled = on
+	m.autoMu.Unlock()
+	m.set(map[string]any{})
+	if on {
+		m.StartAutoCheck()
+		if !was {
+			// Respond promptly when the user turns automatic checks back on.
+			m.StartCheck(m.version, false)
+		}
+	}
+}
+
+// StartAutoCheck runs a periodic check while the app is open, so a new
+// release is noticed without restarting the app. It is safe to call twice.
+func (m *Manager) StartAutoCheck() {
+	m.autoMu.Lock()
+	if m.autoRunning {
+		m.autoMu.Unlock()
+		return
+	}
+	stop := make(chan struct{})
+	m.autoStop = stop
+	m.autoRunning = true
+	interval := m.autoCheckInterval
+	m.autoMu.Unlock()
+
+	go func() {
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if !m.AutoCheckEnabled() {
+					continue
+				}
+				m.StartCheck(m.version, true)
+			}
+		}
+	}()
+}
+
+// StopAutoCheck ends the periodic loop (used by tests).
+func (m *Manager) StopAutoCheck() {
+	m.autoMu.Lock()
+	stop := m.autoStop
+	m.autoStop = nil
+	m.autoRunning = false
+	m.autoMu.Unlock()
+	if stop != nil {
+		close(stop)
 	}
 }
 
@@ -246,11 +440,12 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 		m.mu.Unlock()
 		return m.Status()
 	}
-	if m.status.State == "checking" {
+	if m.status.State == "checking" || m.installing {
 		m.mu.Unlock()
 		return m.Status()
 	}
 	m.lastCheck = now
+	staged := m.stagedVersion
 	m.mu.Unlock()
 
 	m.set(map[string]any{"state": "checking", "error": "", "version": current, "channel": m.Channel()})
@@ -277,7 +472,7 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 	latest := sv.String()
 	notes := ""
 	if v, ok := data["body"].(string); ok {
-		notes = truncateRunes(v, 2000)
+		notes = truncateRunes(v, 6000)
 	}
 	urlStr := ReleasesURL
 	if v, ok := data["html_url"].(string); ok && v != "" {
@@ -299,9 +494,19 @@ func (m *Manager) Check(current string, force bool) map[string]any {
 	}
 	m.saveLastCheck()
 	if IsNewerSemVer(tag, current) {
-		changes := withBase(base, map[string]any{"state": "available", "available": true, "error": ""})
+		m.saveNotes(latest, notes)
+		ready := staged == latest
+		state := "available"
+		if ready {
+			state = "ready"
+		}
+		changes := withBase(base, map[string]any{
+			"state": state, "available": true, "ready": ready,
+			"error": "", "notes_version": latest, "staged_version": staged,
+		})
 		m.set(changes)
 		m.broadcast("update_available", map[string]any{"update": m.Status()})
+		m.maybeAutoStage()
 	} else {
 		m.set(withBase(base, map[string]any{"state": "up_to_date", "available": false, "error": ""}))
 	}
@@ -416,7 +621,7 @@ func (m *Manager) fetchLatest() (map[string]any, error) {
 // StartCheck mirrors start_check (async; returns current status immediately).
 func (m *Manager) StartCheck(current string, force bool) map[string]any {
 	m.mu.Lock()
-	checking := m.status.State == "checking"
+	checking := m.status.State == "checking" || m.installing
 	m.mu.Unlock()
 	if checking {
 		return m.Status()
@@ -454,47 +659,111 @@ func (m *Manager) signedCheck(current string) (map[string]any, bool) {
 	if !info.Date.IsZero() {
 		pubAt = info.Date.UTC().Format("2006-01-02T15:04:05Z")
 	}
+	notes := truncateRunes(info.Notes, 6000)
+	m.saveNotes(latest, notes)
+	m.mu.Lock()
+	staged := m.stagedVersion
+	m.mu.Unlock()
+	ready := staged == latest
+	state := "available"
+	if ready {
+		state = "ready"
+	}
 	m.set(map[string]any{
-		"state": "available", "available": true, "error": "",
+		"state": state, "available": true, "ready": ready, "error": "",
 		"latest": latest, "tag": "v" + latest, "version": current,
-		"notes": truncateRunes(info.Notes, 2000), "url": ReleasesURL,
-		"published_at": pubAt,
+		"notes": notes, "notes_version": latest, "staged_version": staged,
+		"url": ReleasesURL, "published_at": pubAt,
 		"upgrade_type": UpgradeType("v"+latest, current),
 	})
 	m.broadcast("update_available", map[string]any{"update": m.Status()})
+	m.maybeAutoStage()
 	return m.Status(), true
+}
+
+// maybeAutoStage downloads the signed update in the background when the app
+// is idle, so the user only has to restart to apply it. It never relaunches
+// or interrupts a recording; the UI can ask again once recordings finish.
+func (m *Manager) maybeAutoStage() {
+	if !m.AutoCheckEnabled() {
+		return
+	}
+	status := m.Status()
+	if status["can_stage"] != true || len(m.activeRecordings()) > 0 {
+		return
+	}
+	go func() { _ = m.Stage(context.Background()) }()
 }
 
 // Install applies the signed update staged by the last signed check.
 // It returns ErrInstallUnavailable when this build has no signed updater.
+// The caller decides when to relaunch (NotifyInstalled) so the UI can first
+// confirm that no recordings are in progress.
 func (m *Manager) Install(ctx context.Context) error {
+	return m.install(ctx, true)
+}
+
+// Stage downloads and applies the signed update without relaunching. The
+// running app keeps going and the new version is picked up on the next start
+// or when the user chooses Install and restart.
+func (m *Manager) Stage(ctx context.Context) error {
+	return m.install(ctx, false)
+}
+
+func (m *Manager) install(ctx context.Context, userInitiated bool) error {
 	m.mu.Lock()
 	if m.installing {
 		m.mu.Unlock()
 		return errors.New("an update install is already running")
 	}
 	m.installing = true
+	staged := m.stagedVersion
+	latest := m.status.Latest
+	available := m.status.Available
+	signed := m.signedInstallEnabledLocked()
 	m.mu.Unlock()
 	defer func() {
 		m.mu.Lock()
 		m.installing = false
 		m.mu.Unlock()
 	}()
-	if m.SignedInstall == nil || m.SignedEnabled == nil || !m.SignedEnabled() {
+	if !signed {
 		return ErrInstallUnavailable
 	}
-	m.set(map[string]any{"state": "installing", "error": ""})
+	// A background check may already have staged this exact version while
+	// the user was away, or since the last check. Skip the download.
+	if staged != "" && staged == latest && available {
+		if !userInitiated {
+			return nil
+		}
+		m.set(map[string]any{"state": "installing", "error": ""})
+		return nil
+	}
+	m.set(map[string]any{"state": "installing", "ready": false, "error": ""})
 	progress := func(downloaded, total int64) {
 		m.broadcast("update_progress", map[string]any{"downloaded": downloaded, "total": total})
 	}
 	if err := m.SignedInstall(ctx, progress); err != nil {
-		m.set(map[string]any{
-			"state": "error", "available": false,
-			"error": "Update install failed. Open the release page to update manually.",
-		})
+		if userInitiated {
+			m.set(map[string]any{
+				"state": "error", "available": false, "ready": false,
+				"error": "Update install failed. Open the release page to update manually.",
+			})
+		} else {
+			// Background staging is best-effort; leave the update available.
+			m.set(map[string]any{"state": "available", "available": true, "ready": false, "error": ""})
+		}
 		return err
 	}
-	m.set(map[string]any{"state": "installing", "error": ""})
+	m.mu.Lock()
+	m.stagedVersion = latest
+	m.mu.Unlock()
+	m.saveField("update_staged_version", latest)
+	m.set(map[string]any{
+		"state": "ready", "available": true, "ready": true,
+		"staged_version": latest, "error": "",
+	})
+	m.broadcast("update_ready", map[string]any{"update": m.Status()})
 	return nil
 }
 

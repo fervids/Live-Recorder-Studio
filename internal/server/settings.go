@@ -653,5 +653,8 @@ func (s *Server) doPut(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	s.State.Log("info", "Settings saved.")
 	s.State.RefreshTelemetry()
 	s.State.RefreshDiscordPresence()
+	if s.OnSettingsSaved != nil {
+		s.OnSettingsSaved(settings)
+	}
 	s.writeJSON(w, r, 200, map[string]any{"settings": settings})
 }

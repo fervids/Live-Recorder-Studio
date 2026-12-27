@@ -72,12 +72,43 @@ type Server struct {
 
 	// Phase 4: cookie import session, trim job manager, update notifier.
 	Updater *updater.Manager
+	// ReleaseNotes loads bundled release notes for a version (nil in tests).
+	ReleaseNotes func(version string) string
+	// OnSettingsSaved runs after settings are applied (updates auto-check).
+	OnSettingsSaved func(settings map[string]any)
+	// ActiveRecordings returns usernames currently recording; defaults to State.
+	ActiveRecordings func() []string
 	// OnShowWindow brings the app window forward (single-instance second
 	// launch); nil in headless mode.
 	OnShowWindow   func()
 	cookieImporter *cookiehelper.Importer
 	importMu       sync.Mutex
 	trimManager    *videoedit.Manager
+	whatsNew       map[string]any
+}
+
+// SetWhatsNew queues a release-notes welcome shown once on the next bootstrap
+// (after the app version changed following an update).
+func (s *Server) SetWhatsNew(info map[string]any) {
+	s.mu.Lock()
+	s.whatsNew = info
+	s.mu.Unlock()
+}
+
+// ActiveRecordingNames returns the usernames currently recording.
+func (s *Server) ActiveRecordingNames() []string {
+	if s.ActiveRecordings != nil {
+		return s.ActiveRecordings()
+	}
+	return s.State.ActiveRecordingNames()
+}
+
+func (s *Server) takeWhatsNew() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	w := s.whatsNew
+	s.whatsNew = nil
+	return w
 }
 
 func New(st *state.State, webFS fs.FS, testBuild bool, appRoot string) *Server {
@@ -449,6 +480,50 @@ func (s *Server) updateStatus() map[string]any {
 	}
 }
 
+// updateNotesHandler serves release notes for a specific version (or for the
+// latest available/current version when version is omitted). Notes come from
+// the update feed first, then from the notes bundled with this build.
+func (s *Server) updateNotesHandler(w http.ResponseWriter, r *http.Request) {
+	version := strings.TrimPrefix(strings.TrimSpace(r.URL.Query().Get("version")), "v")
+	st := s.updateStatus()
+	notes := ""
+	urlStr := releasesURL
+	pubAt := ""
+	if version == "" {
+		if available, _ := st["available"].(bool); available {
+			version = strings.TrimPrefix(fmt.Sprint(st["latest"]), "v")
+			notes, _ = st["notes"].(string)
+			if u, ok := st["url"].(string); ok && u != "" {
+				urlStr = u
+			}
+			pubAt, _ = st["published_at"].(string)
+		} else {
+			version = state.Version
+		}
+	}
+	if notes == "" && s.Updater != nil {
+		notes = s.Updater.NotesFor(version)
+	}
+	if notes == "" && s.ReleaseNotes != nil {
+		notes = s.ReleaseNotes(version)
+	}
+	if version == "" {
+		version = state.Version
+	}
+	s.writeJSON(w, r, 200, map[string]any{
+		"version": version, "notes": notes, "url": urlStr, "published_at": pubAt,
+	})
+}
+
+func (s *Server) writeRecordingUpdateBlock(w http.ResponseWriter, r *http.Request, active []string) {
+	s.writeJSON(w, r, 409, map[string]any{
+		"error":      "Recording in progress — updating will end your recordings.",
+		"code":       "recordings_active",
+		"recordings": active,
+		"count":      len(active),
+	})
+}
+
 func (s *Server) bootstrap() map[string]any {
 	logs := s.State.Logs()
 	if len(logs) > 150 {
@@ -473,6 +548,7 @@ func (s *Server) bootstrap() map[string]any {
 	return map[string]any{
 		"version":       state.Version,
 		"update":        s.updateStatus(),
+		"whats_new":     s.takeWhatsNew(),
 		"test_build":    s.TestBuild,
 		"accounts":      s.State.AccountsPublic(true),
 		"settings":      s.State.SettingsSnapshot(),
@@ -511,6 +587,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, r, 200, map[string]any{"settings": s.State.SettingsSnapshot()})
 	case p == "/api/update/status":
 		s.writeJSON(w, r, 200, map[string]any{"update": s.updateStatus()})
+	case p == "/api/update/notes":
+		s.updateNotesHandler(w, r)
 	case p == "/api/recordings":
 		s.recordingsListHandler(w, r)
 	case p == "/api/recordings/thumb":
@@ -944,13 +1022,45 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		} else {
 			s.writeJSON(w, r, 200, map[string]any{"update": s.updateStatus()})
 		}
-	case p == "/api/update/install":
+	case p == "/api/update/stage":
+		// Download and apply the signed update without restarting the app.
+		// Never stage while recordings are running: the delta swaps files next
+		// to the running recorder.
 		if _, rerr := body(); rerr != nil {
 			s.fail(w, r, rerr)
 			return
 		}
 		if s.Updater == nil {
 			s.writeError(w, r, "Signed updates are not available in this build.", 503)
+			return
+		}
+		if active := s.ActiveRecordingNames(); len(active) > 0 {
+			s.writeRecordingUpdateBlock(w, r, active)
+			return
+		}
+		if err := s.Updater.Stage(context.Background()); err != nil {
+			if errors.Is(err, updater.ErrInstallUnavailable) {
+				s.writeError(w, r, "Signed updates are not available in this build.", 409)
+				return
+			}
+			s.writeError(w, r, "Could not download the update right now. Try again later.", 500)
+			return
+		}
+		s.writeJSON(w, r, 200, map[string]any{"ok": true, "ready": true})
+	case p == "/api/update/install":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		if s.Updater == nil {
+			s.writeError(w, r, "Signed updates are not available in this build.", 503)
+			return
+		}
+		// Restarting ends every active recording. Require an explicit override
+		// before continuing so nobody loses a live capture by accident.
+		if active := s.ActiveRecordingNames(); len(active) > 0 && data["force"] != true {
+			s.writeRecordingUpdateBlock(w, r, active)
 			return
 		}
 		// Background context: the download outlives this request, and the

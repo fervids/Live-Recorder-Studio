@@ -20,9 +20,14 @@ func TestSignedCheckPaths(t *testing.T) {
 	if st["state"] != "available" || st["available"] != true || st["latest"] != "8.0.0" || st["tag"] != "v8.0.0" || st["published_at"] != "2026-12-01T00:00:00Z" {
 		t.Errorf("signed available status = %v", st)
 	}
-	// Status shape includes SemVer upgrade metadata.
-	if len(st) != 11 {
-		t.Errorf("status keys = %d, want 11: %v", len(st), st)
+	// Status shape includes SemVer upgrade metadata and the new checker fields.
+	for _, key := range []string{"state", "version", "available", "latest", "tag", "notes", "url", "published_at", "error", "upgrade_type", "channel", "ready", "staged_version", "notes_version", "auto_check", "check_interval", "can_stage", "recording_names", "signed"} {
+		if _, ok := st[key]; !ok {
+			t.Errorf("status missing %q: %v", key, st)
+		}
+	}
+	if st["notes_version"] != "8.0.0" || st["ready"] != false {
+		t.Errorf("notes/ready status = %v", st)
 	}
 
 	// Up to date.

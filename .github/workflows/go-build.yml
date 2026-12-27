@@ -427,10 +427,23 @@ jobs:
           Get-ChildItem -Path 'build' -Recurse -Filter '*.delta' -ErrorAction SilentlyContinue | ForEach-Object {
             $releaseAssets += $_.FullName
           }
-          # Curated, user-friendly notes live in docs/releases/<tag>.md.
+          # Compose a clear, professional release page from the curated
+          # highlights in docs/releases/<tag>.md: a "which file do I need?"
+          # download table plus a plain-English guide to the other assets.
           # Fall back to GitHub's generated notes when a tag has no file.
           $notesFile = Join-Path (Get-Location) "docs/releases/$tag.md"
-          $hasNotes = Test-Path -LiteralPath $notesFile
+          $generatedNotes = Join-Path $env:RUNNER_TEMP "release-body-$tag.md"
+          $hasNotes = $false
+          if (Test-Path -LiteralPath $notesFile) {
+            & pwsh -NoProfile -ExecutionPolicy Bypass -File 'scripts/release-notes.ps1' -Version $tag.TrimStart('v') -BodyOut $generatedNotes
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $generatedNotes)) {
+              $notesFile = $generatedNotes
+              $hasNotes = $true
+            } else {
+              Write-Warning 'Release notes generator failed; falling back to raw notes.'
+              $hasNotes = $true
+            }
+          }
           $existing = gh release view $tag 2>$null
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag @releaseAssets --clobber

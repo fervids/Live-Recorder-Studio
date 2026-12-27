@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,6 +35,53 @@ import (
 
 //go:embed all:web
 var webEmbed embed.FS
+
+// Bundled release notes so "See what's new" and the post-update welcome work
+// offline or after a restart. CHANGELOG.md holds clean, versioned highlights
+// (generated from docs/releases by scripts/release-notes.ps1 for MyGo too).
+//
+//go:embed CHANGELOG.md
+var changelogMD string
+
+//go:embed docs/releases/*.md
+var releaseNotesFS embed.FS
+
+var versionFileRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+func loadReleaseNotes(version string) string {
+	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
+	if !versionFileRe.MatchString(version) {
+		return ""
+	}
+	// Prefer the curated "## <version>" section from CHANGELOG.md: no
+	// download boilerplate inside the app, where the user already has it.
+	var out []string
+	found := false
+	for _, line := range strings.Split(strings.ReplaceAll(changelogMD, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "## ") {
+			if found {
+				break
+			}
+			fields := strings.Fields(strings.TrimPrefix(line, "## "))
+			if len(fields) > 0 && strings.TrimPrefix(fields[0], "v") == version {
+				found = true
+			}
+			continue
+		}
+		if found {
+			out = append(out, line)
+		}
+	}
+	notes := strings.TrimSpace(strings.Join(out, "\n"))
+	if notes != "" {
+		return notes
+	}
+	data, err := fs.ReadFile(releaseNotesFS, "docs/releases/v"+version+".md")
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
 
 // trayIconPNG is the 32x32 tray icon. Without TrayOptions.Icon, Windows
 // shows a blank slot in the overflow tray.
@@ -115,6 +163,18 @@ func main() {
 		appState.Broadcast(kind, payload)
 	}
 	upd.OnSaveLastCheck = func(ts string) { appState.SetUpdateLastCheck(ts) }
+	upd.OnSaveUpdateField = appState.SetUpdateMeta
+	upd.OnActiveRecordings = srv.ActiveRecordingNames
+	upd.ReleaseNotes = loadReleaseNotes
+	srv.ReleaseNotes = loadReleaseNotes
+	srv.OnSettingsSaved = func(settings map[string]any) {
+		upd.SetAutoCheckEnabled(settings["update_check_enabled"] != false)
+	}
+	upd.RestoreMeta(
+		appState.SettingString("update_staged_version"),
+		appState.SettingString("update_notes"),
+		appState.SettingString("update_notes_version"),
+	)
 	// Signed updates (packaged builds only; MyGo's Enabled is false for
 	// plain `go build` binaries, which keep the GitHub check-only path).
 	mygo.App.SetVersion(state.Version)
@@ -180,7 +240,20 @@ func main() {
 	}()
 	log.Printf("TikTok Live Recorder UI running at %s", url)
 	appState.Start()
+	// Show release notes once after a version change (an update was applied).
+	seenVersion := appState.SettingString("update_last_seen_version")
+	if seenVersion == "" {
+		appState.SetUpdateMeta("update_last_seen_version", state.Version)
+	} else if seenVersion != state.Version {
+		appState.SetUpdateMeta("update_last_seen_version", state.Version)
+		srv.SetWhatsNew(map[string]any{
+			"version":          state.Version,
+			"previous_version": seenVersion,
+			"notes":            upd.NotesFor(state.Version),
+		})
+	}
 	if appState.SettingBool("update_check_enabled", true) {
+		upd.StartAutoCheck()
 		upd.StartCheck(state.Version, true)
 	}
 

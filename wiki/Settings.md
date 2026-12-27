@@ -14,7 +14,7 @@
 | Discord Rich Presence | Off | Optional "now playing" Discord status — see [Discord Rich Presence](Discord-Rich-Presence.md) |
 | Theme | Dark | Dark or light |
 | Window material | Flat | Flat (default), Liquid Glass, or Mica |
-| Update check on startup | On | |
+| Automatic update checks | On | Checks at startup and every 15 minutes while the app is running |
 | Anonymous telemetry | On | See [Privacy and telemetry](Privacy-and-Telemetry.md) |
 
 ## Window material

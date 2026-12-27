@@ -99,7 +99,7 @@
     if (done) return;
     // Keep the screen visible briefly so it never looks like a blank flash.
     const remaining = Math.max(0, 650 - (Date.now() - started));
-    title.textContent = "Ready — opening Studio…";
+    title.textContent = "Ready, opening Studio…";
     status.textContent = "Local server is up";
     setTimeout(go, remaining);
   }
