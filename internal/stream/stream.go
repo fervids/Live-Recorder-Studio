@@ -242,7 +242,6 @@ type Fetcher struct {
 	deviceID string
 	proxy    string
 	profile  *fingerprint.Profile
-	referer  string // optional media Referer override for non-TikTok providers
 	hc       *httpclient.Client
 
 	mu            sync.Mutex
@@ -261,10 +260,6 @@ var (
 // cookie fingerprint). The fingerprint is hashed so the map key stays
 // short and cannot collide across field boundaries.
 func sessionKey(cookies []httpclient.CookiePair, deviceID, proxy string) string {
-	return sessionKeyWithReferer(cookies, deviceID, proxy, "")
-}
-
-func sessionKeyWithReferer(cookies []httpclient.CookiePair, deviceID, proxy, referer string) string {
 	sorted := append([]httpclient.CookiePair(nil), cookies...)
 	sort.Slice(sorted, func(i, j int) bool {
 		if sorted[i].Name != sorted[j].Name {
@@ -281,7 +276,6 @@ func sessionKeyWithReferer(cookies []httpclient.CookiePair, deviceID, proxy, ref
 	}
 	write(proxy)
 	write(deviceID)
-	write(referer)
 	for _, cp := range sorted {
 		write(cp.Name)
 		write(cp.Value)
@@ -296,14 +290,6 @@ func sessionKeyWithReferer(cookies []httpclient.CookiePair, deviceID, proxy, ref
 // first profile built for the key wins. Callers must use one coherent
 // profile per cookies/device/proxy combination.
 func NewFetcher(cookies []httpclient.CookiePair, deviceID, proxy string, profile *fingerprint.Profile) *Fetcher {
-	return NewFetcherWithReferer(cookies, deviceID, proxy, profile, "")
-}
-
-// NewFetcherWithReferer is NewFetcher with an optional media Referer
-// override. Non-TikTok providers (for example X) must not send TikTok's
-// default Referer to their CDN. The referer is part of the cache key so a
-// cached TikTok session can never be reused for another provider.
-func NewFetcherWithReferer(cookies []httpclient.CookiePair, deviceID, proxy string, profile *fingerprint.Profile, referer string) *Fetcher {
 	if profile == nil {
 		profile = fingerprint.DefaultProfile()
 	}
@@ -311,7 +297,7 @@ func NewFetcherWithReferer(cookies []httpclient.CookiePair, deviceID, proxy stri
 	if effectiveDevice == "" {
 		effectiveDevice = profile.DeviceID
 	}
-	key := sessionKeyWithReferer(cookies, effectiveDevice, proxy, referer)
+	key := sessionKey(cookies, effectiveDevice, proxy)
 
 	fetcherCacheMu.Lock()
 	defer fetcherCacheMu.Unlock()
@@ -324,7 +310,6 @@ func NewFetcherWithReferer(cookies []httpclient.CookiePair, deviceID, proxy stri
 		deviceID: effectiveDevice,
 		proxy:    proxy,
 		profile:  profile,
-		referer:  referer,
 		hc:       hc,
 	}
 	fetcherCache[key] = f
@@ -335,7 +320,7 @@ func NewFetcherWithReferer(cookies []httpclient.CookiePair, deviceID, proxy stri
 // a later NewFetcher for the same key rebuilds fresh sessions.
 func (f *Fetcher) Close() {
 	fetcherCacheMu.Lock()
-	key := sessionKeyWithReferer(f.cookies, f.deviceID, f.proxy, f.referer)
+	key := sessionKey(f.cookies, f.deviceID, f.proxy)
 	if current, ok := fetcherCache[key]; ok && current == f {
 		delete(fetcherCache, key)
 	}
@@ -455,7 +440,7 @@ func (f *Fetcher) requestHeaders(rawURL string) map[string]string {
 	if profile == nil {
 		profile = fingerprint.DefaultProfile()
 	}
-	headers := profile.HeadersFor(fingerprint.KindMedia, rawURL, f.referer)
+	headers := profile.HeadersFor(fingerprint.KindMedia, rawURL, "")
 	if f.deviceID != "" && fingerprint.IsTikTokHost(rawURL) {
 		headers["X-Device-Id"] = f.deviceID
 	}

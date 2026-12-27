@@ -108,7 +108,7 @@ func (s *Server) chunkStart(w http.ResponseWriter, r *http.Request, ctype string
 }
 
 func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name string) {
-	streams, username, found, _ := s.previewStreamsFor(name)
+	streams, username, _, found := s.State.PreviewAccount(name)
 	if !found {
 		s.writeError(w, r, "Unknown account", 404)
 		return
@@ -143,7 +143,7 @@ func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name str
 }
 
 func (s *Server) streamHandler(w http.ResponseWriter, r *http.Request, name string) {
-	streams, _, found, transient := s.previewStreamsFor(name)
+	streams, _, cookieIdx, found := s.State.PreviewAccount(name)
 	if !found {
 		s.writeError(w, r, "Unknown account", 404)
 		return
@@ -167,7 +167,7 @@ func (s *Server) streamHandler(w http.ResponseWriter, r *http.Request, name stri
 		}
 		return nil
 	}
-	fetcher := s.previewFetcherFor(name, transient)
+	fetcher := s.State.StreamFetcherFor(cookieIdx)
 	err := fetcher.PipeFLV(r.Context(), rawURL, writeChunk,
 		func() bool { return gone.Load() },
 		func(n int) {
@@ -192,7 +192,7 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 	}
 	name, _ := url.PathUnescape(parts[1])
 	kind := parts[2]
-	streams, username, found, transient := s.previewStreamsFor(name)
+	streams, username, cookieIdx, found := s.State.PreviewAccount(name)
 	if !found {
 		s.writeError(w, r, "Unknown account", 404)
 		return
@@ -201,7 +201,7 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 	if len(streams) > 0 {
 		idx = clampIdx(parseQ(r), len(streams))
 	}
-	fetcher := s.previewFetcherFor(name, transient)
+	fetcher := s.State.StreamFetcherFor(cookieIdx)
 
 	switch kind {
 	case "playlist.m3u8":
