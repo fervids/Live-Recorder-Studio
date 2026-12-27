@@ -172,9 +172,15 @@ if ($IsTestBuild) {
 
 # Refresh CHANGELOG.md from docs/releases so MyGo embeds clean, curated
 # release notes in the signed update manifest ("See what's new" in the app).
-& (Join-Path $PSScriptRoot 'release-notes.ps1') -Version $Version
-if ($LASTEXITCODE -ne 0) {
-    Fail "Generating CHANGELOG.md failed."
+# Calling a .ps1 script does not set $LASTEXITCODE in pwsh 7, so rely on
+# exceptions from the script and check that the file was written.
+try {
+    & (Join-Path $PSScriptRoot 'release-notes.ps1') -Version $Version
+} catch {
+    Fail "Generating CHANGELOG.md failed: $($_.Exception.Message)"
+}
+if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot 'CHANGELOG.md') -PathType Leaf)) {
+    Fail 'Generating CHANGELOG.md did not produce CHANGELOG.md.'
 }
 
 # --- MyGo build: exe + NSIS installer + signed update files in build\ -------
