@@ -1,6 +1,8 @@
 # Android version of Live Recorder Studio — research and build plan
 
-Date of sources checked: 14 December 2026. Scope: this repository as the
+Android platform/media/framework sources checked: 14 December 2026.
+Repository inventory, architecture and module map refreshed: 27 December
+2026 for the current Go/MyGo app (v8.2.9). Scope: this repository as the
 primary source for current behaviour, and official primary sources only for
 Android platform, media, and framework facts (developer.android.com,
 docs.flutter.dev, capacitorjs.com, chaquo.com, briefcase.beeware.org,
@@ -13,8 +15,14 @@ Tags: **CONFIRMED** = stated in a cited primary source; **INFERENCE** =
 follows from primary sources; **UNVERIFIED** = no primary source found —
 treated below as a spike question, never as a fact.
 
-This file is a plan only. No Android code exists in this repo today (see §2)
-and none is added by this note.
+This file is a plan only. No Android app exists in this repo; the throwaway
+spikes under `android/spikes/` are described in §2.1 and
+`docs/android-spike-results.md`. The Windows app was rewritten in Go on
+14 December 2026 (v8.0.0), so the original inventory and spike notes were
+written against the deleted Python app. Repo paths and dependencies below
+describe the current Go codebase (`main.go`, `internal/`, `web/`, `go.mod`);
+the Android platform research and spike results still stand, but any resumed
+spike must re-baseline against the Go app.
 
 ---
 
@@ -44,26 +52,26 @@ Concretely, v1 is successful when a user can:
 
 - **No Google Play submission in v1.** Recommended distribution is a
   directly-downloaded, SHA-256-verifiable APK from GitHub Releases,
-  mirroring the Windows verification story in `README.md:71-99`.
+  mirroring the Windows verification story in `README.md:59-85`.
   Play-policy questions (foreground-service declarations, exact-alarm
   permission, `specialUse` review, `READ_MEDIA_*` restrictions) are
   recorded as open questions in §9 rather than asserted here, because
   they were not all verified against current Play policy pages for this
   plan. The FGS-type *platform* mechanics that affect sideloaded builds
   **were** verified (developer.android.com, §4–§5).
-- **No Discord Rich Presence** (`src/gui/webapp/discord_rpc.py` is desktop
+- **No Discord Rich Presence** (`internal/discordrpc/` is desktop named-pipe
   IPC to a local Discord client; there is no equivalent local IPC socket
   contract for a phone app verified here — **UNVERIFIED**/out of scope).
-- **No Windows tray, WebView2/pywebview window, Edge/Chrome `--app`
-  fallback, or `%LOCALAPPDATA%` layout** (`launcher.py`, `paths.py`).
-- **No in-app self-update/installer.** Windows deliberately removed this
-  in v7.7.6/v7.7.7-era changes and now only shows "New update · Open
-  release" (`README.md:200-206`, `src/gui/webapp/updater.py:1-7`). Android
-  keeps the same posture: check-for-update banner + link out, manual
-  APK install. Sideloaded update UX is an open question (§9).
-- **No byte-for-byte UI clone of `src/gui/webapp/web/`** (213 KB `app.js`,
-  50 KB `index.html`, desktop keyboard shortcuts, hover filmstrip). The
-  *pages and workflows* port; the presentation is rebuilt touch-first (§4).
+- **No Windows tray, MyGo/WebView2 window, or `%LOCALAPPDATA%` layout**
+  (`main.go`, `internal/paths/`).
+- **No in-app APK installer.** Windows uses signed MyGo auto-updates from
+  GitHub Releases (`internal/updater/`, `README.md:83`), which do not apply
+  to a sideloaded Android APK. Android v1 keeps a check-only posture:
+  latest-release check → banner with a link out, manual APK install.
+  Sideloaded update UX is an open question (§9).
+- **No byte-for-byte UI clone of `web/`** (~228 KB `app.js`, ~52 KB
+  `index.html`, desktop keyboard shortcuts, hover filmstrip). The *pages and
+  workflows* port; the presentation is rebuilt touch-first (§4).
 - **No promise of >6-hour background recording on Android 15+ until
   Spike 2 passes.** The platform caps some foreground-service types at
   6 h/24 h (§4.1); which type a recorder may legitimately use for longer
@@ -73,78 +81,74 @@ Concretely, v1 is successful when a user can:
 
 ## 2. Current-state inventory (repo evidence)
 
-### 2.1 What exists today re: Android — nothing functional
+### 2.1 What exists today re: Android — paused spikes, no app
 
-Searched the whole tree for `android|apk|flutter|kotlin|gradle|capacitor|
-react-native|chaquopy|kivy|beeware` (case-insensitive) and globbed for
-`*.kt, *.kts, *.gradle, pubspec.yaml, capacitor.config.*, AndroidManifest.xml`:
-
-- **README advertises an Android port that does not exist in-tree:**
-  badge "Android — in development" (`README.md:16`), sub-line "Android port
-  is still in development, beta testers welcome" (`README.md:23`), and an
-  `## Android` section (`README.md:298-302`): *"There's an Android build in
-  progress, but no beta yet… open an issue with your phone model and Android
-  version."* That is a recruitment notice, not code.
-- **No Android scaffolding anywhere:** no `.kt`/Gradle/Flutter/Capacitor
-  files; branches are only `main` and `testing` (`git branch -a`); top-level
-  dirs are `admin/`, `assets/`, `docs/`, `scripts/`, `src/`, `tests/` — none
-  contains an Android project. `admin/package.json` is the Cloudflare
+- **Status is explicitly paused:** `README.md:93-96` ("The Android port is
+  paused…") and `wiki/Android.md:1-3` ("Android development is paused until
+  further notice"). Neither advertises a beta or an in-development build.
+- **Three throwaway spike projects exist under `android/spikes/`:**
+  `s1-okhttp/` (TLS identity and header parity), `s2-s4-fgs-saf/` (foreground
+  service + scoped storage, builds to an APK), and `s3-flv/` (FLV demux and
+  timestamp normalisation). Their results are consolidated in
+  `docs/android-spike-results.md`; none is a shippable app. A `src/` directory
+  inside a spike is spike-local Kotlin/Gradle layout, not the removed Python
+  `src/` tree.
+- **No Android scaffolding in the shipping app:** top-level dirs are
+  `admin/`, `android/`, `assets/`, `docs/`, `scripts/`, `web/`, `wiki/`, plus
+  `main.go`, `instance*.go`, `internal/`, `go.mod`, `mygo.json`, and
+  `.github/workflows/go-build.yml`. There is no Gradle/Flutter/Capacitor
+  project outside `android/spikes/`. `admin/package.json` is the Cloudflare
   telemetry Worker/dashboard's npm manifest, unrelated to a mobile app.
-- **The only "android" hits besides README are exclusions and noise:**
-  - `build.spec:39,72-89,214` and `tests/test_build_package_layout.py:22`
-    explicitly *exclude* pywebview's `webview.platforms.android` backend
-    and `pywebview-android.jar` from the Windows bundle.
-  - `admin/package-lock.json` matches are transitive npm platform binaries
-    (`@esbuild/android-arm64`, `@rollup/rollup-android-arm-eabi`, etc.).
-  - `docs/research-discord-rich-presence-buttons.md:136` mentions Discord
-    Social SDK platform availability — not this app.
-  - Vendored `hls.js`/`mpegts.js` contain UA-sniffing strings — not app code.
+- **Historical note:** the spikes and this plan were written on 14 December
+  2026 against the Python app, the same day v8.0.0 replaced it with Go. Their
+  goldens and normaliser rules have Go counterparts (`internal/fingerprint/`,
+  `internal/httpclient/spec.go`, `internal/recorder/normalizer.go`), but
+  file/line citations in `docs/android-spike-results.md` and the spike
+  READMEs are historical. Python helper scripts under `android/spikes/*/tools/`
+  were removed in the Go-only cleanup.
 
-**Conclusion:** Android v1 is a greenfield port. The reusable assets are
-the Python recorder/TikTok logic, the web UI's *workflows*, and the
+**Conclusion:** Android v1 is still a greenfield port. The reusable assets
+are the Go recorder/TikTok logic, the `web/` UI's *workflows*, and the
 operational lessons (timestamp normalisation, CDN rotation, cookie
-profiles). Nothing Android-specific — good or bad — is inherited.
+profiles). The paused spikes are starting points, not evidence of a working
+Android app.
 
 ### 2.2 Windows architecture map (what would be ported)
 
-Entry: `gui.py:11-16` → `gui.webapp.launcher.launch()`
-(`src/gui/webapp/launcher.py:681-751`). It starts `STATE`
-(`src/gui/webapp/state.py:1258`, `AppState`) *before* the HTTP server,
-starts the loopback server via `serve_background("127.0.0.1", 0)`
-(`server.py`), waits for `/api/health`, optionally starts the update
-check, then opens a native pywebview/WebView2 window
-(`launcher.py:523-593`, `gui="edgechromium"`), falling back to an
-Edge/Chrome `--app=` window (`launcher.py:623-678`), with a Win32 tray
-icon (`launcher.py:254-481`) so closing the window hides instead of quitting.
+Entry: `main.go:111` `main()`. It embeds the web UI and release notes
+(`main.go:36-47`, `//go:embed all:web`), acquires the single-instance lock
+(`main.go:115-137`, `instance_windows.go:26-49`), opens the SQLite store, and
+serves the loopback HTTP API on `127.0.0.1:0` (`main.go:223-240`) before
+showing the MyGo/WebView2 window and tray (`main.go:275-322`, `mygo.App.Run`
+at `:330`). `TLR_HEADLESS=1` runs the loopback server without a window
+(`main.go:209,260`).
 
 | Subsystem | Files (repo paths) | Role | Portability class |
 |---|---|---|---|
-| Loopback API + UI hosting | `src/gui/webapp/server.py` (2,801 lines, `ThreadingHTTPServer` on `127.0.0.1`), `src/gui/webapp/web/` (`index.html` 50 KB, `app.js` 213 KB, `styles.css` 66 KB, `glass.css/mica.css`, vendored `hls.js`/`mpegts.js`) | All pages, preview proxying, recording control, trim/proxy endpoints. README: *"The built-in server only listens on 127.0.0.1"* (`README.md:41,210`) | **UI — rebuild** (workflows port, code does not; see §4 Capacitor scoring) |
-| State / scheduling | `src/gui/webapp/state.py` (4,530 lines, `AppState`, `DEFAULT_SETTINGS` ~line 109ff: `output_dir`, `poll_interval: 90`, `auto_record`, `max_concurrent: 9`, `min_free_gb: 5`, `retention_days`, `grid_max_tiles: 4`, `theme`, `window_material`, `proxy`, `webhook_url`…), `src/gui/webapp/storage.py` (SQLite `gui_state.sqlite3`, tables `meta/settings/accounts/stats/sessions`, schema in module docstring) | Accounts, settings, stats/sessions, auto-record scheduler (~60 s cadence per README), retention, avatar cache | **Recorder core + data — port logic, re-platform storage** (Room/DataStore, §5) |
-| Paths | `src/gui/webapp/paths.py` (`%LOCALAPPDATA%\TikTokLiveRecorder` / `~/.local/share/…`, `cookies_path()`, `state_db_path()`, `bundled_binary()`) | Per-user data dir; `TIKTOK_RECORDER_DATA_DIR` override | **Windows-only** — replaced by app sandbox + SAF (§5) |
-| Launcher / window / tray | `src/gui/webapp/launcher.py` | WebView2 window, boot page, Edge fallback, tray | **Windows-only — discard** |
-| Cookie helper | `src/gui/webapp/cookie_import.py` (`CookieImport`, `_CDP` class: launches private Edge with `--remote-debugging-port`, logs in, reads `tiktok.com` cookies over CDP; `LOGIN_URL`, `COOKIE_NAME="sessionid"`) | One-click cookie capture (`README.md:105`) | **Windows-only as built** — Android equivalent is WebView/Custom-Tab login + `CookieManager`, or manual JSON paste (existing manual path, `README.md:107`). Spike-adjacent (§6 S1) |
-| Recorder core | `src/gui/recorder_service.py` (2,013 lines, threaded `RecordingJob`, `_record_stream` at line 1218, FLV→MP4 via ffmpeg after stop), `src/core/tiktok_recorder.py` (legacy CLI core), `src/utils/video_management.py`, `src/utils/encoder.py` (GPU encoder detection) | Stream-to-disk write, reconnect/CDN rotation, timestamp-jump normalisation, 250 ms blip handling (`README.md:37`) | **Recorder core — port behaviour, reimplement** in Kotlin service (§5) |
-| TikTok session / anti-bot | `src/core/tiktok_api.py` (1,809 lines: `WEBCAST_URL=https://webcast.tiktok.com`, `/webcast/room/info/`, `/webcast/room/check_alive/`, `/api/user/list/` followers flow with per-request `msToken` rotation, per-instance `odinId`, per-user `verifyFp` from cookies — lines ~720-817, 1600-1611), `src/http_utils/fingerprint.py` (`BrowserProfile`: one Chrome major drives UA + `Sec-Ch-Ua*` hints + curl_cffi `impersonate` target; natives {136,142,145,146,150,151,152}; OS truthfulness macOS vs Windows per major), `src/http_utils/http_client.py` (exactly one impersonated `curl_cffi` session for TikTok traffic, one plain `requests` session for CDN/media, one cookie-free third-party session; Termux fallback comment lines 43-45, 234-242), `src/http_utils/pacing.py` (429/`Retry-After` pacer) | Live detection, stream-URL resolution (FLV preferred, HLS fallback, `tiktok_api.py:987-1021`), 403-as-block-not-offline, coherent human browser session (`README.md:40`) | **TikTok session logic — the hard part.** Logic portable; *transport* (curl_cffi TLS/JA3 impersonation) is the open Android question (§4, §6 S1) |
-| Preview/media proxy | `src/gui/webapp/stream.py` (914 lines: server-side CDN resolution + same-origin proxy; HLS playlist rewriting; deliberately *plain* `requests` session for CDN bytes — lines 6-10) | Browsers can't play FLV/no-CORS; proxy rewrites `.m3u8` | **Replaced on Android** by Media3/ExoPlayer HLS+FLV support (§4.3) — no localhost proxy needed |
-| Trim/editor | `src/gui/webapp/video_editor.py` (786 lines: `precise` = seek+re-encode, `fast` = `-c copy` keyframe snap; `_run_ffmpeg` with `-progress`, `TRIM_TIMEOUT=7200`, sidecar+thumbnail output), `src/utils/ffmpeg.py` (`resolve_ffmpeg/ffprobe`: `ffmpeg_path` setting → PATH → bundled/standard installs incl. `imageio-ffmpeg`) | Trim, optimize, repair of recorded MP4s | **FFmpeg-dependent — reimplement or replace** (§4.3, §6 S3) |
-| FFmpeg usage overall | `src/utils/ffmpeg.py`, `video_editor.py` (`subprocess.run/Popen`), `recorder_service.py`, `state.py` (conversion + thumbnails), bundled `ffmpeg.exe` in release zips (`README.md:57,330`) | FLV→MP4 conversion, thumbnails, probe, trim. *"If no encoder is available only conversion breaks, preview keeps working"* (`README.md:332`) | Android has no `ffmpeg.exe` on PATH; options scored in §4.3 |
-| Notifications / webhook / Telegram | `src/utils/notifier.py`, `state.py` settings (`webhook_url`, Telegram toggle), `src/upload/telegram.py` (telethon, lazy import) | Go-live/finish/error alerts, optional sound, Discord-compatible webhook, Telegram upload (`README.md:181`) | Port as Android notifications + OkHttp POSTs; Telegram **not-in-v1** (§3) |
-| Discord RPC | `src/gui/webapp/discord_rpc.py` (602 lines, asyncio named-pipe `discord-ipc-0…9`, `build_activity`) | Desktop "now playing" presence | **Not ported** (§1) |
-| Telemetry | `src/gui/webapp/telemetry.py` (1,341 lines, allowlist-enforced, stdlib-only worker thread, on-disk queue in `telemetry_state.json` via `paths.py:155-157`), `admin/` Worker+D1 | Anonymous usage telemetry, opt-out (`README.md:212-220`) | Port later (v1.1); field allowlist is the spec |
-| Updater | `src/gui/webapp/updater.py` (166 lines: GitHub Releases latest-tag check only, `REPO="fervids/TikTokLiveRecorderStudio"`) | "New update" banner, manual install | Port check-only posture (§5) |
-| Deps | `requirements.txt` / `pyproject.toml:13-23`: `curl_cffi>=0.12,<0.18`, `requests`, `pywebview>=6,<7`, `ffmpeg-python` (legacy), `telethon` (optional), `distro` (Termux detection, *"unused on Windows, harmless"* — `pyproject.toml:19`) | Note the deliberate upper bounds: *"future majors have broken the impersonation/transport APIs this project relies on"* (`pyproject.toml:14-16`) | curl_cffi pin is the crux of Spike 1 |
+| Entry / shell / instance | `main.go`, `instance.go`, `instance_windows.go`, `instance_other.go` | `//go:embed` UI, loopback server on `127.0.0.1:0`, MyGo window/tray (hide-on-close), named-mutex single-instance guard | **Windows-only — discard** |
+| Loopback API + UI hosting | `internal/server/` (`server/server.go:126` `Handler()`, GET routes `:569-676`, POST from `:883`), `web/` (`index.html` ~52 KB, `app.js` ~228 KB, `styles.css`, `glass.css/js`, `mica.css`, vendored `hls.js`/`mpegts.js`), `internal/rangefile/` | All pages, preview proxying, recording control, trim/proxy endpoints, SSE events. *"The built-in server only listens on `127.0.0.1`"* (`README.md:38`) | **UI — rebuild** (workflows port, code does not; see §4 Capacitor scoring) |
+| State / scheduling / storage | `internal/state/` (`Version = "8.2.9"` at `state/state.go:38`, `DefaultSettings()` `:213`: `output_dir`, `poll_interval: 90`, `auto_record`, `max_concurrent`, `min_free_gb`, `retention_days`, `grid_max_tiles: 4`, `theme`, `window_material`, `webhook_url`, `fingerprint_profile: "chrome136"`, `telemetry_enabled: true`, …), `internal/scheduler/`, `internal/store/` (`CurrentSchemaVersion = 1` at `:22`; SQLite tables `meta/settings/accounts/stats/sessions` at `:29-34`, `modernc.org/sqlite`) | Accounts, settings, stats/sessions, auto-record scheduler (~60 s detection window per `README.md:32`), retention, avatar cache | **Recorder core + data — port logic, re-platform storage** (Room/DataStore, §5) |
+| Paths | `internal/paths/` | App-data locations, DB/cookie paths | **Windows-only** — replaced by app sandbox + SAF (§5) |
+| Cookie helper | `internal/cookiehelper/` (Edge/CDP import; `--remote-debugging-address=127.0.0.1` and app-Origin allowlist at `cookiehelper.go:478-491`, `cdp.go:108`) | One-click cookie capture (`README.md:44`) | **Windows-only as built** — Android equivalent is WebView/Custom-Tab login + `CookieManager`, or manual JSON paste (existing manual path, `wiki/Cookies.md`). Spike-adjacent (§6 S1) |
+| Recorder core | `internal/recorder/` (`recorder.go` engine; `normalizer.go` `FlvTimestampNormalizer`: 2000 ms gap / 40 ms step, per-type high-water marks, splices, `avcConfigChanged`), `internal/liveinfo/`, reconnect backoff `recorder.go:666-676`, budgets `recorder.go:29-30` | Stream-to-disk FLV capture, reconnect/CDN rotation, timestamp-jump normalisation, liveness re-checks, FLV→MP4 via FFmpeg after stop (`README.md:34`) | **Recorder core — port behaviour, reimplement** in Kotlin service (§5) |
+| TikTok session / anti-bot | `internal/tiktok/` (`tiktok.go:90-96` endpoint constants, `resolve.go:51,129,152`, `streams.go:269,525` room info/check_alive), `internal/fingerprint/` (`DefaultVersion = "136"` `:20`, `NativeMajors` `:36-39`, OS truthfulness `chromeOS` `:65-68`), `internal/httpclient/` (uTLS `dialTLS` `client.go:277-284`, `chromeSpec` `spec.go:18`), `internal/pacing/`, `internal/metrics/` | Live detection, stream-URL resolution, `msToken`/`odinId`/`verifyFp`, 403-as-block-not-offline, coherent Chrome browser session | **TikTok session logic — the hard part.** Logic portable; *transport* (uTLS TLS/JA3 impersonation) is the open Android question (§4, §6 S1) |
+| Preview/media proxy | `internal/stream/` (`stream.go:84` `PipeFLV`, HLS playlist rewriting, SSRF/TLS retry), `web/vendor/hls.js`, `mpegts.js` | Browsers can't play FLV/no-CORS; proxy rewrites `.m3u8` | **Replaced on Android** by Media3/ExoPlayer HLS+FLV support (§4.3) — no localhost proxy needed |
+| Trim/editor + FFmpeg | `internal/videoedit/` (trim/optimize/repair/probe), `internal/ffconv/` (`ResolveFFmpeg` `:143`: `ffmpeg_path` setting → `LookPath` → bundled/standard installs; `ResolveFFprobe` `:175`; encoder detection), `internal/recordings/` (safe paths, thumbnails, retention), bundled `ffmpeg.exe` beside the exe (`README.md:55,57`) | FLV→MP4 conversion, thumbnails, probe, frame-by-frame scrub, trim/optimize/repair (`README.md:35`) | **FFmpeg-dependent — reimplement or replace** (§4.3, §6 S3) |
+| Notifications / webhook | `internal/state/` + `internal/server/` (no standalone notifier package) | Go-live/finish/error alerts, optional sound, Discord-compatible webhook | Port as Android notifications + OkHttp POSTs |
+| Discord RPC | `internal/discordrpc/` | Desktop named-pipe "now playing" presence | **Not ported** (§1) |
+| Telemetry | `internal/telemetry/` (`TLR_TELEMETRY` opt-out `:50`, allowlisted event types `:75-83`, `Track` drops unknown keys `:705-719`), `admin/` Worker+D1 | Anonymous usage telemetry, **on by default**, opt-out deletes queued events and requests erasure (`README.md:91`) | Port later (v1.1); field allowlist is the spec (mirrored in `admin/worker/src/validate.ts`) |
+| Updater | `internal/updater/` (`updater.go:22-28`, 15-min default auto-check; signed MyGo delta updates, `mygo.json:12` update key) | Signed auto-updates from GitHub Releases (`README.md:83`) | Port check-only posture (§5) |
+| Deps / packaging | `go.mod` (`go 1.27.3`, `github.com/egoist/mygo v1.0.0-beta.13`, `github.com/refraction-networking/utls v1.8.2`, `modernc.org/sqlite v1.64.0`, `golang.org/x/net`, `golang.org/x/sys`), `scripts/build-go.ps1`, `.github/workflows/go-build.yml`, `mygo.json` | Single Go binary + MyGo packaging, portable zip + SHA-256 + Sigstore attestation | uTLS ClientHello spec is the crux of Spike 1. No `curl_cffi`, `pywebview`, `PyInstaller`, `telethon` or `distro` remains |
 
-Notably, `pyproject.toml:19` already carries a `distro`/Termux carve-out and
-`http_client.py:44` catches `ImportError` for curl_cffi with *"Termux
-fallback has no curl_cffi"* — i.e. the codebase already has a degraded
-no-impersonation mode. On Android that fallback is the *default* unless
-Spike 1 proves an impersonating transport. This is repo evidence, not
-speculation about TikTok.
+The Go app always uses an impersonated uTLS session for TikTok traffic;
+unlike the deleted Python build, there is **no** Termux/no-impersonation
+fallback. If Spike 1 shows Android cannot match the Go uTLS identity, a
+degraded transport would be new behaviour requiring a product decision
+(§9 Q2), not an existing precedent.
 
-### 2.3 User-facing features (from README page table, `README.md:125-133`)
+### 2.3 User-facing features (`web/index.html:28-57`, `wiki/UI-Pages.md`)
 
-| Page | Key | What it does (README) |
+| Page | Key | What it does |
 |---|---|---|
 | Studio | `Alt+1` | Preview, quality, audio, record/stop, live strip, multiview |
 | Accounts | `Alt+2` | Add/remove creators, live status, last checked, notes, tags, priority, cookie profile, per-account auto-record |
@@ -154,11 +158,13 @@ speculation about TikTok.
 | Activity | `Alt+6` | Live log of checks, recordings, reconnects, errors |
 | Settings | `Alt+7` | Folders, notifications, rate-limit saver, updates, theme, limits |
 
-Plus, from `README.md:31-43,169-188`: ~60 s auto-record detection, ten-minute
-poll default 90 s, per-creator folders, reconnect/timestamp handling,
-frame-by-frame scrubbing (desktop player), retention, webhook/Telegram
-hooks, GitHub update banner, anonymous telemetry (on by default, one toggle
-off), Discord Rich Presence (off by default).
+Plus, from `README.md:29-47,87-92` and `wiki/Settings.md`: ~60 s auto-record
+detection, 90 s poll default (clamped to ≥65 s in `internal/state/state.go:775`),
+per-creator folders, reconnect/timestamp handling, frame-by-frame scrubbing
+(desktop player), retention, webhook hook (Telegram upload was dropped in the
+Go port — `wiki/Architecture.md:40`), signed MyGo auto-updates, anonymous
+telemetry (on by default, one toggle/off + `TLR_TELEMETRY=0`), Discord Rich
+Presence (desktop IPC only).
 
 ---
 
@@ -172,35 +178,35 @@ spike-gated). "Justified by porting difficulty" is stated per row.
 |---|---|---|---|---|
 | **Studio** — single preview (HLS/FLV), quality pick, record/stop | ✅ MVP | | | Media3 ExoPlayer plays HLS and (non-seekable) FLV natively on Android — **CONFIRMED** (§4.3). E–M |
 | Studio — live strip of tracked creators | ✅ MVP (simple list) | polish | | E: same data as Accounts live-status |
-| Studio — multiview grid | | ✅ (cap 2–4 tiles) | unlimited tiles | H on phone: multiple hardware decoders + battery/thermal; Windows already caps autoplay at `grid_max_tiles` default 4 (`state.py` DEFAULT_SETTINGS) because ~5 decoders destabilise WebView2 (`README.md:398`). M on Android, later |
+| Studio — multiview grid | | ✅ (cap 2–4 tiles) | unlimited tiles | H on phone: multiple hardware decoders + battery/thermal; Windows already caps autoplay at `grid_max_tiles` default 4 (`internal/state/state.go:226`) because ~5 decoders destabilise WebView2. M on Android, later |
 | Studio — background preview while recording elsewhere | | ✅ | | M: second ExoPlayer instance lifecycle |
-| **Accounts** — add/remove/import (paste/handle/URL), notes/tags/priority | ✅ MVP | | | E: Room entities mirror `storage.py` accounts table |
+| **Accounts** — add/remove/import (paste/handle/URL), notes/tags/priority | ✅ MVP | | | E: Room entities mirror `internal/store` accounts table (`store/store.go:29-34`) |
 | Accounts — live status polling + last-checked | ✅ MVP *iff Spike 1 passes* | | | **H/spike-gated**: transport identity (§6 S1). Poll cadence must also respect Doze/standby limits (§4.1) — 60 s polling in background is not available as on Windows |
 | Accounts — per-account auto-record toggle + master switch | ✅ MVP *iff Spikes 1+2 pass* | | | H: needs FGS recorder service to start on detection without the app open. Android 12+ forbids background FGS starts except exemptions (**CONFIRMED**, §4.1) — the *detection→start* handoff is the design problem, see §5 |
 | Accounts — avatar cache | ✅ MVP (Coil/cache dir) | | | E |
-| **Cookies** — manual JSON paste/import, named profiles, assign-to-accounts, never display values | ✅ MVP | | | E–M: same `state.py` profile model (`read_cookie_profiles`, `cookie_profiles_public` — count only, no values to UI); values in EncryptedSharedPreferences/DataStore (§5) |
-| Cookies — one-click helper (login in private window → capture) | | ✅ (Android WebView/Custom Tab + `CookieManager` capture) | Edge/CDP automation (`cookie_import.py`) | M: `CookieManager` is first-party; whether TikTok login completes and yields the needed cookie set in WebView is **UNVERIFIED** — spike-adjacent, hence v1.1 with manual paste as MVP path (already documented at `README.md:107`) |
-| Cookies — cookie-health/403-block reporting (not "offline") | ✅ MVP | | | E: error-kind mapping already exists in `tiktok_api`/`state` (README changelog v7.9.9/v7.9.10) |
-| **Recordings** — list/search/play/delete, per-creator folders | ✅ MVP | | | M: SAF tree emits `Uri`s not `Path`s; encrypting the mapping in Room is the work (§5) |
+| **Cookies** — manual JSON paste/import, named profiles, assign-to-accounts, never display values | ✅ MVP | | | E–M: same profile model as `internal/state/` + `internal/store/` (public profile views report counts only, never values); values in EncryptedSharedPreferences/DataStore (§5) |
+| Cookies — one-click helper (login in private window → capture) | | ✅ (Android WebView/Custom Tab + `CookieManager` capture) | Edge/CDP automation (`internal/cookiehelper/`) | M: `CookieManager` is first-party; whether TikTok login completes and yields the needed cookie set in WebView is **UNVERIFIED** — spike-adjacent, hence v1.1 with manual paste as MVP path (`wiki/Cookies.md`) |
+| Cookies — cookie-health/403-block reporting (not "offline") | ✅ MVP | | | E: error-kind mapping already exists in `internal/tiktok/` + `internal/state/` |
+| **Recordings** — list/search/play/delete, per-creator folders | ✅ MVP | | | M: SAF tree emits `Uri`s not `Path`s; mapping sidecars/metadata to DB rows or Uris is the work (§5) |
 | Recordings — record to MP4 directly (no post-convert step) | ✅ MVP *iff Spike 3a passes* | | | M–H: MediaMuxer transmux FLV→MP4 (H.264/AAC) vs FFmpegKitNext build (§4.3, §6 S3) |
-| Recordings — trim (precise + fast), range ≥0.1 s, original untouched | | ✅ fast-copy first, precise later | mobile frame-stepping editor UI in v1 | H: needs FFmpeg or Media3 Transformer; record-sidecar convention (`video_editor.py`) ports, engine is new |
-| Recordings — optimize (seekable MP4), repair (timestamp jumps), thumbnails | thumbnails ✅ MVP | optimize/repair ✅ | | M: MediaMetadataRetriever thumbnails E; repair reuses Windows normaliser logic but reimplemented |
+| Recordings — trim (precise + fast), range ≥0.1 s, original untouched | | ✅ fast-copy first, precise later | mobile frame-stepping editor UI in v1 | H: needs FFmpeg or Media3 Transformer; record-sidecar convention (`internal/videoedit/`) ports, engine is new |
+| Recordings — optimize (seekable MP4), repair (timestamp jumps), thumbnails | thumbnails ✅ MVP | optimize/repair ✅ | | M: MediaMetadataRetriever thumbnails E; repair reuses normaliser logic from `internal/recorder/normalizer.go` but reimplemented |
 | Recordings — retention auto-delete, export CSV/list | | ✅ | | M: WorkManager periodic + SAF deletes need persisted tree permission (§4.2) |
-| **Stats** — viewers/sessions charts, CSV export | | ✅ (read-only list first) | live viewer-chart polish | E–M: `storage.py` stats/sessions tables port to Room queries; charts are new Compose UI |
-| **Activity** — live log (checks, recordings, reconnects, errors) | ✅ MVP (simple scrolling log) | filters/export | | E: `state.py` event log → Room + Flow |
+| **Stats** — viewers/sessions charts, CSV export | | ✅ (read-only list first) | live viewer-chart polish | E–M: `internal/store` stats/sessions tables port to Room queries; charts are new Compose UI |
+| **Activity** — live log (checks, recordings, reconnects, errors) | ✅ MVP (simple scrolling log) | filters/export | | E: `internal/state/` event log → Room + Flow |
 | **Settings** — output folder pick, poll interval, max concurrent, min-free-disk, quality | ✅ MVP (folder via SAF tree picker; intervals clamped to platform-feasible values with explanation) | | numeric `ffmpeg_path` setting (meaningless on Android) | M: SAF is the Android idiom (§4.2) |
 | Settings — notifications (go-live/finish/error), sound toggle | ✅ MVP (notification channels; `POST_NOTIFICATIONS` runtime request on API 33+) | | | M: **CONFIRMED** permission model (§4.2) |
-| Settings — webhook URL (Discord-compatible), Telegram upload | webhook ✅ MVP (plain POST, no browser identity needed) | Telegram upload | Telegram session-copy machinery (`telegram.py`, Telethon) in v1 | E for webhook; Telegram/MTProto on Android is a separate native dependency — defer |
-| Settings — rate-limit saver, themes (dark/light), update check banner, telemetry toggle | ✅ MVP (toggle + check-only updater against GitHub Releases) | telemetry *pipeline* parity | Liquid Glass/Mica window materials (WebView2 window chrome, `README.md:184`) | E–M; telemetry send-path port is v1.1 because its allowlist/queue (`telemetry.py`) needs the Android client identity re-derived, not copied blindly |
-| Settings — backup/restore JSON | | ✅ | | M: export must keep cookies out (existing rule, `README.md:188,230`); SAF document create |
-| Discord Rich Presence | | | ❌ not in v1 (see §1) | Desktop IPC only in current code; no phone equivalent verified |
+| Settings — webhook URL (Discord-compatible) | webhook ✅ MVP (plain POST, no browser identity needed) | | Telegram upload (dropped in Go port, `wiki/Architecture.md:40`) | E for webhook; Telegram/MTProto on Android is a separate native dependency, out of scope |
+| Settings — rate-limit saver, themes (dark/light), update check banner, telemetry toggle | ✅ MVP (toggle + check-only updater against GitHub Releases) | telemetry *pipeline* parity | Liquid Glass/Mica window materials (`web/glass.css`, `web/mica.css`, WebView2 chrome) | E–M; telemetry send-path port is v1.1 because its allowlist/queue (`internal/telemetry/`, `admin/worker/src/validate.ts`) needs the Android client identity re-derived, not copied blindly |
+| Settings — backup/restore JSON | | ✅ | | M: export must keep cookies out (existing rule, `README.md:89-91`); SAF document create |
+| Discord Rich Presence | | | ❌ not in v1 (see §1) | `internal/discordrpc/` is desktop IPC only; no phone equivalent verified |
 
 **v1 acceptance summary:** a user can add cookies+creators, see live state,
 preview, manually record to MP4 in a chosen folder, get notifications, and
 play/delete recordings — with auto-record only if Spikes 1+2 pass, and
 clearly-labelled degradation (longer poll cadence, "screen-on/charging
 recommended for >6 h lives") if they partially pass. Trim/multiview/stats/
-Telegram/telemetry-parity are v1.1.
+telemetry-parity are v1.1.
 
 ---
 
@@ -325,7 +331,8 @@ Per-creator subfolders = SAF child documents. This is Spike 4.
   "Not seekable") — **CONFIRMED**:
   https://developer.android.com/media/media3/exoplayer/supported-formats ,
   https://developer.android.com/media/media3/exoplayer/hls
-  This replaces `stream.py`'s localhost proxy + `hls.js`/`mpegts.js` in the
+  This replaces `internal/stream/`'s localhost proxy + `web/vendor/hls.js`/
+  `mpegts.js` in the
   WebView. Signed CDN URLs with the app's cookie/header needs are handled
   via a custom `DataSource`/`HttpDataSource` — header injection mechanics
   are standard ExoPlayer, but *which* headers the TikTok CDN/room APIs
@@ -337,13 +344,14 @@ Per-creator subfolders = SAF child documents. This is Spike 4.
   https://developer.android.com/media/platform/supported-formats
   **INFERENCE/UNVERIFIED:** the Windows pipeline writes the CDN FLV to disk
   then ffmpeg-converts it (timestamp normalisation in between,
-  `README.md:332`). On Android, true stream-copy FLV→MP4 means *demuxing*
-  FLV ourselves (no platform FLV muxer input is documented) and feeding
-  Annex-B→AVCC-converted samples to `MediaMuxer`. Whether that holds up
-  for TikTok's FLV variants (verified live in Spike 3) is unproven — the
-  fallback is recording raw `.flv` (ExoPlayer can play it back, non-seekable)
-  plus a post-stop transmux, mirroring today's "raw .flv kept until ffmpeg
-  is available" behaviour (`src/utils/ffmpeg.py:26-31`).
+  `internal/recorder/normalizer.go`, `README.md:34,57`). On Android, true
+  stream-copy FLV→MP4 means *demuxing* FLV ourselves (no platform FLV muxer
+  input is documented) and feeding Annex-B→AVCC-converted samples to
+  `MediaMuxer`. Whether that holds up for TikTok's FLV variants (exercised
+  in Spike S3a on desktop fixtures) is unproven — the fallback is recording
+  raw `.flv` (ExoPlayer can play it back, non-seekable) plus a post-stop
+  transmux, mirroring the Go app's FLV-then-FFmpeg pipeline
+  (`internal/ffconv/`).
 - **FFmpeg on Android — status, carefully:** the original FFmpegKit
   (arthenica/ffmpeg-kit) is **retired/archived**; its repo now states
   *"FFmpegKit has been officially retired… Development continues with
@@ -361,7 +369,7 @@ Per-creator subfolders = SAF child documents. This is Spike 4.
 - **FFmpeg licensing:** LGPL-2.1+ by default; enabling GPL parts/libraries
   (e.g. libx264) flips the whole build to GPL-2.0+; no proprietary/commercial
   terms exist — **CONFIRMED**: https://www.ffmpeg.org/legal.html
-  The Windows app is MIT (`LICENSE`, `pyproject.toml:10`); bundling a
+  The Windows app is MIT (`LICENSE`, `README.md:13`); bundling a
   GPL FFmpeg build into an MIT app changes the combined-licence story and
   needs a maintainer decision (§9). An LGPL-only, dynamically-linked
   build (no `--enable-gpl`, no `--enable-nonfree`) is the checklist path
@@ -370,12 +378,17 @@ Per-creator subfolders = SAF child documents. This is Spike 4.
 ### 4.4 The TLS/impersonation question (decides everything else)
 
 Current behaviour, from repo code (evidence, §2.2): *one coherent Chrome
-identity* — a single Chrome major (default 136) simultaneously determines
-User-Agent, `Sec-Ch-Ua*` client hints, fetch metadata, and the curl_cffi
-TLS/JA3+HTTP/2 impersonation target (`fingerprint.py:1-8,39-47,115-129`;
-`http_client.py:1-8,301-314`). Platform truthfulness is enforced (a macOS
-fingerprint must not carry a Windows UA). README presents this as the
-reason live detection works with cookies (`README.md:40,101-103,403-406`).
+identity* — a single Chrome major (default `"136"`, `DefaultVersion` at
+`internal/fingerprint/fingerprint.go:20`) simultaneously determines
+User-Agent, `Sec-Ch-Ua*` client hints, fetch metadata, and the uTLS
+ClientHello spec (`internal/httpclient/spec.go:18` `chromeSpec`,
+`client.go:277-284` `utls.UClient` + `ApplyPreset`). `NativeMajors` are
+{136, 142, 145, 146, 150, 151, 152} (`fingerprint.go:36-39`), with OS
+truthfulness enforced per major (`chromeOS`, `fingerprint.go:65-68`: a macOS
+fingerprint must not carry a Windows UA). The specs are JA4-verified against
+curl_cffi 0.17.1 ground truth (`spec.go:7-8`, `spec_test.go:106-108`);
+`go.mod` pins `refraction-networking/utls v1.8.2`. The Go app has no
+no-impersonation fallback.
 
 Failure modes being guarded against are therefore *known from this
 codebase*: challenge pages without cookies, 403s misreported as offline,
@@ -384,34 +397,34 @@ invented — is whether TikTok's webcast endpoints behave the same from:
 
 - OkHttp (Android's default TLS stack; UA/hints can be made coherent, the
   TLS/JA3 fingerprint cannot be made Chrome's), or
-- a Python `curl_cffi` session running on-device.
+- an Android transport reproducing the Go app's uTLS ClientHello spec.
 
-**UNVERIFIED** until Spike 1. Two candidate transports, both primary-sourced:
+**UNVERIFIED** until Spike 1. Candidate impersonating transports:
 
-1. **curl_cffi on Android now exists upstream.** PyPI lists Android wheels
-   (`android_24_arm64_v8a`, also `x86_64`) for recent curl_cffi releases,
-   and the project's `pyproject.toml` builds `[tool.cibuildwheel.android]
-   archs = ["arm64_v8a", "x86_64"]` — **CONFIRMED**:
-   https://pypi.org/project/curl-cffi/ ,
+1. **Embed the Go uTLS spec on Android.** The parity target is
+   `internal/httpclient/spec.go` (JA4-verified against curl_cffi 0.17.1), not
+   the deleted Python `http_client.py`. Packaging that Go code into an
+   Android library (e.g. a native/gomobile build) and its 16 KB-page and ABI
+   behaviour are **UNVERIFIED** here — Spike 1b.
+2. **curl_cffi Android wheels under Chaquopy, as a historical oracle/option.**
+   The desktop spikes' golden headers were generated with the Python-era
+   `fingerprint.py` (curl_cffi 0.17.1) and remain a useful header-parity
+   baseline because `internal/fingerprint` was ported from it. PyPI lists
+   Android wheels (`android_24_arm64_v8a`, also `x86_64`) for recent
+   curl_cffi releases, and the upstream `pyproject.toml` builds
+   `[tool.cibuildwheel.android] archs = ["arm64_v8a", "x86_64"]` —
+   **CONFIRMED**: https://pypi.org/project/curl-cffi/ ,
    https://github.com/lexiforest/curl_cffi/blob/main/pyproject.toml ,
    docs: https://curl-cffi.readthedocs.io/en/stable/
-   Its documented feature is exactly JA3/TLS + HTTP/2 impersonation —
-   https://curl-cffi.readthedocs.io/en/stable/
-   Caveats: wheels are per-CPython-minor (3.13/3.14), arm64-v8a+x86_64 only
-   (no 32-bit), and Chaquopy integration on 16 KB-page devices needs
-   Python 3.13+ wheels (see below).
-2. **Chaquopy embeds Python in a Kotlin/Gradle app** (one module per app;
-   `abiFilters` required; Python 3.13/3.14 available; pip-installs
-   `install("requests==…")`-style lines; some packages must be built as
-   Android wheels via cibuildwheel for 3.13+) — **CONFIRMED**:
+   Chaquopy embeds Python in a Kotlin/Gradle app (`abiFilters` required;
+   Python 3.13/3.14 available) — **CONFIRMED**:
    https://chaquo.com/chaquopy/doc/current/android.html ,
-   https://chaquo.com/chaquopy/doc/current/faq.html ,
-   https://github.com/chaquo/chaquopy/blob/master/server/pypi/README.md
-   *"Pip errors… you're probably trying to install a package which isn't
-   available for Android yet"* is the documented failure mode to expect
-   first — https://chaquo.com/chaquopy/doc/current/faq.html
-   Whether the pinned curl_cffi wheel resolves under Chaquopy for the
-   chosen Python minor/ABI is **UNVERIFIED** — Spike 1b.
+   https://chaquo.com/chaquopy/doc/current/faq.html
+   Caveats: wheels are per-CPython-minor (3.13/3.14), arm64-v8a+x86_64 only,
+   16 KB-page devices need Python 3.13+ wheels, and pip availability failures
+   are the documented first failure mode. Whether an Android curl_cffi
+   session matches the *current Go app's* uTLS spec on a physical device is
+   **UNVERIFIED** — Spike 1b.
 
 ### 4.5 Options comparison
 
@@ -423,18 +436,18 @@ plus repo evidence (§2), not external facts.
 |---|---|---|---|---|
 | Background long-recording reliability | ● FGS is first-class Kotlin; type choice + `onTimeout` handling under our control (§4.1) | ◐ Flutter docs route background work to isolates + plugins (WorkManager plugin); a *long-lived* recorder still needs a native Android FGS behind a platform channel — https://docs.flutter.dev/packages-and-plugins/background-processes , https://docs.flutter.dev/platform-integration/platform-channels | ○ Capacitor's own Background Runner is explicitly *not* long-lived: *"runners are not long lived… maximum of 10 minutes… limit your work to 30 seconds… repeating tasks ≥15 minutes"* — https://capacitorjs.com/docs/apis/background-runner . A custom native FGS plugin would still be required | ◐ Chaquopy/Kivy Python still runs inside an Android Service we must write natively (Kivy: separate `service/main.py` + Pyjnius to Android APIs — https://kivy.org/doc/stable/guide/android.html ); BeeWare has no documented long-running-service story (background-thread question is answered by maintainers with "mobile platforms don't behave like desktop" — official repo discussion, **not** treated as a capability). FGS reliability = whatever native shell we still must build |
 | FFmpeg / transmux path | ● MediaMuxer/ExoPlayer native (§4.3); FFmpegKitNext native build integrates directly if needed | ◐ Same native libs reachable, but FFmpegKitNext publishes no pub packages (§4.3) — plugin + local build | ○ JS can't transmux long recordings; native plugin again | ○ Python `subprocess` ffmpeg doesn't exist on Android; same native-build problem, worse tooling |
-| TLS/browser-impersonation for TikTok (§4.4) | ◐ OkHttp headers coherent, TLS fingerprint not Chrome's — pass/fail is Spike 1. *Can* embed curl_cffi via Chaquopy as a sub-component (then = hybrid, see recommendation) | ○ Dart `HttpClient` TLS is not Chrome-impersonatable; would need the same native/Python sidecar | ○ WebView fetch TLS is the *WebView's* (Android System WebView, not desktop Chrome) and CORS/proxy hacks return; no curl_cffi | ● Only option where `http_utils/` + `tiktok_api.py` run near-verbatim *if* the Android curl_cffi wheel resolves under the chosen embedder (Spike 1b) |
-| UI reuse of existing `web/` | ○ Rebuild in Compose (workflows port; `app.js` 213 KB is desktop-keyboard/hover oriented) | ○ Rebuild in Dart widgets | ● Literal reuse: Capacitor wraps the existing HTML/JS in a WebView — https://capacitorjs.com/docs/apis/background-runner (plugin model) | ◐ Kivy ships a `webview` bootstrap option (python-for-android docs via kivy.org) and Chaquopy apps often host a WebView UI — reuse possible but unproven for this 213 KB app + HLS proxy rewrite |
-| Storage (scoped/SAF/MediaStore) | ● APIs are Kotlin-native patterns (§4.2); Room/DataStore are the documented persistence stack — https://developer.android.com/topic/libraries/architecture/room , https://developer.android.com/topic/libraries/architecture/datastore | ◐ Via plugins/platform channels; SAF tree handling is awkward across the channel | ◐ Via Capacitor Filesystem/plugins; long-write-to-SAF from JS is a plugin problem | ○ Python `pathlib`/`%LOCALAPPDATA%` model (`paths.py`) does not map to Uris; every file op needs a JNI bridge |
-| Dev speed to MVP | ◐ Slower start (new UI language) but no throwaway layer: service/media/storage are the real app | ◐ Fast UI, but recorder+FGS+storage still native work | ● Fastest *demo* (wrap `web/` today) — but demo ≠ background recorder; the hard 80% remains native | ◐ Fastest *logic* reuse if Spike 1b passes; UI + service still new |
-| Maintenance | ● One stack, platform APIs evolve with AndroidX; Compose app architecture is the documented modern pattern — https://developer.android.com/topic/architecture , https://developer.android.com/develop/ui/compose/architecture | ◐ Two stacks (Dart + Kotlin plugins) to keep aligned per Android release | ○ WebView + custom plugins + a Python server that must somehow run on-device (it can't — no CPython in a Capacitor shell without Chaquopy anyway) | ○ Python-on-Android toolchains (Chaquopy wheels, Briefcase Android Gradle templates, python-for-android) each lag desktop CPython; `pyproject.toml` pins already warn majors break impersonation APIs — multiplied on mobile |
+| TLS/browser-impersonation for TikTok (§4.4) | ◐ OkHttp headers coherent, TLS fingerprint not Chrome's — pass/fail is Spike 1. *Can* embed the Go uTLS spec or curl_cffi via Chaquopy as a sub-component (then = hybrid, see recommendation) | ○ Dart `HttpClient` TLS is not Chrome-impersonatable; would need the same native sidecar | ○ WebView fetch TLS is the *WebView's* (Android System WebView, not desktop Chrome) and CORS/proxy hacks return; no uTLS/Conscrypt impersonation | ○ Only option where a Python `curl_cffi` session runs near-verbatim *if* the Android wheel resolves under the chosen embedder — but the current app is Go, so `internal/fingerprint`/`internal/httpclient` would be reimplemented anyway (Spike 1b) |
+| UI reuse of existing `web/` | ○ Rebuild in Compose (workflows port; ~228 KB `app.js` is desktop-keyboard/hover oriented) | ○ Rebuild in Dart widgets | ● Literal reuse: Capacitor wraps the existing HTML/JS in a WebView — https://capacitorjs.com/docs/apis/background-runner (plugin model), but the Go loopback API still has to be replaced or embedded | ◐ Kivy ships a `webview` bootstrap option (python-for-android docs via kivy.org) and Chaquopy apps often host a WebView UI — reuse possible but unproven for this ~228 KB app + HLS proxy rewrite |
+| Storage (scoped/SAF/MediaStore) | ● APIs are Kotlin-native patterns (§4.2); Room/DataStore are the documented persistence stack — https://developer.android.com/topic/libraries/architecture/room , https://developer.android.com/topic/libraries/architecture/datastore | ◐ Via plugins/platform channels; SAF tree handling is awkward across the channel | ◐ Via Capacitor Filesystem/plugins; long-write-to-SAF from JS is a plugin problem | ○ Go `internal/paths/` file-path model does not map to Uris; every file op needs a JNI bridge |
+| Dev speed to MVP | ◐ Slower start (new UI language) but no throwaway layer: service/media/storage are the real app | ◐ Fast UI, but recorder+FGS+storage still native work | ● Fastest *demo* (wrap `web/` today) — but demo ≠ background recorder; the hard 80% remains native | ◐ No current Python logic to reuse; UI + service + transport are all new |
+| Maintenance | ● One stack, platform APIs evolve with AndroidX; Compose app architecture is the documented modern pattern — https://developer.android.com/topic/architecture , https://developer.android.com/develop/ui/compose/architecture | ◐ Two stacks (Dart + Kotlin plugins) to keep aligned per Android release | ○ WebView + custom plugins + the Go loopback API/`internal/` recorder still have to be ported or embedded behind a native service | ○ Python-on-Android toolchains (Chaquopy wheels, Briefcase Android Gradle templates, python-for-android) each lag desktop CPython and add a third stack alongside the Go Windows app |
 
 ### 4.6 Recommendation
 
 **Adopt (a) Native Kotlin + Jetpack Compose as the app stack, with the
-TikTok transport decided by Spike 1 between pure-Kotlin OkHttp and a
-Chaquopy-embedded `curl_cffi` session (§4.4) used *only* for the
-TikTok room/user APIs.**
+TikTok transport decided by Spike 1 between pure-Kotlin OkHttp and an
+impersonating transport matching the Go app's uTLS spec (§4.4) used *only*
+for the TikTok room/user APIs.**
 
 Rationale tied to evidence:
 
@@ -445,24 +458,24 @@ Rationale tied to evidence:
    layer anyway (their official docs say so — §4.5), so they add a layer
    without removing the hard part.
 2. Preview is *solved natively* (ExoPlayer HLS/FLV — §4.3), removing the
-   reason `stream.py`'s proxy exists. Capacitor scores best only on UI
+   reason `internal/stream/`'s proxy exists. Capacitor scores best only on UI
    reuse, the one criterion that doesn't gate the product.
 3. The genuinely uncertain piece is TLS impersonation (§4.4). Keeping the
    shell Kotlin lets Spike 1 choose: OkHttp if it passes (simplest,
-   fully native), or Chaquopy+`curl_cffi` (upstream Android wheels now
-   published — §4.4) confined to `TikTokSession` (§5), reusing
-   `fingerprint.py`/`http_client.py`/`pacing.py` logic behind a Kotlin
-   interface. Either way the recorder, storage, and UI never change — the
-   transport is behind one boundary. BeeWare/Kivy full-Python apps are
-   rejected: they would still need a native service shell, and their
+   fully native), or an impersonating transport matching
+   `internal/httpclient/spec.go` confined to `TikTokSession` (§5); porting
+   `internal/fingerprint`, `internal/httpclient` and `internal/pacing` logic
+   behind a Kotlin interface. Either way the recorder, storage, and UI never
+   change — the transport is behind one boundary. BeeWare/Kivy full-Python
+   apps are rejected: they would still need a native service shell, and their
    documented Android stories (Gradle-template packaging —
    https://briefcase.beeware.org/en/stable/reference/platforms/android/gradle/ ;
    Pyjnius/service split — https://kivy.org/doc/stable/guide/android.html )
    don't remove any §4.1 constraint.
 4. Distribution: **sideload APK from GitHub Releases + SHA-256** for v1
-   (mirrors `README.md:71-99`), targetSdk = latest stable at build time,
-   minSdk decided in §9 (arm64-v8a-first shrinks the curl_cffi/FFmpeg
-   matrix; Chaquopy needs minSdk ≥ 24 — §4.4).
+   (mirrors `README.md:59-85`), targetSdk = latest stable at build time,
+   minSdk decided in §9 (arm64-v8a-first shrinks the uTLS/FFmpeg matrix;
+   Chaquopy, if used for S1b, needs minSdk ≥ 24 — §4.4).
 
 ---
 
@@ -470,23 +483,23 @@ Rationale tied to evidence:
 
 | Windows module (repo path) | Android equivalent | Notes / key mechanisms |
 |---|---|---|
-| `gui.py` + `launcher.py:launch()` | `MainActivity` (Compose) + `RecorderService` start/stop intents | No loopback server boot, no WebView2 window, no tray. Boot splash = Compose nav start destination |
-| `server.py` (loopback API) | **Deleted.** Replaced by direct `ViewModel → Repository → Service` calls (unidirectional data flow — https://developer.android.com/develop/ui/compose/architecture ) | Nothing needs `127.0.0.1`; ExoPlayer removes the proxy's reason to exist |
-| `web/` (`index.html`, `app.js`, `styles.css`, `glass/mica.css`) | Compose screens: Studio, Accounts, Cookies, Recordings, Stats, Activity, Settings (same 7 destinations as `README.md:125-133`) | Ports *workflows*; desktop shortcuts/hover filmstrip become touch/seek controls. Dark/light theme = Compose Material theme (the `theme` setting survives; `window_material` does not) |
-| `stream.py` (preview proxy) | Media3 ExoPlayer + custom `HttpDataSource` (§4.3) | HLS playlist rewriting unnecessary; HLS module + FLV progressive support documented (§4.3) |
-| `state.py:AppState` (accounts/settings/scheduler/stats/events) | `AppRepository` + `AccountRepository`, `SettingsRepository`, `StatsRepository`, `ActivityRepository` (data layer — https://developer.android.com/topic/architecture ); scheduler → `RecorderService` poll loop + WorkManager for deferrable jobs (§4.1) | `DEFAULT_SETTINGS` keys carry over where meaningful (poll interval clamped, see §3) |
-| `storage.py` (SQLite, tables meta/settings/accounts/stats/sessions) | **Room** DB (entities: `Account`, `Settings` row(s), `StatSample`, `Session`, `Recording`, `CookieProfile`) — https://developer.android.com/topic/libraries/architecture/room ; settings KV → **DataStore** — https://developer.android.com/topic/libraries/architecture/datastore | Keep the payload field names/semantics from `storage.py` docstring for import compatibility; add `uri` columns for recordings |
-| `paths.py` (`%LOCALAPPDATA%…`, `cookies_path()`, `bundled_binary()`) | App sandbox (`filesDir`/`cacheDir`) for DB/cookies; SAF tree Uri + MediaStore for recordings (§4.2); bundled-binary concept → AAR/`jniLibs` if FFmpeg pursued | `TIKTOK_RECORDER_DATA_DIR` override has no Android analogue — drop |
-| `cookie_import.py` (Edge+CDP helper) | v1: manual JSON paste (existing flow) into `CookieStore`. v1.1: WebView login screen + `CookieManager.getCookie(url)` capture | Never display values (existing rule); store in DataStore + AndroidX Security `EncryptedSharedPreferences` — *mechanism choice*: standard AndroidX, but its current maintenance status is **UNVERIFIED** here; keep behind `CookieStore` interface so it can be swapped |
-| `fingerprint.py:BrowserProfile` + `http_client.py` + `pacing.py` | `BrowserIdentity` (Kotlin data class: Chrome major → UA/`Sec-Ch-Ua`/fetch-metadata) + `TikTokHttpClient` interface; transport impl = OkHttp **or** Chaquopy/curl_cffi per Spike 1 (§4.4) | Preserve invariants from `fingerprint.py:115-129` (OS truthfulness) and the major allow-list {136,142,145,146,150,151,152} — re-derive against the chosen transport's supported targets, don't hard-copy |
-| `tiktok_api.py` (room info/check_alive/followers, msToken/odinId/verifyFp) | `TikTokApi` (Kotlin, same endpoints/params — repo lines cited §2.2) behind `TikTokSession` | Port the *logic*; the per-request `msToken` rotation and 403≠offline mapping (§6 S1 test cases) are acceptance criteria, not details to lose in rewrite |
-| `recorder_service.py:RecordingJob` + `tiktok_recorder.py` | `RecorderService` (FGS, §4.1 type per Spike 2) owning `RecordingJob` coroutines: FLV demux → normaliser → `MediaMuxer` (or raw-FLV writer) → Room `Recording` row + MediaStore/SAF publish | Reconnect/CDN-rotation/timestamp rules port from the Python job; the *mechanism* is new (§4.3) |
-| `video_editor.py` + `utils/ffmpeg.py` + `utils/encoder.py` | `TrimRepository`: fast-copy trim via MediaMuxer segment rewrite or FFmpegKitNext (Spike 3b); precise trim later. Encoder auto-detect (GPU) → MediaCodec capability query, no `ffmpeg_path` setting | `resolve_ffmpeg*` discovery logic is discarded; binary bundling is a build decision (§9) |
-| `notifier.py` + webhook in `state.py` | Notification channels (go-live/finish/error) + `POST_NOTIFICATIONS` request flow (§4.1); webhook = OkHttp POST (no identity headers — parity with `http_client.py` KIND_API rule) | Telegram: v1.1+ (§3) |
-| `discord_rpc.py` | — (not ported) | §1 |
-| `telemetry.py` + `admin/` | `TelemetryWorker` (WorkManager) reusing the allowlist + queue semantics; same Cloudflare endpoint contract | v1.1 for send-path parity (§3); toggle + "no content ever" rule from day one |
-| `updater.py` | `UpdateCheckWorker` → GitHub Releases latest-tag compare → in-app banner with release-page link | Check-only, manual install — same posture (`updater.py:1-7`) |
-| `utils/video_management.py`, `logger_manager.py`, `request_metrics.py` | `RecordingFiles` (SAF/MediaStore helpers), `ActivityLog`→Room, metrics → in-memory counters + telemetry snapshot | Logger → `Activity` page data source |
+| `main.go`, `instance.go`, `instance_windows.go` | `MainActivity` (Compose) + `RecorderService` start/stop intents | No loopback server boot, no MyGo/WebView2 window, no tray. Boot splash = Compose nav start destination |
+| `internal/server/` (loopback API) | **Deleted.** Replaced by direct `ViewModel → Repository → Service` calls (unidirectional data flow — https://developer.android.com/develop/ui/compose/architecture ) | Nothing needs `127.0.0.1`; ExoPlayer removes the proxy's reason to exist |
+| `web/` (`index.html`, `app.js`, `styles.css`, `glass/mica.css`) | Compose screens: Studio, Accounts, Cookies, Recordings, Stats, Activity, Settings (same 7 destinations as `web/index.html:28-57`, `wiki/UI-Pages.md`) | Ports *workflows*; desktop shortcuts/hover filmstrip become touch/seek controls. Dark/light theme = Compose Material theme (the `theme` setting survives; `window_material` does not) |
+| `internal/stream/` (preview proxy) | Media3 ExoPlayer + custom `HttpDataSource` (§4.3) | HLS playlist rewriting unnecessary; HLS module + FLV progressive support documented (§4.3) |
+| `internal/state/` + `internal/scheduler/` | `AppRepository` + `AccountRepository`, `SettingsRepository`, `StatsRepository`, `ActivityRepository` (data layer — https://developer.android.com/topic/architecture ); scheduler → `RecorderService` poll loop + WorkManager for deferrable jobs (§4.1) | `DefaultSettings()` keys (`internal/state/state.go:213`) carry over where meaningful (poll interval clamped, see §3) |
+| `internal/store/` (SQLite, tables meta/settings/accounts/stats/sessions) | **Room** DB (entities: `Account`, `Settings` row(s), `StatSample`, `Session`, `Recording`, `CookieProfile`) — https://developer.android.com/topic/libraries/architecture/room ; settings KV → **DataStore** — https://developer.android.com/topic/libraries/architecture/datastore | Keep field names/semantics from `internal/store/store.go:29-34` for import compatibility; add `uri` columns for recordings |
+| `internal/paths/` | App sandbox (`filesDir`/`cacheDir`) for DB/cookies; SAF tree Uri + MediaStore for recordings (§4.2); bundled-binary concept → AAR/`jniLibs` if FFmpeg pursued | Data-dir override has no Android analogue — drop |
+| `internal/cookiehelper/` (Edge+CDP helper) | v1: manual JSON paste (existing flow) into `CookieStore`. v1.1: WebView login screen + `CookieManager.getCookie(url)` capture | Never display values (existing rule); store in DataStore + AndroidX Security `EncryptedSharedPreferences` — *mechanism choice*: standard AndroidX, but its current maintenance status is **UNVERIFIED** here; keep behind `CookieStore` interface so it can be swapped |
+| `internal/fingerprint/` + `internal/httpclient/` + `internal/pacing/` | `BrowserIdentity` (Kotlin data class: Chrome major → UA/`Sec-Ch-Ua`/fetch-metadata) + `TikTokHttpClient` interface; transport impl = OkHttp **or** uTLS-equivalent per Spike 1 (§4.4) | Preserve invariants from `internal/fingerprint/fingerprint.go` (`chromeOS` OS truthfulness, `NativeMajors` {136,142,145,146,150,151,152}) and `internal/httpclient/spec.go` (JA4-verified uTLS spec) — re-derive against the chosen transport's supported targets, don't hard-copy |
+| `internal/tiktok/` + `internal/liveinfo/` (room info/check_alive/followers, msToken/odinId/verifyFp) | `TikTokApi` (Kotlin, same endpoints/params — `internal/tiktok/tiktok.go:90-96`, `streams.go:269,525`) behind `TikTokSession` | Port the *logic*; the per-request `msToken` rotation and 403≠offline mapping (§6 S1 test cases) are acceptance criteria, not details to lose in rewrite |
+| `internal/recorder/` (`recorder.go`, `normalizer.go`) | `RecorderService` (FGS, §4.1 type per Spike 2) owning `RecordingJob` coroutines: FLV demux → normaliser → `MediaMuxer` (or raw-FLV writer) → Room `Recording` row + MediaStore/SAF publish | Reconnect/CDN-rotation/timestamp rules port from `internal/recorder/` (2000 ms gap / 40 ms step, splices, `avcConfigChanged`); the *mechanism* is new (§4.3) |
+| `internal/videoedit/` + `internal/ffconv/` | `TrimRepository`: fast-copy trim via MediaMuxer segment rewrite or FFmpegKitNext (Spike 3b); precise trim later. Encoder auto-detect (GPU) → MediaCodec capability query, no `ffmpeg_path` setting | `ResolveFFmpeg`/`ResolveFFprobe` discovery logic is discarded; binary bundling is a build decision (§9) |
+| `internal/state/` + `internal/server/` (webhook) | Notification channels (go-live/finish/error) + `POST_NOTIFICATIONS` request flow (§4.1); webhook = OkHttp POST (no identity headers — parity with `KindAPI` requests) | Telegram: dropped in Go port (§3) |
+| `internal/discordrpc/` | — (not ported) | §1 |
+| `internal/telemetry/` + `admin/` | `TelemetryWorker` (WorkManager) reusing the allowlist + queue semantics; same Cloudflare endpoint contract (`admin/worker/src/validate.ts`) | v1.1 for send-path parity (§3); toggle + "no content ever" rule from day one |
+| `internal/updater/` | `UpdateCheckWorker` → GitHub Releases latest-tag compare → in-app banner with release-page link | Check-only, manual install — Windows uses signed MyGo auto-updates (`internal/updater/updater.go:22-28`), which do not apply to a sideloaded APK |
+| `internal/recordings/`, `internal/metrics/` | `RecordingFiles` (SAF/MediaStore helpers), `ActivityLog`→Room, metrics → in-memory counters + telemetry snapshot | Logger/metrics → `Activity` page data source |
 
 ---
 
@@ -500,33 +513,36 @@ developer already fluent in Kotlin/media — adjust to maintainer reality
 
 ### S1a — TikTok live-check from OkHttp (the TLS question, native path)
 - **Box:** S–M (2–4 days).
-- **Build:** throwaway Kotlin CLI/app calling the same endpoints the repo
-  uses (`/webcast/room/info/`, `check_alive`, user lookup) with (i) imported
-  real cookie profile, (ii) `BrowserIdentity` headers derived exactly as
-  `fingerprint.py` does (UA, `Sec-Ch-Ua`, `Sec-Fetch-*`, origin-only
+- **Build:** throwaway Kotlin CLI/app calling the same endpoints the Go app
+  uses (`internal/tiktok/tiktok.go:90-96`, `streams.go:269,525`:
+  `/webcast/room/info/`, `check_alive`, user lookup) with (i) imported real
+  cookie profile, (ii) `BrowserIdentity` headers derived exactly as
+  `internal/fingerprint/` does (UA, `Sec-Ch-Ua`, `Sec-Fetch-*`, origin-only
   `Referer` for media), (iii) OkHttp TLS.
-- **Pass:** ≥95% agreement with the Windows app's live/offline verdicts over
-  a mixed live/offline creator set across a day, no challenge/403 storms,
-  `msToken` rotation works, and a blocked check is distinguishable from
-  "offline" (the v7.9.9/v7.9.10 behaviour).
+- **Pass:** ≥95% agreement with the *current Go Windows app* (v8.2.9 uTLS
+  transport) on live/offline verdicts over a mixed live/offline creator set
+  across a day, no challenge/403 storms, `msToken` rotation works, and a
+  blocked check is distinguishable from "offline" (`internal/tiktok/`).
 - **Fail →** go to S1b. **Note:** passing proves today's endpoints tolerate
   OkHttp TLS; it proves nothing about future TikTok changes (**UNVERIFIED**
   long-term either way).
 
-### S1b — curl_cffi under Chaquopy (the TLS question, Python path)
-- **Box:** M (3–5 days; wheel/ABI fighting is the known risk —
-  https://chaquo.com/chaquopy/doc/current/faq.html ).
-- **Build:** minimal Chaquopy app (Kotlin shell, Python 3.13, arm64-v8a)
-  `pip`-installing the pinned `curl_cffi` Android wheel (§4.4), importing
-  the repo's `BrowserProfile`/`HttpClient` subset, running S1a's test set.
-- **Pass:** wheel resolves/loads on a physical arm64 device (incl. a
-  16 KB-page device if maintainer targets one — Chaquopy 3.13+ guidance,
-  §4.4), impersonated session agrees with Windows ≥ S1a, and start-up/size
-  overhead is acceptable.
+### S1b — uTLS-equivalent transport on Android (the TLS question, impersonating path)
+- **Box:** M (3–5 days; native/ABI packaging is the known risk —
+  §4.4).
+- **Build:** minimal Kotlin app embedding the Go app's JA4-verified
+  `internal/httpclient/spec.go` ClientHello spec (build path **UNVERIFIED**),
+  or alternatively a Chaquopy app with a `curl_cffi` Android wheel
+  (https://chaquo.com/chaquopy/doc/current/faq.html ) reproducing the same
+  fingerprint, running S1a's test set against `internal/fingerprint/`/`internal/pacing/`
+  logic.
+- **Pass:** impersonating transport loads on a physical arm64 device (incl.
+  a 16 KB-page device if targeted), matches the current Go app's TLS/JA4 and
+  header behaviour (incl. 16 KB-page and ABI constraints), agrees with
+  Windows ≥ S1a, and start-up/size overhead is acceptable.
 - **Fail →** the identity risk becomes a project-level decision (§9 Q2):
-  ship with the degraded no-impersonation mode the codebase already has
-  (Termux fallback precedent, §2.2) and accept lower detection reliability,
-  or pause.
+  introduce a degraded no-impersonation mode (new behaviour — the current
+  Go app has none, §2.2) and accept lower detection reliability, or pause.
 
 ### S2 — 3-hour background recording under Doze + OEM killers (the FGS question)
 - **Box:** M (3–5 days + soak time; real devices, not emulator).
@@ -552,9 +568,9 @@ developer already fluent in Kotlin/media — adjust to maintainer reality
 - **Box:** M (3–5 days).
 - **S3a (MediaMuxer):** demux a captured real TikTok FLV (H.264/AAC) →
   `MediaMuxer` MP4, stream-copied. **Pass:** playable in ExoPlayer + desktop
-  players, A/V sync held over 30 min, timestamp-jump inputs (use a Windows
-  "Repair"-case file from the repo's history, `README.md:151,266`) don't
-  produce frozen/multi-hour files. **Fail →** raw-FLV recording + post-stop
+  players, A/V sync held over 30 min, timestamp-jump inputs (generate using
+  the current `internal/recorder/normalizer.go` rules — 2000 ms gap / 40 ms
+  step — or a "Repair"-case recording) don't produce frozen/multi-hour files. **Fail →** raw-FLV recording + post-stop
   transmux (S3b), accepting non-seekable files until trimmed.
 - **S3b (FFmpegKitNext):** build the library locally per its repo (§4.3:
   no prebuilt packages), run one transmux + one fast trim.
@@ -594,7 +610,8 @@ XL≈6+ weeks) elapsed *including* device soak waits. No day-count promises.
   with thumbnails in MediaStore/SAF folder, notifications, webhook,
   settings (folder, toggles, intervals clamped per §4.1), Activity log,
   update-check banner. CI builds signed APK + SHA-256 (mirroring Windows:
-  `scripts/build.bat` → `dist/…zip.sha256` pattern, adapted).
+  `scripts/build-go.ps1` portable zip + `.sha256` and Sigstore attestation
+  in `.github/workflows/go-build.yml`, adapted).
   Auto-record included **only** if S2's start-path passed; otherwise a
   clearly-labelled "record while app open/charging" MVP.
 - **Acceptance:** §3 MVP column demonstrable on Pixel + Samsung + Xiaomi;
@@ -605,7 +622,7 @@ XL≈6+ weeks) elapsed *including* device soak waits. No day-count promises.
 ### Phase 2 — v1.1
 - **Deliverables:** multiview (capped, §3), trim (fast then precise per
   S3), optimize/repair parity, stats + CSV, retention worker, backup/
-  restore JSON, cookie-helper via WebView, Telegram upload, telemetry
+  restore JSON, cookie-helper via WebView, telemetry
   pipeline parity, battery-optimisation onboarding screens (deep-link to
   per-OEM settings — §4.1, vendor settings themselves are device-tested,
   not documented, behaviour).
@@ -617,12 +634,12 @@ XL≈6+ weeks) elapsed *including* device soak waits. No day-count promises.
 ## 8. Testing strategy
 
 - **Ported-logic unit tests (JVM):** `BrowserIdentity` header derivation
-  (port `fingerprint.py` test cases — the repo has 60 test files in
-  `tests/`, e.g. `test_ffmpeg_resolver.py`, `test_cookie_setup.py`,
-  `test_auto_monitor.py`; translate the *cases*, not the code), FLV
-  demuxer/normaliser against fixture files (incl. timestamp-jump cases),
-  Room migration tests, cookie-profile redaction (values never reach UI
-  state — parity with `cookie_profiles_public`).
+  (port the cases in `internal/fingerprint/fingerprint_test.go` and
+  `internal/httpclient/spec_test.go`; Go suite is `go test ./...` —
+  translate the *cases*, not the code), FLV demuxer/normaliser against
+  fixture files (incl. timestamp-jump cases from
+  `internal/recorder/normalizer.go`), Room migration tests, cookie-profile
+  redaction (values never reach UI state — parity with `internal/server/`).
 - **Instrumented (device/emulator):** FGS start/stop + `onTimeout`,
   notification permission flows (API 33+), SAF/MediaStore writes (S4
   scenarios), WorkManager expediting. Official Doze testing hooks exist —
@@ -640,10 +657,10 @@ XL≈6+ weeks) elapsed *including* device soak waits. No day-count promises.
   screen-off, on charger and on battery; network-drop mid-recording
   (reconnect/CDN-rotation parity); disk-nearly-full (`min_free_gb`
   behaviour); kill-app-mid-recording recovery (partial file must not
-  masquerade as finished MP4 — the v7.8.0 rule, `README.md:376`).
+  masquerade as finished MP4 — `internal/recorder/` + `internal/store/`).
 - **Regression harness:** reuse Windows test *fixtures* (recorded FLV/MP4
   samples, cookie-profile shapes) so Kotlin behaviour is diffed against
-  the Python app's outputs for the same inputs.
+  the current Go app's outputs (`go test ./...`) for the same inputs.
 
 ---
 
@@ -652,12 +669,13 @@ XL≈6+ weeks) elapsed *including* device soak waits. No day-count promises.
 Decision list — answers gate Phase 0/1 as marked:
 
 1. **Resourcing (gates everything):** who builds/maintains Android, and is
-   a Kotlin rewrite acceptable alongside the Python Windows app, or is
-   Python-reuse (Chaquopy) a hard requirement? (§4.5–4.6)
+   a Kotlin rewrite acceptable alongside the Go/MyGo Windows app, or is
+   reuse of the Go core (e.g. via an Android-native library) a hard
+   requirement? (§4.5–4.6)
 2. **TikTok transport risk appetite (gates S1):** if both S1a (OkHttp) and
-   S1b (Chaquopy curl_cffi) fail or degrade detection, is degraded-mode
-   shipping acceptable (the Termux-fallback precedent, §2.2), or does the
-   port pause? No behaviour is assumed (§4.4).
+   S1b (uTLS-equivalent transport) fail or degrade detection, is introducing
+   a degraded no-impersonation mode acceptable (new behaviour — the Go app
+   has none, §2.2), or does the port pause? No behaviour is assumed (§4.4).
 3. **>6-hour recordings (gates S2 outcome/copy):** is a hard ≤6 h/documented-
    limitation MVP acceptable if `specialUse` doesn't hold up on Android 15+
    (§4.1), or is long-haul recording a launch blocker?
@@ -667,7 +685,7 @@ Decision list — answers gate Phase 0/1 as marked:
 5. **FFmpeg licence posture (§4.3):** LGPL-only FFmpegKitNext build
    (maintaining a native build) vs MediaMuxer-only (S3a) vs raw-FLV-first?
    Who owns the licence checklist on ffmpeg.org/legal.html for releases?
-6. **minSdk / ABIs:** arm64-v8a-only (smallest curl_cffi/FFmpeg matrix,
+6. **minSdk / ABIs:** arm64-v8a-only (smallest uTLS/FFmpeg matrix,
    excludes old 32-bit devices) vs arm64+x86_64(+32-bit cost)? (§4.4, S1b)
 7. **Distribution after v1:** stay sideload+SHA-256 (recommended §1), or
    invest in Play (FGS-type declarations in Play Console, exact-alarm and
@@ -678,13 +696,13 @@ Decision list — answers gate Phase 0/1 as marked:
    (existing Windows manual path), or must v1 include the WebView login
    helper (§3)? WebView login success is **UNVERIFIED** until tried.
 9. **Feature cuts:** confirm §3's v1.1/not-in-v1 lines (multiview cap,
-   trim editor, Telegram, Discord RPC, Liquid Glass/Mica) — any swaps?
+   trim editor, Discord RPC, Liquid Glass/Mica; Telegram upload is already
+   dropped in Go) — any swaps?
 10. **Naming/versioning:** separate repo vs `android/` in this repo (no
     precedent either way — §2.1); version-scheme alignment with Windows
-    v7.9.11?
-11. **Beta cohort:** README already invites testers with phone model +
-    Android version (`README.md:302`) — reuse that issue thread as the
-    S2/device-matrix recruitment pool?
+    v8.2.9 (`internal/state/state.go:38`)?
+11. **Beta cohort:** `wiki/Android.md` invites testers with phone model +
+    Android version — reuse that as the S2/device-matrix recruitment pool?
 
 Top risks if unanswered: S1 transport failure silently degrading live
 detection (users see "offline" lies — the exact bug class v7.9.9/v7.9.10
@@ -695,8 +713,10 @@ making auto-record unreliable on the devices users actually own.
 
 ## 10. Sources
 
-Repo evidence is cited by path in-line throughout (§2, §5). External
-claims use only these primary sources:
+Repo evidence is cited by path in-line throughout (§2, §5), refreshed for
+the Go/MyGo codebase (`main.go`, `internal/`, `web/`, `go.mod`, `mygo.json`,
+`scripts/build-go.ps1`, `.github/workflows/go-build.yml`, `README.md`,
+`wiki/`). External claims use only these primary sources:
 
 **Android platform (developer.android.com)**
 - Foreground-service types (incl. `specialUse`, `dataSync`, timeouts):
