@@ -292,7 +292,7 @@ function parseLimit(url: URL, fallback: number, max: number): number {
   return Math.max(1, Math.min(max, parsed));
 }
 
-export async function handleRequest(request: Request, env: Env, deps: HandlerDeps = {}): Promise<Response> {
+async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps = {}): Promise<Response> {
   const nowS = Math.floor(deps.nowS ? deps.nowS() : Date.now() / 1000);
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -464,6 +464,22 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
   } catch {
     return errorResponse("internal error", 500);
   }
+}
+
+// Every response, including 401/403/500 errors, needs CORS headers for the
+// separate admin origin. Adding them here avoids missing one on an error path
+// and turning a real "invalid credentials" into "could not reach the API".
+export async function handleRequest(request: Request, env: Env, deps: HandlerDeps = {}): Promise<Response> {
+  const response = await handleRequestInner(request, env, deps);
+  const cors = corsHeaders(request, env);
+  if (!Object.keys(cors).length) return response;
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(cors)) headers.set(key, value);
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 export async function pruneStore(
