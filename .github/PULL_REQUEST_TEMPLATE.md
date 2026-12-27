@@ -8,9 +8,9 @@
 
 ## How it was tested
 
-- [ ] `python -m unittest discover -s tests -t .` passes
+- [ ] `go vet ./...` and `go test ./...` pass
 - [ ] Tested the affected UI flow in the app (if applicable)
-- [ ] Built locally with `scripts\build.bat` (if packaging changed)
+- [ ] Built locally with `scripts\build-go.ps1` (if packaging changed)
 
 ## Checklist
 

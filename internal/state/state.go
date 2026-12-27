@@ -22,8 +22,8 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
-	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 	"github.com/fervids/Live-Recorder-Studio/internal/platform"
+	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/scheduler"
@@ -35,7 +35,7 @@ import (
 // Version mirrors Info.VERSION (src/utils/enums.py) and is the single
 // source of truth for the Go build; release packaging overrides it via
 // -ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z".
-var Version = "8.2.7"
+var Version = "8.2.8"
 
 // SharedDiscordClientID mirrors discord_rpc.SHARED_CLIENT_ID (a public
 // identifier, not a secret).
@@ -213,60 +213,58 @@ func strValue(v any) string {
 func DefaultSettings() map[string]any {
 	home, _ := os.UserHomeDir()
 	return map[string]any{
-		"output_dir":               filepath.Join(home, "Videos", "TikTokRecorder"),
-		"poll_interval":            90,
-		"auto_record":              false,
-		"notify_all_live":          false,
-		"max_concurrent":           9,
-		"bitrate":                  "",
-		"ffmpeg_path":              "ffmpeg",
-		"telegram":                 false,
-		"preview_quality":          "best",
-		"strip_limit":              9,
-		"grid_max_tiles":           4,
-		"min_free_gb":              5,
-		"retention_days":           0,
-		"max_recording_seconds":    0,
-		"theme":                    "dark",
-		"window_material":          "flat",
-		"liquid_glass":             false,
-		"use_tikrec":               true,
-		"check_concurrency":        3,
-		"proxy":                    "",
-		"webhook_url":              "",
-		"discord_presence":         false,
-		"discord_client_id":        "",
-		"notify_on_live":           true,
-		"notify_on_start":          false,
-		"notify_on_finish":         true,
-		"notify_on_error":          true,
-		"notify_sound":             true,
-		"encoder":                  "auto",
-		"rate_saver":               true,
-		"cookie_gate_ack":          false,
-		"default_platform":         "tiktok",
-		"platform_choice_autoshow": true,
-		"offline_backoff_max":      900,
-		"resume_window_seconds":    120,
-		"fingerprint_profile":      "chrome136",
-		"locale":                   "en-US",
-		"http2_enabled":            true,
-		"tls_version":              "auto",
-		"request_timeout_s":        15,
-		"min_request_gap_ms":       500,
-		"gap_jitter_ms":            700,
-		"jitter_profile":           "lognormal",
-		"jitter_cv":                0.35,
-		"jitter_min_s":             3,
-		"jitter_max_s":             25,
-		"phase_spread":             true,
-		"scheduler_tick_s":         10,
-		"respect_retry_after":      true,
-		"adaptive_enabled":         true,
-		"max_detect_delay_s":       120,
-		"human_window_enabled":     false,
-		"update_check_enabled":     true,
-		"update_last_check":        "",
+		"output_dir":            filepath.Join(home, "Videos", "TikTokRecorder"),
+		"poll_interval":         90,
+		"auto_record":           false,
+		"notify_all_live":       false,
+		"max_concurrent":        9,
+		"bitrate":               "",
+		"ffmpeg_path":           "ffmpeg",
+		"telegram":              false,
+		"preview_quality":       "best",
+		"strip_limit":           9,
+		"grid_max_tiles":        4,
+		"min_free_gb":           5,
+		"retention_days":        0,
+		"max_recording_seconds": 0,
+		"theme":                 "dark",
+		"window_material":       "flat",
+		"liquid_glass":          false,
+		"use_tikrec":            true,
+		"check_concurrency":     3,
+		"proxy":                 "",
+		"webhook_url":           "",
+		"discord_presence":      false,
+		"discord_client_id":     "",
+		"notify_on_live":        true,
+		"notify_on_start":       false,
+		"notify_on_finish":      true,
+		"notify_on_error":       true,
+		"notify_sound":          true,
+		"encoder":               "auto",
+		"rate_saver":            true,
+		"cookie_gate_ack":       false,
+		"offline_backoff_max":   900,
+		"resume_window_seconds": 120,
+		"fingerprint_profile":   "chrome136",
+		"locale":                "en-US",
+		"http2_enabled":         true,
+		"tls_version":           "auto",
+		"request_timeout_s":     15,
+		"min_request_gap_ms":    500,
+		"gap_jitter_ms":         700,
+		"jitter_profile":        "lognormal",
+		"jitter_cv":             0.35,
+		"jitter_min_s":          3,
+		"jitter_max_s":          25,
+		"phase_spread":          true,
+		"scheduler_tick_s":      10,
+		"respect_retry_after":   true,
+		"adaptive_enabled":      true,
+		"max_detect_delay_s":    120,
+		"human_window_enabled":  false,
+		"update_check_enabled":  true,
+		"update_last_check":     "",
 		// Telemetry is on by default and can be turned off in Settings.
 		"telemetry_enabled":  true,
 		"telemetry_endpoint": "",
@@ -297,26 +295,12 @@ var usernameRe = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
 
 func platformOrDefault(v any) string {
 	if s, ok := v.(string); ok {
-		s = strings.TrimSpace(s)
-		if s != "" {
+		s = strings.ToLower(strings.TrimSpace(s))
+		if s == "tiktok" || s == "x" {
 			return s
 		}
 	}
 	return "tiktok"
-}
-
-// refererFor returns the media Referer for an account's platform. TikTok
-// keeps the historical default; other providers use their declared origin.
-func refererFor(platformID string) string {
-	if platformID == "" || platformID == "tiktok" {
-		return "https://www.tiktok.com/"
-	}
-	if p := platform.Get(platformID); p != nil {
-		if ref := p.Referer(); ref != "" {
-			return ref
-		}
-	}
-	return "https://www.tiktok.com/"
 }
 
 func SanitizeUsername(value any) string {
@@ -640,24 +624,24 @@ type State struct {
 // that only matter when the live DB is empty — see Phase 2 notes).
 func New(st *store.Store, dataDir, cookiesPath string) *State {
 	s := &State{
-		store:         st,
-		dataDir:       dataDir,
-		cookiesPath:   cookiesPath,
-		Settings:      DefaultSettings(),
-		accounts:      map[string]*Account{},
-		stats:         map[string]map[string]any{},
-		subscribers:   map[chan map[string]any]struct{}{},
-		jobs:          map[string]*recorder.Job{},
-		checking:      map[string]bool{},
-		nextCheck:     map[string]float64{},
-		checkBackoff:  map[string]int{},
+		store:        st,
+		dataDir:      dataDir,
+		cookiesPath:  cookiesPath,
+		Settings:     DefaultSettings(),
+		accounts:     map[string]*Account{},
+		stats:        map[string]map[string]any{},
+		subscribers:  map[chan map[string]any]struct{}{},
+		jobs:         map[string]*recorder.Job{},
+		checking:     map[string]bool{},
+		nextCheck:    map[string]float64{},
+		checkBackoff: map[string]int{},
 		manualStop:    map[string]bool{},
 		resumePending: map[string]bool{},
 		offlineSince:  map[string]float64{},
-		lastJobEnd:    map[string]float64{},
-		starting:      map[string]bool{},
-		apiPool:       map[string][]*pooledAPI{},
-		avatarCl:      map[string]*httpclient.Client{},
+		lastJobEnd:   map[string]float64{},
+		starting:     map[string]bool{},
+		apiPool:      map[string][]*pooledAPI{},
+		avatarCl:     map[string]*httpclient.Client{},
 	}
 	payload, err := st.Load()
 	if err != nil {
@@ -688,20 +672,31 @@ func (s *State) mergeLoad(p store.Payload) {
 	}
 	NormaliseWindowMaterial(s.Settings)
 
+	droppedX := 0
 	for _, raw := range p.Accounts {
 		name := SanitizeUsername(raw["username"])
 		if name == "" {
+			continue
+		}
+		plat := platformOrDefault(raw["platform"])
+		// Accounts created by the removed X broadcast feature cannot be
+		// resolved any more; drop them on load and persist the cleaned state.
+		if plat == "x" {
+			droppedX++
 			continue
 		}
 		key := strings.ToLower(name)
 		var profile *int64
 		if raw["cookie_profile"] != nil {
 			v := toIntLoose(raw["cookie_profile"], 0)
+			if v < 0 {
+				v = 0
+			}
 			profile = &v
 		}
 		acc := &Account{
 			Username:      name,
-			Platform:      platformOrDefault(raw["platform"]),
+			Platform:      plat,
 			AutoRecord:    truthy(raw["auto_record"]),
 			Added:         toFloatLoose(raw["added"], float64(time.Now().Unix())),
 			RoomID:        strValue(raw["room_id"]),
@@ -726,12 +721,10 @@ func (s *State) mergeLoad(p store.Payload) {
 	if len(order) == 0 {
 		for _, raw := range p.Accounts {
 			name := SanitizeUsername(raw["username"])
-			if name != "" {
-				key := strings.ToLower(name)
-				if !seen[key] {
-					order = append(order, key)
-					seen[key] = true
-				}
+			key := strings.ToLower(name)
+			if _, ok := s.accounts[key]; ok && !seen[key] {
+				order = append(order, key)
+				seen[key] = true
 			}
 		}
 	} else {
@@ -776,12 +769,21 @@ func (s *State) mergeLoad(p store.Payload) {
 		s.sessionsLog = s.sessionsLog[len(s.sessionsLog)-200:]
 	}
 	s.Settings["poll_interval"] = maxInt64(65, toIntLoose(s.Settings["poll_interval"], 90))
+	for key := range s.stats {
+		if _, ok := s.accounts[key]; !ok {
+			delete(s.stats, key)
+		}
+	}
 	for key := range s.accounts {
 		if _, ok := s.stats[key]; !ok {
 			s.stats[key] = map[string]any{"samples": [][]int64{}, "sessions": int64(0), "seconds": 0.0}
 		}
 	}
 	s.Log("info", "State loaded.")
+	if droppedX > 0 {
+		s.Log("warn", fmt.Sprintf("Removed %d legacy X broadcast account(s); this version records TikTok only.", droppedX))
+		s.Save()
+	}
 }
 
 func truthy(v any) bool {
@@ -1015,7 +1017,7 @@ func (s *State) ApplySettings(updates map[string]any) map[string]any {
 	s.Save()
 	if s.recordingsLib != nil {
 		if v, ok := out["ffmpeg_path"].(string); ok {
-			s.recordingsLib.FFmpegPath = v
+			s.recordingsLib.SetFFmpegPath(v)
 		}
 	}
 	return out
@@ -1118,30 +1120,30 @@ func (s *State) publicAccountLocked(a *Account, includeStreams bool) map[string]
 		bytesWritten = st.BytesWritten
 	}
 	return map[string]any{
-		"username":          a.Username,
-		"platform":          a.Platform,
-		"auto_record":       a.AutoRecord,
-		"live":              a.Live,
-		"viewers":           a.Viewers,
-		"likes":             a.Likes,
-		"title":             a.Title,
-		"nickname":          a.Nickname,
-		"avatar":            a.Avatar,
-		"cover":             a.Cover,
-		"avatar_cached":     avatarCached,
-		"room_id":           a.RoomID,
-		"streams":           streams,
-		"last_checked":      a.LastChecked,
-		"error":             a.Error,
-		"recording":         recording,
-		"elapsed":           round1(elapsed),
-		"bytes":             bytesWritten,
-		"job_status":        jobStatus,
-		"cookie_profile":    cp,
-		"tags":              tags,
-		"notes":             a.Notes,
-		"priority":          a.Priority,
-		"cookie_status":     a.CookieStatus,
+		"username":       a.Username,
+		"platform":       a.Platform,
+		"auto_record":    a.AutoRecord,
+		"live":           a.Live,
+		"viewers":        a.Viewers,
+		"likes":          a.Likes,
+		"title":          a.Title,
+		"nickname":       a.Nickname,
+		"avatar":         a.Avatar,
+		"cover":          a.Cover,
+		"avatar_cached":  avatarCached,
+		"room_id":        a.RoomID,
+		"streams":        streams,
+		"last_checked":   a.LastChecked,
+		"error":          a.Error,
+		"recording":      recording,
+		"elapsed":        round1(elapsed),
+		"bytes":          bytesWritten,
+		"job_status":     jobStatus,
+		"cookie_profile": cp,
+		"tags":           tags,
+		"notes":          a.Notes,
+		"priority":       a.Priority,
+		"cookie_status":  a.CookieStatus,
 		"cookie_checked_at": a.CookieCheckedAt,
 		"last_failure_kind": a.LastFailureKind,
 	}

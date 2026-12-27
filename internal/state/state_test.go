@@ -50,6 +50,41 @@ func TestDefaultsAndWindowMaterialDerivation(t *testing.T) {
 	}
 }
 
+// Accounts created by the removed X broadcast feature cannot resolve on
+// TikTok; drop them on load and persist the cleaned state. Also clamp negative
+// stored cookie_profile values so background checks cannot panic on indexing.
+func TestDropsLegacyXAccountsAndClampsCookieProfile(t *testing.T) {
+	s := newTestState(t, func(p *store.Payload) {
+		p.Accounts = []map[string]any{
+			{"username": "alice", "platform": "tiktok", "cookie_profile": float64(-3)},
+			{"username": "x_2odnavkpxvvqjq", "platform": "x"},
+			{"username": "bob", "platform": "kick"},
+		}
+		p.Order = []string{"alice", "x_2odnavkpxvvqjq", "bob"}
+	})
+	if got := s.AccountCount(); got != 2 {
+		t.Fatalf("AccountCount = %d, want 2", got)
+	}
+	if got := s.PublicAccount("x_2odnavkpxvvqjq"); got != nil {
+		t.Errorf("legacy X account survived load: %v", got)
+	}
+	if got := s.PublicAccount("bob")["platform"]; got != "tiktok" {
+		t.Errorf("bob platform = %v, want tiktok", got)
+	}
+	if got := s.PublicAccount("alice")["cookie_profile"]; got != int64(0) {
+		t.Errorf("alice cookie_profile = %v (%T), want int64(0)", got, got)
+	}
+	payload, err := s.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, acc := range payload.Accounts {
+		if acc["platform"] == "x" {
+			t.Fatalf("legacy X account was not purged from disk: %v", acc)
+		}
+	}
+}
+
 func TestPublicAccountShape(t *testing.T) {
 	s := newTestState(t, nil)
 	s.AddAccount("@alice_1")

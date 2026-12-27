@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for wanting to help! This project is a Windows desktop app: a local Python HTTP server, a WebView2 window, and a web UI served from `src/gui/webapp/web/`.
+Thanks for wanting to help! This project is a Windows desktop app: a single Go binary with an embedded web UI, a loopback HTTP API, and a WebView2 window provided by [MyGo](https://github.com/egoist/mygo).
 
 ## Before you start
 
@@ -10,28 +10,29 @@ Thanks for wanting to help! This project is a Windows desktop app: a local Pytho
 
 ## Set up a development environment
 
+You need Go 1.27.3 or newer (see `go.mod`) and FFmpeg available for conversion and some tests.
+
 ```powershell
-python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
-.venv\Scripts\python.exe gui.py
+go run .
 ```
 
-`run.bat` does the same setup automatically. You need Python 3.11+ and ideally FFmpeg available for conversion tests.
+Set `TLR_HEADLESS=1` to run the loopback API without opening a window. The web UI lives in `web/` and is embedded into the binary at build time.
 
 ## Run the tests
 
 ```powershell
-.venv\Scripts\python.exe -m unittest discover -s tests -t .
+go vet ./...
+go test ./...
 ```
 
-All tests must pass before a pull request can be merged. Tests use `unittest` and a temporary app-data directory — never point tests at your real recordings or cookies.
+All tests must pass before a pull request can be merged. Tests use temporary app-data directories — never point tests at your real recordings or cookies.
 
 ## Making changes
 
 - Keep changes focused. One bug fix or one feature per pull request is easiest to review.
-- Match the existing style: plain standard-library Python where possible, no new heavy dependencies without discussion.
+- Match the existing Go and web UI style; avoid new heavy dependencies without discussion.
 - Never commit secrets: cookies, session tokens, webhook URLs, signing certificates, or personal data.
-- If you change the web UI, update the relevant UI test in `tests/` as well.
+- If you change the web UI, check the affected flow in the app and update the relevant Go tests where API routes or state are involved.
 - If you change user-facing behaviour, update the README.
 
 ## Pull requests
@@ -56,4 +57,4 @@ Use the **Feature request** template and explain the problem you are trying to s
 
 ## Releases
 
-Maintainers publish releases by bumping the version in `pyproject.toml`, `version_info.txt` and `src/utils/enums.py`, then pushing a `vX.Y.Z` tag. CI builds the Windows zip and attaches it to the GitHub release. Release notes live in `docs/releases/<tag>.md`.
+Maintainers bump `Version` in `internal/state/state.go` and `version` in `mygo.json`, update `README.md`, add `docs/releases/vX.Y.Z.md`, then commit and push a `vX.Y.Z` tag. CI validates the build and publishes the installer, portable zip, checksum, attestation and signed update files to the GitHub release.

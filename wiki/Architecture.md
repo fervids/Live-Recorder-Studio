@@ -41,7 +41,7 @@ Telegram upload was dropped in the Go port; the `telegram` setting is still acce
 
 ## Frontend
 
-`src/gui/webapp/web/` — `index.html`, `app.js`, `styles.css`, plus `glass.css`/`glass.js`, `mica.css`, vendor `hls.js`/`mpegts.js`, `loading.html`. The UI is embedded into the Go binary (`//go:embed` in `main.go`) and served by the loopback API. Single-page app with pages for Studio, Accounts, Cookies, Recordings, Stats, Activity, Settings.
+`web/` — `index.html`, `app.js`, `styles.css`, plus `glass.css`/`glass.js`, `mica.css`, vendor `hls.js`/`mpegts.js`, `loading.html`. The UI is embedded into the Go binary (`//go:embed` in `main.go`) and served by the loopback API. Single-page app with pages for Studio, Accounts, Cookies, Recordings, Stats, Activity, Settings.
 
 ## Admin / telemetry backend
 

@@ -64,3 +64,21 @@ func TestSubmitHeavyPrunesOldestFinishedFirst(t *testing.T) {
 		t.Error("just-submitted job missing after prune")
 	}
 }
+
+// Optimize/repair workers used to return {"ok":false,"status":"done"} on an
+// ffmpeg failure; the UI polls for status "done" and checks ok === false, so
+// dropping ok from the snapshot made every failure look like a success.
+func TestApplyHeavyResultPropagatesFailure(t *testing.T) {
+	job := &heavyJob{Status: "queued", Kind: "optimize"}
+	applyHeavyResult(job, map[string]any{"ok": false, "status": "done"})
+	snap := job.snapshot()
+	if snap["status"] != "error" {
+		t.Errorf("status = %v, want error", snap["status"])
+	}
+	if snap["ok"] != false {
+		t.Errorf("ok = %v, want false", snap["ok"])
+	}
+	if _, hasErr := snap["error"].(string); !hasErr {
+		t.Errorf("error = %v, want a non-empty message", snap["error"])
+	}
+}

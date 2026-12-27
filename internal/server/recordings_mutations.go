@@ -96,8 +96,13 @@ func (s *Server) recordingOptimizeHandler(w http.ResponseWriter, r *http.Request
 		if s.isActiveRecording(rec) {
 			return map[string]any{"ok": false, "status": "error", "error": "Recording is currently in progress"}
 		}
-		err := videoedit.Optimize(context.Background(), ffmpegPath, rec)
-		return map[string]any{"ok": err == nil, "status": "done"}
+		if err := videoedit.Optimize(context.Background(), ffmpegPath, rec); err != nil {
+			return map[string]any{
+				"ok": false, "status": "error",
+				"error": "Optimize failed: " + s.scrubText(err.Error()),
+			}
+		}
+		return map[string]any{"ok": true, "status": "done"}
 	})
 	statusStr, _ := snap["status"].(string)
 	s.writeJSON(w, r, 202, map[string]any{"ok": true, "status": statusStr, "job": token})
@@ -177,8 +182,13 @@ func (s *Server) recordingRepairHandler(w http.ResponseWriter, r *http.Request, 
 		if s.isActiveRecording(rec) {
 			return map[string]any{"ok": false, "status": "error", "error": "Recording is currently in progress"}
 		}
-		_, err := videoedit.Repair(context.Background(), ffmpegPath, rec)
-		return map[string]any{"ok": err == nil, "status": "done"}
+		if _, err := videoedit.Repair(context.Background(), ffmpegPath, rec); err != nil {
+			return map[string]any{
+				"ok": false, "status": "error",
+				"error": "Repair failed: " + s.scrubText(err.Error()),
+			}
+		}
+		return map[string]any{"ok": true, "status": "done"}
 	})
 	statusStr, _ := snap["status"].(string)
 	s.writeJSON(w, r, 202, map[string]any{"ok": true, "status": statusStr, "job": token})

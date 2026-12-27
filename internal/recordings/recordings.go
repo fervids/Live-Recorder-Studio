@@ -56,8 +56,9 @@ type Entry struct {
 // supply live settings; a nil/blank result falls back to the Python default
 // ~/Videos/TikTokRecorder (state.py:431, output_folder at state.py:3914).
 type Library struct {
-	OutputDir  func() string
-	FFmpegPath string
+	OutputDir func() string
+
+	ffmpegPath string // guarded by mu; use SetFFmpegPath to update
 
 	// appRootOverride is the legacy app-root scan base (Python ROOT).
 	// Empty means paths.ExeDir(). Unexported: New() users get the default;
@@ -73,14 +74,32 @@ type Library struct {
 func New(outputDir func() string, ffmpegPath string) *Library {
 	return &Library{
 		OutputDir:  outputDir,
-		FFmpegPath: ffmpegPath,
+		ffmpegPath: ffmpegPath,
 		pending:    map[string]struct{}{},
 	}
 }
 
+// SetFFmpegPath updates the ffmpeg path used by thumbnails, filmstrips and
+// conversions. Settings changes can race with background handlers, so the
+// field is guarded by mu.
+func (l *Library) SetFFmpegPath(path string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	l.ffmpegPath = path
+	l.mu.Unlock()
+}
+
 func (l *Library) ffmpegConfig() string {
-	if l != nil && strings.TrimSpace(l.FFmpegPath) != "" {
-		return l.FFmpegPath
+	if l == nil {
+		return "ffmpeg"
+	}
+	l.mu.Lock()
+	path := l.ffmpegPath
+	l.mu.Unlock()
+	if strings.TrimSpace(path) != "" {
+		return path
 	}
 	return "ffmpeg"
 }

@@ -15,7 +15,7 @@ static assets). No VPS, no cron host, no external database.
 ## What telemetry contains (and never contains)
 
 Desktop installs generate a random persistent installation UUID and send
-events from a strict allowlist (`src/gui/webapp/telemetry.py` on the desktop
+events from a strict allowlist (`internal/telemetry/` on the desktop
 side, re-validated in `worker/src/validate.ts`):
 
 | Sent | Never sent |
@@ -131,8 +131,8 @@ client always sends its own `LiveRecorderStudio-Telemetry/1` UA, which passes.
 The desktop ships with a placeholder collector URL. For your deployment use
 either:
 
-- release default: set `DEFAULT_ENDPOINT` in
-  `src/gui/webapp/telemetry.py` to your Worker URL before building, or
+- release default: set `DefaultEndpoint` in
+  `internal/telemetry/telemetry.go` to your Worker URL before building, or
 - per-machine: `TLR_TELEMETRY_ENDPOINT=https://…workers.dev` environment
   variable, or the `telemetry_endpoint` setting.
 

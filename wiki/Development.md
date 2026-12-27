@@ -2,7 +2,7 @@
 
 ## Running from source
 
-Needs Go 1.27.5 or newer (see `go.mod`).
+Needs Go 1.27.3 or newer (see `go.mod`).
 
 ```powershell
 go run .
@@ -15,27 +15,24 @@ $env:TLR_HEADLESS = "1"
 go run .
 ```
 
-**Python fallback:** the previous Python implementation remains in-tree as a fallback until one release after Go parity is confirmed in the wild, and will then be removed. Until then, `scripts\build.bat` still builds the Python app for comparison/oracle use.
-
 ## Tests
 
 From the repo root:
 
 ```powershell
+go vet ./...
 go test ./...
 ```
 
-**Parity checks:** the cross-backend parity oracle and live gate scripts live under `scripts/` — `mygo-parity-oracle.py`, plus `mygo-live-gate.py`, `mygo-preview-gate.py`, `mygo-autorecord-gate.py` and `mygo-check-user.py`. They run the Go build headless, compare it against the Python implementation, and exercise live checks, preview, recording and auto-record.
-
 ## Building
 
-`go build -o TikTokLiveRecorder.exe .` produces the single Go binary (the web UI is embedded). Release packaging bundles that exe with `ffmpeg.exe`, `licenses\` and `README.txt` at the folder root into the portable zip, and builds the Windows installer from the same exe. A build gains the test-build marker only from an explicit `TLR_TEST_BUILD=1` (or a `test_build` marker file beside the exe), so an official release can never pick the notice up by accident.
+`go build -o TikTokLiveRecorder.exe .` produces the single Go binary (the web UI in `web/` is embedded). Official releases are packaged with `scripts\build-go.ps1` (`go tool mygo build`), which bundles the exe with `ffmpeg.exe`, `licenses\` and `README.txt` into the portable zip and builds the Windows installer plus signed update files from the same exe. A build gains the test-build marker only from an explicit `TLR_TEST_BUILD=1` (or a `test_build` marker file beside the exe), so an official release can never pick the notice up by accident.
 
 Anything built with `TLR_TEST_BUILD=1` says so explicitly inside the app: the window title, the boot screen, a sidebar badge and a persistent banner all read **TEST BUILD**. Set `TLR_TEST_BUILD=0` to keep the notice off a local build. Official release builds never carry the TEST BUILD tag.
 
 ## Releasing
 
-Bump `Version` in `internal/state/state.go` (or stamp it at build time with `-ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z"`), update `README.md` and add `docs/releases/vX.Y.Z.md`, commit, and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
+Bump `Version` in `internal/state/state.go` and `version` in `mygo.json` (they must match; `scripts\build-go.ps1` checks), update `README.md` and `assets/badges/release.svg`, and add `docs/releases/vX.Y.Z.md`. Commit and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
 
 ## Code signing (optional)
 
@@ -43,7 +40,7 @@ There is no Authenticode certificate yet, so release exes stay unsigned (SmartSc
 
 ## Layout
 
-- `main.go` — entry point: embeds the web UI (`src/gui/webapp/web/`), opens the SQLite state store and serves the loopback API in a MyGo window.
+- `main.go` — entry point: embeds the web UI (`web/`), opens the SQLite state store and serves the loopback API in a MyGo window.
 - `internal/server/` — loopback HTTP API routes.
 - `internal/state/` + `internal/store/` — state and SQLite persistence (WAL hardening, backup/restore).
 - `internal/paths/` — paths and data locations.

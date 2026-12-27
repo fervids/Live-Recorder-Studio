@@ -19,6 +19,7 @@ type heavyJob struct {
 	Created  float64
 	Finished *float64
 	Ready    *bool
+	OK       *bool
 	Error    *string
 	Job      map[string]any
 	Path     string
@@ -37,6 +38,9 @@ func (j *heavyJob) snapshot() map[string]any {
 	}
 	if j.Ready != nil {
 		out["ready"] = *j.Ready
+	}
+	if j.OK != nil {
+		out["ok"] = *j.OK
 	}
 	if j.Error != nil {
 		out["error"] = *j.Error
@@ -160,10 +164,19 @@ func applyHeavyResult(job *heavyJob, result map[string]any) {
 		job.Status = "done"
 		return
 	}
+	ok, hasOK := result["ok"].(bool)
+	if hasOK {
+		job.OK = &ok
+	}
 	if v, ok := result["status"].(string); ok && v != "" {
 		job.Status = v
 	} else {
 		job.Status = "done"
+	}
+	// Workers report ok:false with status:"done" when ffmpeg failed; never
+	// let a finished job with ok:false masquerade as a success.
+	if hasOK && !ok && job.Status == "done" {
+		job.Status = "error"
 	}
 	if v, ok := result["ready"].(bool); ok {
 		job.Ready = &v
@@ -172,6 +185,10 @@ func applyHeavyResult(job *heavyJob, result map[string]any) {
 		if s, ok := v.(string); ok {
 			job.Error = &s
 		}
+	}
+	if job.Status == "error" && job.Error == nil {
+		msg := "Operation failed — check Activity"
+		job.Error = &msg
 	}
 	if v, ok := result["job"].(map[string]any); ok {
 		job.Job = v
