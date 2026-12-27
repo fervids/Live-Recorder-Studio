@@ -35,7 +35,7 @@ import (
 // Version mirrors Info.VERSION (src/utils/enums.py) and is the single
 // source of truth for the Go build; release packaging overrides it via
 // -ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z".
-var Version = "8.2.9"
+var Version = "8.3.0"
 
 // SharedDiscordClientID mirrors discord_rpc.SHARED_CLIENT_ID (a public
 // identifier, not a secret).
@@ -603,7 +603,8 @@ type State struct {
 	recordingsLib *recordings.Library
 
 	// Telemetry client + session counters (Phase 4).
-	telemClient    *telemetry.Client
+	telemetryDisabledByBuild bool
+	telemClient              *telemetry.Client
 	telemCompleted int64
 	telemFailed    int64
 	telemErrors    int64

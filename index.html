@@ -4,12 +4,150 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TikTok Live Recorder Studio: preview and record TikTok LIVE on your PC</title>
-<meta name="description" content="Free, MIT-licensed Windows app to preview and record TikTok LIVE streams as MP4s on your own PC. Trim clips without touching the original.">
-<meta property="og:title" content="TikTok Live Recorder Studio">
-<meta property="og:description" content="Preview TikTok LIVE, save it as MP4 on your PC, and trim what you care about. Free and MIT-licensed for Windows 10/11.">
+<meta name="description" content="Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.">
+<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+<link rel="canonical" href="https://studio.ianlab.net.eu.org/">
 <meta property="og:type" content="website">
+<meta property="og:site_name" content="TikTok Live Recorder Studio">
+<meta property="og:locale" content="en_US">
+<meta property="og:url" content="https://studio.ianlab.net.eu.org/">
+<meta property="og:title" content="TikTok Live Recorder Studio: preview and record TikTok LIVE on your PC">
+<meta property="og:description" content="Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.">
+<meta property="og:image" content="https://studio.ianlab.net.eu.org/assets/screenshots/01-studio.png">
+<meta property="og:image:alt" content="TikTok Live Recorder Studio desktop app showing the live preview player, Sessions and Watchlist panels, and Start recording control">
+<meta property="og:image:width" content="1784">
+<meta property="og:image:height" content="961">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="TikTok Live Recorder Studio: preview and record TikTok LIVE on your PC">
+<meta name="twitter:description" content="Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.">
+<meta name="twitter:image" content="https://studio.ianlab.net.eu.org/assets/screenshots/01-studio.png">
+<meta name="twitter:image:alt" content="TikTok Live Recorder Studio desktop app showing the live preview player, Sessions and Watchlist panels, and Start recording control">
 <meta name="theme-color" content="#1B2129">
+<meta name="google-site-verification" content="lROBKn6CA1KrFoximXHDUXkyG8Otj577GEGQiMPX48g" />
 <link rel="icon" type="image/svg+xml" href="assets/live-recorder-studio-logo.svg">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "@id": "https://studio.ianlab.net.eu.org/#software",
+  "name": "TikTok Live Recorder Studio",
+  "url": "https://studio.ianlab.net.eu.org/",
+  "description": "Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.",
+  "applicationCategory": "UtilitiesApplication",
+  "operatingSystem": "Windows 10, Windows 11",
+  "softwareVersion": "8.3.0",
+  "license": "https://opensource.org/licenses/MIT",
+  "downloadUrl": "https://github.com/fervids/Live-Recorder-Studio/releases/latest",
+  "offers": {
+    "@type": "Offer",
+    "price": "0",
+    "priceCurrency": "USD"
+  },
+  "publisher": {
+    "@id": "https://studio.ianlab.net.eu.org/#organization"
+  },
+  "screenshot": "https://studio.ianlab.net.eu.org/assets/screenshots/01-studio.png",
+  "featureList": [
+    "Track TikTok creators by @username or profile URL",
+    "Preview live streams before recording",
+    "Auto-record tracked creators when they go live",
+    "Record multiple concurrent streams into per-creator folders",
+    "Save MP4 recordings and thumbnails on your PC",
+    "Built-in player and trim editor with precise and fast export",
+    "Optimize and repair recording files",
+    "Optional anonymous telemetry that can be turned off"
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://studio.ianlab.net.eu.org/#organization",
+      "name": "Live Recorder Studio contributors",
+      "url": "https://studio.ianlab.net.eu.org/",
+      "sameAs": ["https://github.com/fervids/Live-Recorder-Studio"],
+      "logo": "https://studio.ianlab.net.eu.org/assets/live-recorder-studio-logo.png"
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://studio.ianlab.net.eu.org/#website",
+      "url": "https://studio.ianlab.net.eu.org/",
+      "name": "TikTok Live Recorder Studio",
+      "description": "Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.",
+      "inLanguage": "en",
+      "publisher": { "@id": "https://studio.ianlab.net.eu.org/#organization" },
+      "sameAs": ["https://github.com/fervids/Live-Recorder-Studio"]
+    }
+  ]
+}
+</script>
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  "mainEntity": [
+    {
+      "@type": "Question",
+      "name": "Does it work offline?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. Checking who is live and capturing a stream both need an internet connection. Your recordings, accounts and cookie profiles stay on this PC, and the local server only listens on 127.0.0.1. Anonymous telemetry events are queued on disk when you are offline and sent later, unless you turn telemetry off."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is it free? Do I need an account?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes, it is free and MIT-licensed, and the app itself needs no account. For reliable live detection you do set up a TikTok cookie profile once, using the built-in helper. The profile is a login session stored on your PC, and the app never displays it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Why does SmartScreen say “Unknown publisher”?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The exe is not Authenticode-signed yet; there is no code-signing certificate. SmartScreen is expected to warn on a first download. Verify the file first (URL, SHA-256 and build attestation), and only then decide. Downloads should only ever come from this repo’s Releases page."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Can it record several creators at once?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Yes. Several recordings can run concurrently, up to the “Max concurrent” limit you set (9 by default), each saved into its own per-creator folder under Videos\\TikTokRecorder\\. Auto-record is per account: turn on the master switch in Settings and the per-account toggle, and recording starts when that creator goes live."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "What happens if the connection drops mid-recording?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The capture is built to survive CDN reconnects, timestamp jumps and short network blips instead of freezing or ending early. Dead time from a disconnect is cut, so a file can be shorter than the real stream. If a creator ends abruptly and the CDN drops the stream, the recording still finishes and converts to MP4."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Where do recordings go, and can I trim them?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "Recordings, thumbnails and sidecars live under Videos\\TikTokRecorder\\ by default. From Recordings you can play a file, then hit Edit to trim by dragging in/out handles or marking points while it plays. Precise export re-encodes for frame-accurate cuts; Fast copies the stream to the nearest keyframe. Either way the result is a new _trim.mp4 file and the original is untouched. Optimize makes a file seekable and Repair fixes older timestamp-jump files."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Is there an Android version?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "The Android port is paused. It still needs a real phone to answer whether TikTok accepts an Android connection properly, whether a phone survives a long background recording, and whether on-device conversion works. The research and spikes are in the repo if you have a device and want to help."
+      }
+    }
+  ]
+}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
@@ -379,7 +517,7 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
           Download for Windows
         </a>
-        <a class="btn btn-quiet" href="https://github.com/fervids/Live-Recorder-Studio">View source</a>
+        <a class="btn btn-quiet" href="https://github.com/fervids/Live-Recorder-Studio">View source on GitHub</a>
       </div>
       <ul class="hero-facts">
         <li>Free and MIT-licensed, for Windows 10 and 11</li>
@@ -708,10 +846,10 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
           <li><strong>Compare the SHA-256.</strong> Each zip has a <span class="mono">.sha256</span> file beside it. In PowerShell, from the folder containing both, the two outputs must match exactly:
             <div class="codeblock"><pre><code id="hashCode">$zip = "TikTokLiveRecorder-vX.Y.Z-win64.zip"
 (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" data-copy="hashCode">Copy</button></div>
+Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" data-copy="hashCode" aria-label="Copy SHA-256 check commands">Copy</button></div>
           </li>
           <li><strong>Check the build attestation.</strong> Releases are built by GitHub Actions and attested with Sigstore, tying the zip to this repo, commit and workflow. With the GitHub CLI installed:
-            <div class="codeblock"><pre><code id="attestCode">gh attestation verify TikTokLiveRecorder-vX.Y.Z-win64.zip --repo fervids/Live-Recorder-Studio</code></pre><button type="button" class="copy-btn" data-copy="attestCode">Copy</button></div>
+            <div class="codeblock"><pre><code id="attestCode">gh attestation verify TikTokLiveRecorder-vX.Y.Z-win64.zip --repo fervids/Live-Recorder-Studio</code></pre><button type="button" class="copy-btn" data-copy="attestCode" aria-label="Copy build attestation verify command">Copy</button></div>
             It should say verified and name this repository. The raw bundle is attached to each release as <span class="mono">release-attestation.sigstore.json</span>. If it fails, don’t run the file.
           </li>
         </ol>
@@ -780,9 +918,9 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
       <nav class="foot-col" aria-label="Project">
         <h3>Project</h3>
         <ul>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Releases</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio">Source code</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/issues">Issues</a></li>
+          <li><a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">GitHub releases</a></li>
+          <li><a href="https://github.com/fervids/Live-Recorder-Studio">Source code on GitHub</a></li>
+          <li><a href="https://github.com/fervids/Live-Recorder-Studio/issues">Report an issue on GitHub</a></li>
           <li><a href="https://github.com/fervids/Live-Recorder-Studio/blob/main/LICENSE">MIT license</a></li>
         </ul>
       </nav>
@@ -790,8 +928,8 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
         <h3>Guides</h3>
         <ul>
           <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">Wiki home</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Installation">Installation</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Cookies">Cookies</a></li>
+          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Installation">Installation guide</a></li>
+          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Cookies">Cookies setup guide</a></li>
           <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">Privacy and telemetry</a></li>
         </ul>
       </nav>

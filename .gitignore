@@ -11,6 +11,7 @@ node_modules/
 # Tool caches
 .unslop-anything/
 .unslopovich/
+.wrangler/
 
 # Local data (runtime state and credentials — never commit these)
 gui_state.json

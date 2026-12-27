@@ -1,18 +1,26 @@
 // In-memory Store implementation: test double with the same semantics as
 // the D1 store, so handler tests exercise real aggregation logic.
 
+import { eventDedupeKey, machineKey } from "./dedupe";
+import { MAX_REPLIES } from "./types";
 import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
 import type {
+  DedupeResult,
   DistributionRow,
   ErrorGroupRow,
+  FeedbackCategory,
+  FeedbackItem,
   FeedRow,
   HealthDiag,
+  IngestResult,
   InstallationRow,
   Insights,
   Overview,
+  ReplyItem,
   SeriesRow,
   Store,
   ValidEvent,
+  ValidFeedback,
   VersionRow,
 } from "./types";
 
@@ -33,6 +41,14 @@ interface InstallRec {
   last_ip: string | null;
   ip_country: string | null;
   last_ip_at: number | null;
+}
+
+interface FeedbackRec extends FeedbackItem {
+  install_id: string;
+}
+
+interface ReplyRec extends ReplyItem {
+  install_id: string;
 }
 
 function recordings(events: ValidEvent[], since: number): Overview["recordings_7d"] {
@@ -61,16 +77,62 @@ function recordings(events: ValidEvent[], since: number): Overview["recordings_7
 export class MemoryStore implements Store {
   events: ValidEvent[] = [];
   installs = new Map<string, InstallRec>();
+  feedbackItems: FeedbackRec[] = [];
+  replyItems: ReplyRec[] = [];
   rate = new Map<string, number>();
+  private replySeq = 0;
   private eventIds = new Set<string>();
+  private eventKeys = new Set<string>();
+  machineKeys = new Map<string, string>();
 
   async ping(): Promise<boolean> {
     return true;
   }
 
-  async ingest(events: ValidEvent[]): Promise<number> {
+  async ingest(events: ValidEvent[]): Promise<IngestResult> {
     let accepted = 0;
-    for (const e of events) {
+    let duplicates = 0;
+    let installsMerged = 0;
+    for (const incoming of events) {
+      const mKey = machineKey(incoming.client_ip, incoming.snapshot);
+      let installId = incoming.install_id;
+      if (mKey) {
+        const canonical = this.machineKeys.get(mKey);
+        if (canonical && canonical !== installId) {
+          installId = canonical;
+          installsMerged++;
+          const old = this.installs.get(incoming.install_id);
+          if (old) {
+            const target = this.installs.get(canonical);
+            if (target) {
+              target.first_seen_at = Math.min(target.first_seen_at, old.first_seen_at);
+              target.last_seen_at = Math.max(target.last_seen_at, old.last_seen_at);
+              if (old.last_heartbeat_at !== null) {
+                target.last_heartbeat_at = Math.max(target.last_heartbeat_at ?? 0, old.last_heartbeat_at);
+              }
+              target.app_version = target.app_version ?? old.app_version;
+              target.os = target.os ?? old.os;
+              target.arch = target.arch ?? old.arch;
+              if (old.snapshot && (target.snapshot_at === null || old.snapshot_at! >= target.snapshot_at)) {
+                target.snapshot = old.snapshot;
+                target.snapshot_at = old.snapshot_at;
+              }
+              if (old.last_ip && (target.last_ip_at === null || old.last_ip_at! >= target.last_ip_at)) {
+                target.last_ip = old.last_ip;
+                target.ip_country = old.ip_country;
+                target.last_ip_at = old.last_ip_at;
+              }
+            }
+          }
+          this.installs.delete(incoming.install_id);
+          this.events = this.events.map((e) =>
+            e.install_id === incoming.install_id ? { ...e, install_id: canonical } : e,
+          );
+        } else if (!canonical) {
+          this.machineKeys.set(mKey, installId);
+        }
+      }
+      const e: ValidEvent = installId === incoming.install_id ? incoming : { ...incoming, install_id: installId };
       const existing = this.installs.get(e.install_id);
       const rec: InstallRec = existing ?? {
         install_id: e.install_id,
@@ -110,21 +172,39 @@ export class MemoryStore implements Store {
         rec.last_ip_at = e.received_at;
       }
       this.installs.set(e.install_id, rec);
-      if (!this.eventIds.has(e.event_id)) {
+      const dedupeKey = eventDedupeKey(e);
+      if (!this.eventIds.has(e.event_id) && !this.eventKeys.has(dedupeKey)) {
         this.eventIds.add(e.event_id);
+        this.eventKeys.add(dedupeKey);
         this.events.push(e);
         accepted++;
+      } else {
+        duplicates++;
       }
     }
-    return accepted;
+    return { accepted, duplicates, installs_merged: installsMerged };
+  }
+
+  async dedupeInstalls(): Promise<DedupeResult> {
+    return { events_removed: 0, installs_merged: 0 };
   }
 
   async forgetInstall(installId: string): Promise<boolean> {
     const existed = this.installs.delete(installId);
     this.events = this.events.filter((e) => {
-      if (e.install_id === installId) this.eventIds.delete(e.event_id);
+      if (e.install_id === installId) {
+        this.eventIds.delete(e.event_id);
+        this.eventKeys.delete(eventDedupeKey(e));
+      }
       return e.install_id !== installId;
     });
+    const removedFeedbackIds = new Set(
+      this.feedbackItems.filter((f) => f.install_id === installId).map((f) => f.id),
+    );
+    this.feedbackItems = this.feedbackItems.filter((f) => f.install_id !== installId);
+    this.replyItems = this.replyItems.filter(
+      (r) => r.install_id !== installId && !removedFeedbackIds.has(r.feedback_id),
+    );
     return existed;
   }
 
@@ -232,8 +312,8 @@ export class MemoryStore implements Store {
       if (e.type !== "app_error" && e.type !== "recording_failed") continue;
       const kind = e.error_kind ?? "other";
       const stage = e.error_stage ?? "app";
-      const detail = e.error_detail ?? null;
-      const key = `${kind}|${detail ?? ""}|${stage}`;
+      const detail = e.error_detail && e.error_detail !== "unclassified" ? e.error_detail : null;
+      const key = `${kind}|${detail ?? ""}`;
       const row = groups.get(key) ?? { error_kind: kind, error_stage: stage, error_detail: detail, count: 0, last_seen_at: null };
       row.count++;
       row.last_seen_at = Math.max(row.last_seen_at ?? 0, e.occurred_at);
@@ -243,11 +323,13 @@ export class MemoryStore implements Store {
   }
 
   async feed(limit: number): Promise<FeedRow[]> {
-    return this.events
-      .slice(-limit)
-      .reverse()
-      .map((e, idx) => ({
-        id: this.events.length - idx,
+    const rows: FeedRow[] = [];
+    let lastKey = "";
+    for (let idx = this.events.length - 1; idx >= 0; idx--) {
+      const e = this.events[idx]!;
+      const detail = e.error_detail === "unclassified" ? null : e.error_detail;
+      const row: FeedRow = {
+        id: idx + 1,
         install_short: e.install_id.slice(0, 8),
         event_type: e.type,
         occurred_at: e.occurred_at,
@@ -255,9 +337,77 @@ export class MemoryStore implements Store {
         app_version: e.app_version,
         os: e.os,
         error_kind: e.error_kind,
-        error_detail: e.error_detail,
+        error_detail: detail,
         recording_seconds: e.recording_seconds,
-      }));
+        occurrences: 1,
+      };
+      const key = [row.install_short, row.event_type, row.error_kind, row.error_detail,
+        row.recording_seconds, row.app_version].join("\x1f");
+      const prev = rows[rows.length - 1];
+      if (prev && key === lastKey && Math.abs(prev.occurred_at - row.occurred_at) <= 60) {
+        prev.occurrences++;
+        continue;
+      }
+      rows.push(row);
+      lastKey = key;
+      if (rows.length >= limit) break;
+    }
+    return rows;
+  }
+
+  async submitFeedback(feedback: ValidFeedback): Promise<void> {
+    const install = this.installs.get(feedback.install_id);
+    this.feedbackItems.push({
+      id: this.feedbackItems.length + 1,
+      install_id: feedback.install_id,
+      install_short: feedback.install_id.slice(0, 8),
+      category: feedback.category,
+      message: feedback.message,
+      app_version: install?.app_version ?? null,
+      os: install?.os ?? null,
+      created_at: feedback.created_at,
+      reply_count: 0,
+      last_reply_at: null,
+    });
+  }
+
+  async feedback(limit: number): Promise<FeedbackItem[]> {
+    const replies = new Map<number, { count: number; last: number }>();
+    for (const reply of this.replyItems) {
+      const row = replies.get(reply.feedback_id) ?? { count: 0, last: 0 };
+      row.count++;
+      row.last = Math.max(row.last, reply.created_at);
+      replies.set(reply.feedback_id, row);
+    }
+    return [...this.feedbackItems]
+      .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+      .slice(0, limit)
+      .map(({ install_id: _installId, ...item }) => {
+        const row = replies.get(item.id);
+        return { ...item, reply_count: row?.count ?? 0, last_reply_at: row?.last ?? null };
+      });
+  }
+
+  async addFeedbackReply(feedbackId: number, message: string, now: number): Promise<ReplyItem | null> {
+    const feedback = this.feedbackItems.find((f) => f.id === feedbackId);
+    if (!feedback) return null;
+    this.replySeq++;
+    this.replyItems.push({
+      id: this.replySeq,
+      feedback_id: feedbackId,
+      install_id: feedback.install_id,
+      message,
+      created_at: now,
+    });
+    return { id: this.replySeq, feedback_id: feedbackId, message, created_at: now };
+  }
+
+  async repliesForInstall(installId: string): Promise<ReplyItem[]> {
+    return this.replyItems
+      .filter((r) => r.install_id === installId)
+      .sort((a, b) => b.created_at - a.created_at || b.id - a.id)
+      .slice(0, MAX_REPLIES)
+      .map(({ install_id: _installId, ...item }) => item);
   }
 
   async installations(limit: number, offset: number): Promise<{ rows: InstallationRow[]; total: number }> {
@@ -375,13 +525,28 @@ export class MemoryStore implements Store {
     const hourAgo = now - 3600;
     const lastHour = this.events.filter((e) => e.occurred_at >= hourAgo);
     const errors = lastHour.filter((e) => e.type === "app_error" || e.type === "recording_failed").length;
+    const rate = lastHour.length ? errors / lastHour.length : null;
+    const status: HealthDiag["status"] = lastHour.length === 0
+      ? "idle"
+      : (errors >= 5 && rate !== null && rate >= 0.2) ? "client_errors" : "healthy";
+    const status_reason = status === "idle"
+      ? "No events in the last hour"
+      : status === "client_errors"
+        ? `${Math.round((rate ?? 0) * 100)}% of ${lastHour.length} events were client errors in the last hour`
+        : "Ingestion is receiving events without an elevated client error rate";
+    const machineCounts = new Map<string, number>();
+    for (const key of this.machineKeys.values()) machineCounts.set(key, (machineCounts.get(key) ?? 0) + 1);
+    const duplicateInstalls = [...machineCounts.values()].reduce((sum, n) => sum + Math.max(0, n - 1), 0);
     return {
       generated_at: now,
+      status,
+      status_reason,
       events_total: this.events.length,
       events_last_hour: lastHour.length,
       errors_last_hour: errors,
-      error_rate_last_hour: lastHour.length ? errors / lastHour.length : null,
+      error_rate_last_hour: rate,
       installs_active_1h: [...this.installs.values()].filter((i) => i.last_seen_at >= hourAgo).length,
+      duplicate_installs: duplicateInstalls,
       oldest_event_at: this.events.length ? Math.min(...this.events.map((e) => e.occurred_at)) : null,
       newest_event_at: this.events.length ? Math.max(...this.events.map((e) => e.occurred_at)) : null,
     };
@@ -403,6 +568,18 @@ export class MemoryStore implements Store {
         rateDeleted++;
       }
     }
-    return { eventsDeleted: before - this.events.length, rateDeleted };
+    const repliesBefore = this.replyItems.length;
+    this.replyItems = this.replyItems.filter((r) => r.created_at >= eventOlderThan);
+    const repliesDeleted = repliesBefore - this.replyItems.length;
+    const feedbackBefore = this.feedbackItems.length;
+    this.feedbackItems = this.feedbackItems.filter((f) => f.created_at >= eventOlderThan);
+    const remainingFeedbackIds = new Set(this.feedbackItems.map((f) => f.id));
+    this.replyItems = this.replyItems.filter((r) => remainingFeedbackIds.has(r.feedback_id));
+    return {
+      eventsDeleted: before - this.events.length,
+      rateDeleted,
+      feedbackDeleted: feedbackBefore - this.feedbackItems.length,
+      repliesDeleted,
+    };
   }
 }

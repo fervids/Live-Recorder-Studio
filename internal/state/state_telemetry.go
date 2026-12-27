@@ -36,24 +36,47 @@ func (s *State) telemetryClient() *telemetry.Client {
 	return s.telemClient
 }
 
+// SetTelemetryDisabledByBuild locks telemetry off for test builds. Called from
+// main before State.Start so a testing install never reaches the production
+// collector, even with telemetry_enabled on by default.
+func (s *State) SetTelemetryDisabledByBuild(on bool) {
+	s.mu.Lock()
+	s.telemetryDisabledByBuild = on
+	client := s.telemClient
+	if on {
+		s.telemClient = nil
+	}
+	s.mu.Unlock()
+	if on && client != nil {
+		go client.Erase()
+	}
+}
+
+func (s *State) telemetryBlocked() bool {
+	s.mu.Lock()
+	blocked := s.telemetryDisabledByBuild
+	s.mu.Unlock()
+	return blocked || telemetry.EnvDisabled()
+}
+
 // RefreshTelemetry mirrors refresh_telemetry (called after settings saves).
 func (s *State) RefreshTelemetry() {
 	enabled := s.SettingBool("telemetry_enabled", true)
 	endpoint := s.SettingString("telemetry_endpoint")
 	client := s.telemetryClient()
-	if client == nil {
-		if enabled {
-			client = s.makeTelemetryClient()
-			s.mu.Lock()
-			s.telemClient = client
-			s.mu.Unlock()
-			client.Start()
-			client.AppStarted()
+	if s.telemetryBlocked() || !enabled {
+		if client != nil {
+			go client.Erase()
 		}
 		return
 	}
-	if !enabled {
-		go client.Erase()
+	if client == nil {
+		client = s.makeTelemetryClient()
+		s.mu.Lock()
+		s.telemClient = client
+		s.mu.Unlock()
+		client.Start()
+		client.AppStarted()
 		return
 	}
 	client.SetEndpoint(endpoint)
@@ -61,10 +84,11 @@ func (s *State) RefreshTelemetry() {
 
 func (s *State) startTelemetry() {
 	defer func() { _ = recover() }()
-	// While telemetry is off, don't even create the client — no install ID
-	// is persisted and nothing probes the system or the network.
-	// RefreshTelemetry creates it if the user turns it back on.
-	if !s.SettingBool("telemetry_enabled", true) {
+	// While telemetry is off or this is a test build, don't even create the
+	// client — no install ID is persisted and nothing probes the system or
+	// the network. RefreshTelemetry creates it if the user turns it back on
+	// in a release build.
+	if s.telemetryBlocked() || !s.SettingBool("telemetry_enabled", true) {
 		return
 	}
 	s.mu.Lock()
@@ -110,6 +134,7 @@ func (s *State) shutdownTelemetry() {
 // TelemetryPublic mirrors telemetry_public.
 func (s *State) TelemetryPublic() map[string]any {
 	enabledSetting := s.SettingBool("telemetry_enabled", true)
+	blocked := s.telemetryBlocked()
 	client := s.telemetryClient()
 	if client == nil {
 		endpoint := s.SettingString("telemetry_endpoint")
@@ -117,17 +142,19 @@ func (s *State) TelemetryPublic() map[string]any {
 			endpoint = telemetry.DefaultEndpoint
 		}
 		return map[string]any{
-			"enabled_setting": enabledSetting,
-			"install_id":      "",
-			"queued":          0,
-			"endpoint":        endpoint,
+			"enabled_setting":    enabledSetting,
+			"disabled_by_build":  blocked,
+			"install_id":         "",
+			"queued":             0,
+			"endpoint":           endpoint,
 		}
 	}
 	return map[string]any{
-		"enabled_setting": enabledSetting,
-		"install_id":      client.InstallID(),
-		"queued":          client.Queued(),
-		"endpoint":        client.Endpoint(),
+		"enabled_setting":   enabledSetting,
+		"disabled_by_build": blocked,
+		"install_id":        client.InstallID(),
+		"queued":            client.Queued(),
+		"endpoint":          client.Endpoint(),
 	}
 }
 

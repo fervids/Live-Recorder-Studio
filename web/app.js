@@ -12,6 +12,16 @@ const state = {
   logs: [],
   jobs: {},
   update: null,
+  telemetry: null,
+  testBuild: false,
+  feedbackBusy: false,
+  feedbackCategory: "bug",
+  feedbackSent: false,
+  feedbackReplies: [],
+  feedbackNewIds: new Set(),
+  feedbackRepliesBusy: false,
+  feedbackNotifiedMax: 0,
+  feedbackPollSeeded: false,
   page: "studio",
   hero: null,
   heroToken: 0,
@@ -147,6 +157,20 @@ const fmtHours = (s) => {
   if (s < 3600) return `${(s / 60).toFixed(1)}m`;
   return `${(s / 3600).toFixed(1)}h`;
 };
+const fmtRelative = (ts) => {
+  const sec = Math.floor(Date.now() / 1000) - Math.floor(Number(ts) || 0);
+  if (!Number.isFinite(sec) || Number(ts) <= 0) return "—";
+  if (sec < 60) return "just now";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr}h ago`;
+  const days = Math.floor(hr / 24);
+  if (days < 30) return `${days}d ago`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `${months}mo ago`;
+  return `${Math.floor(months / 12)}y ago`;
+};
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const initial = (name) => (name || "?").replace(/^@/, "").slice(0, 1).toUpperCase();
 // The server keys accounts by lowercase username; keep grid bookkeeping in
@@ -233,6 +257,7 @@ function applyCookieWarning() {
   if (!banner) return;
   const needed = cookieWarningNeeded() && !cookieWarningDismissed;
   banner.hidden = !needed;
+  syncStarBanner();
   const title = $("#cookieBannerTitle");
   if (title) {
     title.textContent = !state.cookieProfiles || !state.cookieProfiles.length
@@ -254,6 +279,7 @@ function closeCookieGate() {
   if (!modal) return;
   modal.classList.remove("open");
   modal.setAttribute("aria-hidden", "true");
+  syncStarBanner();
 }
 
 async function ackCookieGateServer() {
@@ -332,6 +358,7 @@ function closeCookieHelper() {
   if (!modal) return;
   modal.classList.remove("open");
   modal.setAttribute("aria-hidden", "true");
+  syncStarBanner();
 }
 
 function ackCookieGateForHelper() {
@@ -459,6 +486,7 @@ function applyUpdateStatus(update) {
     updateCheckRequested = false;
   }
   renderUpdateBanner();
+  syncStarBanner();
   maybeStageAvailableUpdate();
 }
 
@@ -719,11 +747,61 @@ const TEST_BUILD_TITLE = "TEST BUILD — TikTok Live Recorder — Studio";
 const RELEASE_TITLE = "TikTok Live Recorder — Studio";
 
 function applyTestBuild(isTest) {
+  state.testBuild = !!isTest;
   const tag = $("#testBuildTag");
   if (tag) tag.hidden = !isTest;
   const banner = $("#testBuildBanner");
   if (banner) banner.hidden = !isTest;
   document.title = isTest ? TEST_BUILD_TITLE : RELEASE_TITLE;
+  syncStarBanner();
+}
+
+/* ------------------------------------------------------------- star banner */
+// A quiet, one-time ask after the app has been used for a while. The dismissal
+// and first-launch timestamp live in localStorage, which WebView2 keeps between
+// runs. Test builds never show it.
+const STAR_KEY_DISMISSED = "tk.star_dismissed";
+const STAR_KEY_FIRST_SEEN = "tk.star_first_seen";
+const STAR_AGE_MS = 10 * 60 * 1000;
+const STAR_SESSION_MS = 45 * 1000;
+const starSessionStart = Date.now();
+let starReady = false;
+
+function lsGet(key) {
+  try { return localStorage.getItem(key); } catch (_) { return null; }
+}
+function lsSet(key, value) {
+  try { localStorage.setItem(key, value); } catch (_) {}
+}
+
+function starBannerEligible() {
+  if (state.testBuild || $("#testBuildTag")?.hidden === false) return false;
+  if (lsGet(STAR_KEY_DISMISSED) === "1") return false;
+  let first = Number(lsGet(STAR_KEY_FIRST_SEEN));
+  if (!first || !Number.isFinite(first) || first > Date.now()) {
+    first = Date.now();
+    lsSet(STAR_KEY_FIRST_SEEN, String(first));
+    return false;
+  }
+  return Date.now() - first >= STAR_AGE_MS
+    && Date.now() - starSessionStart >= STAR_SESSION_MS;
+}
+
+function syncStarBanner() {
+  const banner = $("#starBanner");
+  if (!banner || !starReady) return;
+  // Never stack on top of the update, cookie or test build notices.
+  const quiet = ["#testBuildBanner", "#updateBanner", "#cookieBanner"]
+    .every((sel) => $(sel)?.hidden !== false);
+  const gateOpen = $("#cookieGate")?.classList.contains("open")
+    || $("#cookieHelper")?.classList.contains("open");
+  banner.hidden = !(starBannerEligible() && quiet && !gateOpen);
+}
+
+function dismissStarBanner() {
+  lsSet(STAR_KEY_DISMISSED, "1");
+  const banner = $("#starBanner");
+  if (banner) banner.hidden = true;
 }
 
 let audioCtx = null;
@@ -787,6 +865,7 @@ const PAGE_META = {
   stats: ["Stats", "Viewer trends and recorded time"],
   activity: ["Activity", "Live event log for checks, recordings and errors"],
   settings: ["Settings", "Recording, automation and network"],
+  feedback: ["Feedback", "Send a note to the maintainer"],
 };
 
 // The fullscreen Multiview shell belongs to the Studio page only. Leaving it
@@ -799,6 +878,10 @@ function go(page) {
   if (state.page === "settings" && page !== "settings"
       && $("#settingsDirty")?.textContent
       && !confirm("Settings have unsaved changes. Leave without saving?")) return;
+  if (state.page === "feedback" && page !== "feedback") {
+    state.feedbackNewIds.clear();
+    state.feedbackNotifiedMax = feedbackLastSeen();
+  }
   state.page = page;
   $$(".nav-item").forEach((b) => {
     const active = b.dataset.page === page;
@@ -817,6 +900,12 @@ function go(page) {
   if (page === "cookies") { resetCookieForm(); loadCookieProfiles(); }
   if (page === "stats") { renderStats(); loadRequestStats(); }
   if (page === "activity") renderLogs();
+  if (page === "feedback") {
+    renderFeedbackState();
+    setFeedbackNavBadge(false);
+    refreshTelemetryStatus();
+    loadFeedbackReplies();
+  }
   if (page !== "studio") {
     // Stop burning bandwidth while the studio is not visible: tear the hero
     // stream down fully and remember it so it can reconnect on return.
@@ -4539,6 +4628,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     });
     if (token !== saveSettingsSeq) return;
     state.settings = res.settings;
+    refreshTelemetryStatus();
     document.body.dataset.theme = state.settings.theme || "dark";
     fillSettings();  // show canonical (clamped) server-accepted values
     renderAccounts();
@@ -4770,6 +4860,233 @@ function handleEvent(msg) {
   }
 }
 
+/* --------------------------------------------------------------- feedback */
+const FEEDBACK_MIN_CHARS = 10;
+const FEEDBACK_MAX_CHARS = 1000;
+
+function feedbackEnabled() {
+  const t = state.telemetry || {};
+  const settingOff = state.settings && state.settings.telemetry_enabled === false;
+  return !t.disabled_by_build && t.enabled_setting !== false
+    && !settingOff && !!t.install_id;
+}
+
+function setFeedbackCategory(cat) {
+  if (!["bug", "idea", "question", "other"].includes(cat)) cat = "other";
+  state.feedbackCategory = cat;
+  const hidden = $("#feedbackCategory");
+  if (hidden) hidden.value = cat;
+  $$("#feedbackCategoryGrid .feedback-cat").forEach((el) => {
+    const on = el.dataset.category === cat;
+    el.classList.toggle("selected", on);
+    const radio = $("input", el);
+    if (radio) radio.checked = on;
+  });
+}
+
+function updateFeedbackCounter() {
+  const msg = $("#feedbackMessage");
+  const counter = $("#feedbackCounter");
+  if (!msg || !counter) return;
+  const n = msg.value.length;
+  counter.textContent = `${n} / ${FEEDBACK_MAX_CHARS}`;
+  counter.classList.toggle("near", n >= FEEDBACK_MAX_CHARS - 100);
+}
+
+function setFeedbackError(msg) {
+  const box = $("#feedbackResult");
+  const text = $("#feedbackResultText");
+  const field = $("#feedbackMessage");
+  if (!box || !text) return;
+  text.textContent = msg || "";
+  box.hidden = !msg;
+  if (field) field.classList.toggle("invalid", !!msg);
+}
+
+function renderFeedbackState() {
+  const disabled = $("#feedbackDisabled");
+  const formWrap = $("#feedbackFormWrap");
+  const success = $("#feedbackSuccess");
+  const aside = $("#feedbackAside");
+  const pill = $("#feedbackStatusPill");
+  if (!disabled || !formWrap) return;
+  const t = state.telemetry || {};
+  const enabled = feedbackEnabled();
+  const isTest = !!state.testBuild || !!t.disabled_by_build;
+  if (!enabled) state.feedbackSent = false;
+  disabled.hidden = enabled;
+  formWrap.hidden = !enabled || state.feedbackSent;
+  if (success) success.hidden = !enabled || !state.feedbackSent;
+  if (aside) aside.hidden = !enabled;
+  if (pill) {
+    pill.classList.toggle("is-on", enabled);
+    pill.classList.toggle("is-off", !enabled);
+    $("span", pill).textContent = enabled ? "Anonymous telemetry on"
+      : isTest ? "Telemetry off in test builds" : "Telemetry off";
+  }
+  if (!enabled) {
+    const title = $("#feedbackDisabledTitle");
+    const text = $("#feedbackDisabledText");
+    const settingsBtn = $("#feedbackOpenSettings");
+    if (title) title.textContent = isTest ? "Feedback is off in test builds" : "Feedback needs telemetry";
+    if (text) text.textContent = isTest
+      ? "Test builds never send telemetry, so this form can't send anything. Use GitHub Issues instead."
+      : "Anonymous telemetry is turned off, so this form can't send anything. Turn it on in Settings, or use GitHub Issues instead.";
+    if (settingsBtn) settingsBtn.hidden = isTest;
+  }
+  renderFeedbackReplies();
+}
+
+const FEEDBACK_LAST_REPLY_KEY = "tk.feedback_last_reply_id";
+function feedbackLastSeen() {
+  try { return Number(localStorage.getItem(FEEDBACK_LAST_REPLY_KEY)) || 0; } catch (_) { return 0; }
+}
+function setFeedbackLastSeen(id) {
+  try { localStorage.setItem(FEEDBACK_LAST_REPLY_KEY, String(id)); } catch (_) {}
+}
+function setFeedbackNavBadge(show) {
+  const badge = $("#navFeedback");
+  if (badge) badge.hidden = !show;
+}
+
+function renderFeedbackReplies() {
+  const card = $("#feedbackRepliesCard");
+  const body = $("#feedbackRepliesBody");
+  if (!card || !body) return;
+  const enabled = feedbackEnabled();
+  card.hidden = !enabled;
+  if (!enabled) {
+    setFeedbackNavBadge(false);
+    return;
+  }
+  const replies = state.feedbackReplies || [];
+  if (!replies.length) {
+    body.innerHTML = '<p class="feedback-replies-empty">Replies to your feedback will appear here.</p>';
+    return;
+  }
+  body.innerHTML = replies.map((r) => {
+    const isNew = state.feedbackNewIds.has(r.id);
+    return `<div class="feedback-reply${isNew ? " is-new" : ""}">`
+      + `<div class="feedback-reply-head">${isNew ? '<span class="feedback-reply-new">New</span>' : ""}`
+      + `<span class="feedback-reply-time">${esc(fmtRelative(r.created_at))}</span></div>`
+      + `<p class="feedback-reply-msg">${esc(r.message)}</p></div>`;
+  }).join("");
+}
+
+async function loadFeedbackReplies() {
+  if (state.feedbackRepliesBusy || !feedbackEnabled()) return;
+  state.feedbackRepliesBusy = true;
+  try {
+    const data = await api("/api/feedback/replies");
+    const list = Array.isArray(data?.replies) ? data.replies : [];
+    const replies = list
+      .filter((r) => r && Number(r.id) > 0 && typeof r.message === "string" && r.message.trim())
+      .map((r) => ({
+        id: Number(r.id),
+        feedback_id: Number(r.feedback_id) || 0,
+        message: String(r.message).trim(),
+        created_at: Number(r.created_at) || 0,
+      }))
+      .sort((a, b) => b.id - a.id)
+      .slice(0, 25);
+    // First poll on an install that already has replies: accept them silently
+    // instead of announcing old answers as new.
+    if (!state.feedbackPollSeeded) {
+      state.feedbackPollSeeded = true;
+      const top = replies.length ? replies[0].id : 0;
+      if (!feedbackLastSeen() && top > 0) {
+        setFeedbackLastSeen(top);
+        state.feedbackNotifiedMax = top;
+      }
+    }
+    const seen = feedbackLastSeen();
+    const newlyArrived = replies.filter((r) => r.id > seen);
+    newlyArrived.forEach((r) => state.feedbackNewIds.add(r.id));
+    const onFeedback = state.page === "feedback";
+    const brandNew = newlyArrived.some((r) => r.id > state.feedbackNotifiedMax);
+    state.feedbackReplies = replies;
+    if (onFeedback) {
+      renderFeedbackReplies();
+      setFeedbackNavBadge(false);
+      const top = replies.length ? replies[0].id : 0;
+      if (top > seen) setFeedbackLastSeen(top);
+      state.feedbackNotifiedMax = top;
+    } else if (brandNew) {
+      setFeedbackNavBadge(true);
+      state.feedbackNotifiedMax = Math.max(state.feedbackNotifiedMax, ...newlyArrived.map((r) => r.id));
+      toast("You got a reply to your feedback", "info");
+    }
+  } catch (_) {}
+  finally {
+    state.feedbackRepliesBusy = false;
+  }
+}
+
+async function refreshTelemetryStatus() {
+  try {
+    const t = await api("/api/telemetry/status");
+    state.telemetry = t || {};
+    const el = $("#telemetryStatus");
+    if (el) {
+      if (t.disabled_by_build) el.textContent = "Off in test builds.";
+      else if (t.install_id) el.textContent = `Installation ID ${t.install_id.slice(0, 8)}… · ${t.queued || 0} queued`;
+      else el.textContent = "Turned off.";
+    }
+    renderFeedbackState();
+  } catch (_) {}
+}
+
+async function submitFeedback() {
+  if (state.feedbackBusy) return;
+  const msgEl = $("#feedbackMessage");
+  const btn = $("#feedbackSubmit");
+  const label = $(".feedback-submit-label", btn);
+  const message = (msgEl.value || "").trim();
+  if (!message) {
+    setFeedbackError("Write a message first.");
+    msgEl.focus();
+    return;
+  }
+  if (message.length < FEEDBACK_MIN_CHARS) {
+    setFeedbackError(`Please write at least ${FEEDBACK_MIN_CHARS} characters.`);
+    msgEl.focus();
+    return;
+  }
+  state.feedbackBusy = true;
+  btn.disabled = true;
+  if (label) label.textContent = "Sending…";
+  setFeedbackError("");
+  try {
+    await api("/api/feedback", {
+      method: "POST",
+      body: JSON.stringify({ category: $("#feedbackCategory").value, message }),
+    });
+    msgEl.value = "";
+    updateFeedbackCounter();
+    state.feedbackSent = true;
+    renderFeedbackState();
+    toast("Feedback sent. Thanks!", "success");
+  } catch (e) {
+    setFeedbackError(`${e.message || "Could not send feedback."} Try again, or use GitHub Issues.`);
+    if (e.data?.error === "Feedback needs telemetry enabled.") await refreshTelemetryStatus();
+  } finally {
+    state.feedbackBusy = false;
+    btn.disabled = false;
+    if (label) label.textContent = "Send feedback";
+  }
+}
+
+function resetFeedbackForm() {
+  const msg = $("#feedbackMessage");
+  if (msg) msg.value = "";
+  state.feedbackSent = false;
+  setFeedbackCategory("bug");
+  updateFeedbackCounter();
+  setFeedbackError("");
+  renderFeedbackState();
+  msg?.focus();
+}
+
 /* --------------------------------------------------------------- bootstrap */
 async function bootstrap() {
   try {
@@ -4780,13 +5097,18 @@ async function bootstrap() {
     state.recordings = data.recordings || [];
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
+    state.telemetry = data.telemetry || null;
     $("#version").textContent = data.version || "7.9.11";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.discord = data.discord || {};
-    if (data.telemetry && data.telemetry.install_id) {
+    if (data.telemetry) {
       const el = $("#telemetryStatus");
-      if (el) el.textContent = `Installation ID ${data.telemetry.install_id.slice(0, 8)}… · ${data.telemetry.queued || 0} queued`;
+      if (el) {
+        if (data.telemetry.disabled_by_build) el.textContent = "Off in test builds.";
+        else if (data.telemetry.install_id) el.textContent = `Installation ID ${data.telemetry.install_id.slice(0, 8)}… · ${data.telemetry.queued || 0} queued`;
+        else el.textContent = "Turned off.";
+      }
     }
     fillSettings();
     renderAll();
@@ -4796,6 +5118,10 @@ async function bootstrap() {
     // should not be warned again on every launch.
     cookieWarningDismissed = !!state.settings.cookie_gate_ack;
     applyCookieWarning();
+    renderFeedbackState();
+    starReady = true;
+    syncStarBanner();
+    setInterval(syncStarBanner, 60 * 1000);
     setView(state.view);
     // After an update restarts into a new version, welcome the user with the
     // release notes once (the server consumes the flag on bootstrap).
@@ -4806,6 +5132,8 @@ async function bootstrap() {
     }
     connectSSE();
     startUiHeartbeat();
+    loadFeedbackReplies();
+    setInterval(loadFeedbackReplies, 2 * 60 * 1000);
     setInterval(refreshLastChecked, 10000);
     maybeShowCookieGate();
     const firstLive = state.accounts.find((a) => a.live);
@@ -5493,6 +5821,24 @@ $("#updateDismissBtn").addEventListener("click", () => {
   updateDismissedVersion = state.update?.latest || "";
   updateDismissed = true;
   $("#updateBanner").hidden = true;
+  syncStarBanner();
+});
+$("#starBannerDismiss").addEventListener("click", dismissStarBanner);
+$("#starBanner .btn-star").addEventListener("click", dismissStarBanner);
+$$('#feedbackCategoryGrid input[type="radio"]').forEach((r) => {
+  r.addEventListener("change", () => setFeedbackCategory(r.value));
+});
+setFeedbackCategory(state.feedbackCategory);
+updateFeedbackCounter();
+$("#feedbackMessage").addEventListener("input", () => {
+  updateFeedbackCounter();
+  if (!$("#feedbackResult").hidden) setFeedbackError("");
+});
+$("#feedbackSubmit").addEventListener("click", submitFeedback);
+$("#feedbackAnother").addEventListener("click", resetFeedbackForm);
+$("#feedbackOpenSettings").addEventListener("click", () => go("settings"));
+$("#feedbackMessage").addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") submitFeedback();
 });
 $("#cookieBannerSetup").addEventListener("click", openCookieHelper);
 $("#cookieBannerLater").addEventListener("click", () => {
@@ -5550,10 +5896,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     document.activeElement?.blur();
   }
-  if (e.altKey && e.key >= "1" && e.key <= "7") {
+  if (e.altKey && e.key >= "1" && e.key <= "8") {
     if ($("#cookieGate")?.classList.contains("open") || $("#cookieHelper")?.classList.contains("open")) return;
     // Keep in sync with the nav order in index.html (Alt+3 = Cookies).
-    const pages = ["studio", "accounts", "cookies", "recordings", "stats", "activity", "settings"];
+    const pages = ["studio", "accounts", "cookies", "recordings", "stats", "activity", "settings", "feedback"];
     go(pages[Number(e.key) - 1]);
   }
 });

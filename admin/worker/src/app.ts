@@ -1,11 +1,14 @@
 // Live Recorder Studio telemetry Worker.
 //
 // Public:    POST /api/telemetry            (desktop clients, rate limited)
+//            POST /api/telemetry/feedback   (redacted user feedback)
+//            GET  /api/telemetry/replies    (answers for one install id)
 //            POST /api/telemetry/forget     (installation erasure request)
 //            GET  /api/health
 // Admin:     POST /api/admin/login|logout   (ADMIN_TOKEN secret -> HMAC cookie)
+//            POST /api/admin/feedback/:id/reply (answer one feedback item)
 //            GET  /api/admin/{me,overview,versions,activity,recording,
-//                              errors,feed,installations,health}
+//                              errors,feed,feedback,installations,health}
 
 import {
   ADMIN_HEADER,
@@ -31,10 +34,13 @@ import {
 } from "./ratelimit";
 import { D1Store } from "./store";
 import type { Env, Store, ValidEvent } from "./types";
-import { MAX_BATCH_EVENTS, MAX_BODY_BYTES, isUuid, validateEvent } from "./validate";
+import { MAX_BATCH_EVENTS, MAX_BODY_BYTES, isUuid, validateEvent, validateFeedback, validateReplyBody } from "./validate";
 
 export const EVENT_RETENTION_S = 90 * 86400;
 const DAY_S = 86400;
+const FEEDBACK_WINDOW_S = 3600;
+const FEEDBACK_LIMIT_PER_INSTALL = 5;
+const FEEDBACK_LIMIT_PER_IP = 20;
 
 export interface HandlerDeps {
   store?: Store;
@@ -110,6 +116,11 @@ async function handleTelemetry(
   nowS: number,
   headers: Record<string, string>,
 ): Promise<Response> {
+  // Last line of defense: a test build that somehow bypasses the client-side
+  // block is discarded here before touching D1 or rate-limit counters.
+  if (request.headers.get("X-TLR-Test-Build") === "1") {
+    return jsonResponse({ ok: true, accepted: 0, dropped_test_build: true }, 200, headers);
+  }
   const contentType = request.headers.get("Content-Type") ?? "";
   if (contentType && !contentType.toLowerCase().includes("application/json")) {
     return errorResponse("Content-Type must be application/json", 400);
@@ -166,12 +177,79 @@ async function handleTelemetry(
     event.ip_country = seenCountry;
   }
 
-  const accepted = await store.ingest(valid);
+  const result = await store.ingest(valid);
   return jsonResponse(
-    { ok: true, accepted, rejected_count: rejected.length, rejected: rejected.slice(0, 20) },
+    {
+      ok: true,
+      accepted: result.accepted,
+      duplicates_dropped: result.duplicates,
+      installs_merged: result.installs_merged,
+      rejected_count: rejected.length,
+      rejected: rejected.slice(0, 20),
+    },
     200,
     headers,
   );
+}
+
+async function handleFeedback(
+  request: Request,
+  env: Env,
+  store: Store,
+  nowS: number,
+  headers: Record<string, string>,
+): Promise<Response> {
+  // Same test-build defense as /api/telemetry: drop before rate counters or D1.
+  if (request.headers.get("X-TLR-Test-Build") === "1") {
+    return jsonResponse({ ok: true, dropped_test_build: true }, 200, headers);
+  }
+  const contentType = request.headers.get("Content-Type") ?? "";
+  if (contentType && !contentType.toLowerCase().includes("application/json")) {
+    return errorResponse("Content-Type must be application/json", 400);
+  }
+  const body = await readJsonBody(request);
+  if ("error" in body) return body.error;
+  const result = validateFeedback(body.value, nowS);
+  if (!result.ok) return errorResponse(result.error, 400);
+
+  // Feedback gets its own tighter buckets so a flood cannot fill the telemetry
+  // IP bucket or write unlimited rows. Raw IPs are never stored, only hashes.
+  const start = windowStart(nowS, FEEDBACK_WINDOW_S);
+  const retryAfter = String(retryAfterSeconds(nowS, start, FEEDBACK_WINDOW_S));
+  const installCount = await store.rateHit(`fb:${result.feedback.install_id}`, start, 1);
+  if (installCount > FEEDBACK_LIMIT_PER_INSTALL) {
+    return errorResponse("rate limit exceeded for this installation", 429, { "Retry-After": retryAfter });
+  }
+  const hashed = await hashKey(clientIp(request), pepper(env));
+  const ipCount = await store.rateHit(`fbip:${hashed}`, start, 1);
+  if (ipCount > FEEDBACK_LIMIT_PER_IP) {
+    return errorResponse("rate limit exceeded", 429, { "Retry-After": retryAfter });
+  }
+  const ipLimited = await checkIpRate(request, env, store, nowS, 1);
+  if (ipLimited) return ipLimited;
+
+  await store.submitFeedback(result.feedback);
+  return jsonResponse({ ok: true }, 200, headers);
+}
+
+async function handleReplies(
+  request: Request,
+  env: Env,
+  store: Store | null,
+  nowS: number,
+  headers: Record<string, string>,
+): Promise<Response> {
+  // Test builds have no install id and must not consume rate counters.
+  if (request.headers.get("X-TLR-Test-Build") === "1") {
+    return jsonResponse({ replies: [] }, 200, headers);
+  }
+  const installId = new URL(request.url).searchParams.get("install_id");
+  if (!isUuid(installId)) return errorResponse("install_id must be a UUID", 400);
+  if (!store) return errorResponse("database not configured", 503);
+  const ipLimited = await checkIpRate(request, env, store, nowS, 1);
+  if (ipLimited) return ipLimited;
+  // The random install UUID is the only capability needed to read replies.
+  return jsonResponse({ replies: await store.repliesForInstall(installId.toLowerCase()) }, 200, headers);
 }
 
 async function handleForget(
@@ -243,6 +321,15 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
       return await handleTelemetry(request, env, store, nowS, cors);
     }
 
+    if (request.method === "POST" && path === "/api/telemetry/feedback") {
+      if (!store) return errorResponse("database not configured", 503);
+      return await handleFeedback(request, env, store, nowS, cors);
+    }
+
+    if (request.method === "GET" && path === "/api/telemetry/replies") {
+      return await handleReplies(request, env, store, nowS, cors);
+    }
+
     if (request.method === "POST" && path === "/api/telemetry/forget") {
       if (!store) return errorResponse("database not configured", 503);
       return await handleForget(request, env, store, nowS, cors);
@@ -268,6 +355,34 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
       }
       const session = await signSession(env.ADMIN_TOKEN, nowS);
       return jsonResponse({ ok: true }, 200, { ...cors, "Set-Cookie": sessionCookieHeader(session) });
+    }
+
+    if (request.method === "POST" && path === "/api/admin/dedupe") {
+      const auth = await requireAdmin(request, env, nowS);
+      if ("response" in auth) return auth.response;
+      if (!store) return errorResponse("database not configured", 503);
+      if (auth.via === "cookie" && request.headers.get(ADMIN_HEADER) !== "1") {
+        return errorResponse("missing admin request header", 403);
+      }
+      return jsonResponse(await store.dedupeInstalls(), 200, cors);
+    }
+
+    if (request.method === "POST" && /^\/api\/admin\/feedback\/[0-9]+\/reply$/.test(path)) {
+      const auth = await requireAdmin(request, env, nowS);
+      if ("response" in auth) return auth.response;
+      if (!store) return errorResponse("database not configured", 503);
+      if (auth.via === "cookie" && request.headers.get(ADMIN_HEADER) !== "1") {
+        return errorResponse("missing admin request header", 403);
+      }
+      const feedbackId = Number(path.split("/")[4]);
+      const body = await readJsonBody(request);
+      if ("error" in body) return body.error;
+      const result = validateReplyBody(body.value);
+      if (!result.ok) return errorResponse(result.error, 400);
+      // install_id comes from the feedback row, never from the request body.
+      const reply = await store.addFeedbackReply(feedbackId, result.message, nowS);
+      if (!reply) return errorResponse("feedback not found", 404);
+      return jsonResponse({ ok: true, reply }, 200, cors);
     }
 
     if (request.method === "POST" && path === "/api/admin/logout") {
@@ -327,6 +442,8 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
         }
         case "/api/admin/feed":
           return jsonResponse({ feed: await store.feed(parseLimit(url, 50, 200)) }, 200, cors);
+        case "/api/admin/feedback":
+          return jsonResponse({ feedback: await store.feedback(parseLimit(url, 50, 100)) }, 200, cors);
         case "/api/admin/insights":
           return jsonResponse(await store.insights(nowS), 200, cors);
         case "/api/admin/installations": {
@@ -349,6 +466,9 @@ export async function handleRequest(request: Request, env: Env, deps: HandlerDep
   }
 }
 
-export async function pruneStore(store: Store, nowS: number): Promise<{ eventsDeleted: number; rateDeleted: number }> {
+export async function pruneStore(
+  store: Store,
+  nowS: number,
+): Promise<{ eventsDeleted: number; rateDeleted: number; feedbackDeleted: number; repliesDeleted: number }> {
   return store.prune(nowS - EVENT_RETENTION_S, nowS - 2 * 3600);
 }

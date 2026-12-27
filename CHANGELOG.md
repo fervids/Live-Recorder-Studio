@@ -1,5 +1,14 @@
 # Changelog
 
+## 8.3.0
+
+- Redesigned the admin telemetry dashboard from top to bottom. Clear KPIs, readable charts, grouped errors, fleet snapshots, filterable installations, and a user feedback panel.
+- Added in-app feedback with a reply channel. Pick a category and send a note from the Feedback page (Alt+8). You can answer from the admin dashboard and users see your reply in the app, with a notification when it arrives. No email or account is collected.
+- Stopped telemetry duplicates. Events now carry a server-side dedupe key, and reinstalls on the same machine merge into one installation. A "Clean duplicates now" button in the dashboard clears older rows.
+- Test builds never send telemetry, even with the setting on. The app blocks the client and the collector drops any batch tagged by a test build.
+- Improved the marketing page for search: canonical and social metadata, structured data for the app and FAQ, robots.txt and sitemap.xml.
+- Rewrote user-facing copy across the app, release notes, and telemetry dashboard so it reads plainly.
+
 ## 8.2.9
 
 - The app checks for updates at startup and every 15 minutes while it's running, so you don't need to restart to find out about a new release. When the app is idle it downloads the signed update in the background. Installing it then takes one restart.

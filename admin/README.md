@@ -36,7 +36,34 @@ short-lived counter rows, pruned after two hours. The stored last-seen IP
 lives only on the installation row (never on events) and is erased with
 that row by `POST /api/telemetry/forget`.
 
-Telemetry is on by default on the client (fresh installs start enabled).
+Users can also send short feedback from the desktop app via
+`POST /api/telemetry/feedback`. Only `install_id`, `category` and `message` are
+accepted: control characters are stripped, and URLs, email addresses and 32+
+character token-like runs are replaced with `[redacted]` before storage.
+`app_version` and `os` are copied server-side from the installation row, so the
+client cannot add metadata. Feedback is rate limited (5 per install/hour, 20 per
+IP hash/hour), ignored on test builds, and deleted with the installation by
+`POST /api/telemetry/forget`. The admin read endpoint returns only the 8-char
+install prefix, never the full install ID.
+
+The maintainer can answer feedback in-app through
+`POST /api/admin/feedback/:id/reply`. Replies are stored against the feedback
+row's `install_id` (copied server-side, never from the request), with no email
+address or account identity involved. The submitting install reads its answers
+with `GET /api/telemetry/replies?install_id=<uuid>`; the random install UUID is
+the only capability needed, so one install cannot read another's replies.
+Admin replies are trimmed, stripped of control characters and limited to 1000
+chars, and may include URLs. Test builds receive `{ replies: [] }` and consume
+no rate-limit counters. Replies are erased by `POST /api/telemetry/forget` and
+pruned with feedback after 90 days.
+
+Test builds never send telemetry. The desktop client checks `TLR_TEST_BUILD`
+and the `test_build` marker beside the exe before creating a telemetry client
+or persisting an install id, and sends `X-TLR-Test-Build: 1` on any request.
+The Worker drops batches with that header before writing to D1 or consuming
+rate-limit counters.
+
+Telemetry is on by default on release builds (fresh installs start enabled).
 Users can turn it off via **Settings → Send anonymous telemetry**, with
 `TLR_TELEMETRY=0`, or by pointing `telemetry_endpoint`/`TLR_TELEMETRY_ENDPOINT`
 elsewhere. Opting out clears the local queue and calls
@@ -45,11 +72,12 @@ elsewhere. Opting out clears the local queue and calls
 ## Architecture
 
 ```
-Desktop app ──HTTPS POST /api/telemetry──▶ Worker ──▶ D1 (events, installations)
+Desktop app ──HTTPS POST /api/telemetry──▶ Worker ──▶ D1 (events, installations, feedback, feedback_replies)
  (uuid + offline queue + heartbeat)        │
+                                           ├─ GET /api/telemetry/replies (install UUID)
                                            ├─ GET /api/admin/* (auth required)
 Dashboard (Pages) ──cookie/Bearer──────────┘
-Daily cron ── prune events >90 days, stale rate-limit windows
+Daily cron ── prune events, feedback and replies >90 days, stale rate-limit windows
 ```
 
 Desktop defaults: heartbeat every 15 min, flush every 30 s or at 20 queued
@@ -58,7 +86,8 @@ timeouts, single daemon thread. Telemetry failures are swallowed — they can
 never block or slow a recording.
 
 Server limits (see `worker/src/ratelimit.ts`): 120 events/min per install,
-3000 events/hour per IP hash, 50-event batch max, 64 KB body max, login
+3000 events/hour per IP hash, 50-event batch max, 64 KB body max, feedback
+5 submissions/hour per install and 20/hour per IP hash, login
 10 attempts / 15 min per IP hash. Adjust only with evidence from
 `/api/admin/health`.
 
@@ -169,6 +198,8 @@ Public:
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/api/telemetry` | `{events:[…]}` (single event or bare array also accepted); 200 `{accepted, rejected}`; 429 when rate limited |
+| POST | `/api/telemetry/feedback` | `{install_id, category, message}` (`bug`/`idea`/`question`/`other`, 1..1000 chars); redacts URLs, emails and token-like runs; 200 `{ok: true}` or `{ok: true, dropped_test_build: true}`; 429 when rate limited |
+| GET | `/api/telemetry/replies?install_id=` | public, keyed only by the install UUID; 200 `{replies: [...]}` newest first (max 25); `{replies: []}` on test builds; 400 on bad UUID, 429 when rate limited |
 | POST | `/api/telemetry/forget` | `{install_id}` — erases that installation |
 | GET | `/api/health` | `{ok, time}` |
 
@@ -185,8 +216,36 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 | GET | `/api/admin/recording?range=…` — recording analytics |
 | GET | `/api/admin/errors?range=…` — grouped coarse error kinds with detail codes |
 | GET | `/api/admin/feed?limit=` — recent events (install shown as 8-char prefix) |
+| GET | `/api/admin/feedback?limit=` — recent redacted feedback (default 50, max 100; install shown as 8-char prefix, plus `reply_count` and `last_reply_at`) |
 | GET | `/api/admin/installations?limit=&offset=` — paginated installs incl. last public IP/country and the latest heartbeat snapshot (`snapshot`, `snapshot_at`) |
-| GET | `/api/admin/health` — ingestion + error-rate diagnostics |
+| GET | `/api/admin/health` — ingestion + error-rate diagnostics and duplicate-install count |
+| POST | `/api/admin/dedupe` — backfill dedupe keys, remove duplicate events, merge duplicate installations |
+| POST | `/api/admin/feedback/:id/reply` `{message}` — answer a feedback item (1..1000 chars, URLs kept); 200 `{ok: true, reply}`, 404 if feedback missing |
+
+## Duplicate prevention
+
+Migration `0005_dedupe.sql` adds two server-side fingerprints:
+
+- `events.dedupe_key` hashes the install, event type, 5-second time bucket and
+  payload identity. Retries or overlapping clients that generate a fresh
+  `event_id` for the same logical event are ignored by the unique index, and
+  `/api/telemetry` reports how many were dropped (`duplicates_dropped`).
+- `installations.machine_key` hashes the collector-seen public IP plus the
+  hardware snapshot. If a PC gets a new `install_id` (reinstall, cleared app
+  data, opt-out), its events are merged into the oldest installation for that
+  machine instead of creating a second row in the dashboard.
+
+Existing rows are cleaned up with "Clean duplicates now" on the dashboard,
+which calls `POST /api/admin/dedupe` (cookie auth also needs the
+`X-TLR-Admin: 1` header). Run `npm run db:migrate:remote` before deploying the
+new Worker.
+
+The header indicator reflects real ingestion health. `API healthy` means
+events are arriving without an elevated client error rate. `Elevated client
+errors` means at least 5 error events and 20% or more of the last hour's events
+were `app_error` or `recording_failed`. That is a client-side error signal, not
+an API outage; `API unreachable` is shown when the dashboard cannot reach the
+Worker.
 
 ## Security notes
 
@@ -197,7 +256,8 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 - Consider putting the dashboard behind Cloudflare Access in addition to the
   token login for defence in depth.
 - Free-tier guardrails: D1 queries are aggregate `COUNT/SUM/GROUP BY` over
-  indexed columns; events are pruned at 90 days. If you ever approach D1
+  indexed columns; events, feedback and replies are pruned at 90 days, and
+  `POST /api/telemetry/forget` deletes that install's replies too. If you ever approach D1
   quotas, first check `/api/admin/health` for abuse patterns, then tighten
   the rate limits in `worker/src/ratelimit.ts`.
 - Back up relations: D1 exports (`wrangler d1 export`) contain only the
@@ -207,7 +267,7 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 
 ```powershell
 cd admin
-npm test            # 37 tests: validate / auth / handler
+npm test            # 78 tests: validate / auth / handler / feedback / replies / store
 npm run typecheck
 npm run build:web
 ```

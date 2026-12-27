@@ -5,7 +5,7 @@
 // URLs, filenames, cookies, room ids or free-text messages — is rejected.
 // These lists must stay in sync with src/gui/webapp/telemetry.py.
 
-import type { EventType, ValidEvent } from "./types";
+import type { EventType, FeedbackCategory, ValidEvent, ValidFeedback } from "./types";
 
 export const EVENT_TYPES: ReadonlySet<string> = new Set([
   "app_started",
@@ -229,6 +229,98 @@ export function validateSnapshot(
 export const MAX_BATCH_EVENTS = 50;
 export const MAX_BODY_BYTES = 64 * 1024;
 
+export const FEEDBACK_CATEGORIES: ReadonlySet<string> = new Set([
+  "bug",
+  "idea",
+  "question",
+  "other",
+]);
+export const MAX_FEEDBACK_MESSAGE_CHARS = 1000;
+const FEEDBACK_ALLOWED_KEYS: ReadonlySet<string> = new Set([
+  "install_id",
+  "category",
+  "message",
+]);
+
+// Feedback is free text, so strip control characters and redact anything that
+// could identify a user or carry a credential before it reaches D1.
+const FEEDBACK_CONTROL_RE = /[\u0000-\u001f\u007f-\u009f]/g;
+const FEEDBACK_URL_RE = /https?:\/\/[^\s<>"']+/gi;
+const FEEDBACK_EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const FEEDBACK_TOKEN_RE = /[A-Za-z0-9+/=_~-]{32,}/g;
+
+export function redactFeedbackMessage(raw: string): string {
+  return raw
+    .replace(FEEDBACK_CONTROL_RE, "")
+    .replace(FEEDBACK_URL_RE, "[redacted]")
+    .replace(FEEDBACK_EMAIL_RE, "[redacted]")
+    // Require a digit or base64 punctuation so long plain-letter runs in a
+    // message are not mistaken for tokens.
+    .replace(FEEDBACK_TOKEN_RE, (run) => (/[0-9+/=_~-]/.test(run) ? "[redacted]" : run))
+    .trim();
+}
+
+export type FeedbackValidationResult =
+  | { ok: true; feedback: ValidFeedback }
+  | { ok: false; error: string };
+
+/** Strict allowlist for POST /api/telemetry/feedback. */
+export function validateFeedback(raw: unknown, nowS: number): FeedbackValidationResult {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, error: "feedback must be an object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!FEEDBACK_ALLOWED_KEYS.has(key)) return { ok: false, error: `field not allowed: ${key}` };
+  }
+  if (!isUuid(obj.install_id)) return { ok: false, error: "install_id must be a UUID" };
+  if (typeof obj.category !== "string" || !FEEDBACK_CATEGORIES.has(obj.category)) {
+    return { ok: false, error: "category is not a known feedback category" };
+  }
+  if (typeof obj.message !== "string") return { ok: false, error: "message must be a string" };
+  const message = redactFeedbackMessage(obj.message);
+  if (!message.length) return { ok: false, error: "message must not be empty" };
+  if (message.length > MAX_FEEDBACK_MESSAGE_CHARS) {
+    return { ok: false, error: `message must be at most ${MAX_FEEDBACK_MESSAGE_CHARS} chars` };
+  }
+  return {
+    ok: true,
+    feedback: {
+      install_id: obj.install_id.toLowerCase(),
+      category: obj.category as FeedbackCategory,
+      message,
+      created_at: nowS,
+    },
+  };
+}
+
+export type ReplyValidationResult =
+  | { ok: true; message: string }
+  | { ok: false; error: string };
+
+const REPLY_ALLOWED_KEYS: ReadonlySet<string> = new Set(["message"]);
+
+/**
+ * Validate a maintainer reply. Admin-authored text may contain URLs, so only
+ * control characters are stripped; no redaction is applied here.
+ */
+export function validateReplyBody(raw: unknown): ReplyValidationResult {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, error: "reply must be an object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (!REPLY_ALLOWED_KEYS.has(key)) return { ok: false, error: `field not allowed: ${key}` };
+  }
+  if (typeof obj.message !== "string") return { ok: false, error: "message must be a string" };
+  const message = obj.message.replace(FEEDBACK_CONTROL_RE, "").trim();
+  if (!message.length) return { ok: false, error: "message must not be empty" };
+  if (message.length > MAX_FEEDBACK_MESSAGE_CHARS) {
+    return { ok: false, error: `message must be at most ${MAX_FEEDBACK_MESSAGE_CHARS} chars` };
+  }
+  return { ok: true, message };
+}
+
 export function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID_RE.test(value);
 }
@@ -328,7 +420,9 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
     if (typeof obj.error_detail !== "string" || !ERROR_DETAIL_RE.test(obj.error_detail)) {
       return { ok: false, error: "error_detail is malformed" };
     }
-    errorDetail = obj.error_detail;
+    // "unclassified" is a placeholder, not a detail: normalizing it to null
+    // keeps it from creating a second, identical-looking error group.
+    if (obj.error_detail !== "unclassified") errorDetail = obj.error_detail;
   }
   if (obj.type === "app_error" || obj.type === "recording_failed") {
     errorKind = errorKind ?? "other";
