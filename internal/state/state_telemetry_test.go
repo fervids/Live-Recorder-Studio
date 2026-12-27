@@ -10,6 +10,21 @@ import (
 
 // Telemetry is on by default; the setting remains available to turn it off.
 
+// CI runners set CI=true, which is a telemetry kill switch. Clear those env
+// variables so these tests exercise the State logic rather than the runner.
+func clearTelemetryEnv(t *testing.T) {
+	t.Helper()
+	for _, key := range []string{"CI", "TLR_TEST_BUILD", "TLR_TELEMETRY", "PYTEST_CURRENT_TEST"} {
+		old, had := os.LookupEnv(key)
+		os.Unsetenv(key)
+		t.Cleanup(func() {
+			if had {
+				os.Setenv(key, old)
+			}
+		})
+	}
+}
+
 func TestTelemetryDefaultOn(t *testing.T) {
 	s := newTestState(t, nil)
 	if got := s.SettingBool("telemetry_enabled", false); !got {
@@ -29,6 +44,7 @@ func TestTelemetryStoredChoicePreserved(t *testing.T) {
 }
 
 func TestStartTelemetryCreatesClientWhenEnabled(t *testing.T) {
+	clearTelemetryEnv(t)
 	s := newTestState(t, nil)
 	s.startTelemetry()
 	if s.telemetryClient() == nil {
@@ -40,6 +56,7 @@ func TestStartTelemetryCreatesClientWhenEnabled(t *testing.T) {
 }
 
 func TestStartTelemetrySkippedWhenDisabled(t *testing.T) {
+	clearTelemetryEnv(t)
 	s := newTestState(t, nil)
 	s.Settings["telemetry_enabled"] = false
 	s.startTelemetry()
@@ -52,6 +69,7 @@ func TestStartTelemetrySkippedWhenDisabled(t *testing.T) {
 }
 
 func TestTestBuildNeverCreatesTelemetryClient(t *testing.T) {
+	clearTelemetryEnv(t)
 	s := newTestState(t, nil)
 	s.SetTelemetryDisabledByBuild(true)
 	s.startTelemetry()
