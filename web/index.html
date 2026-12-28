@@ -1282,20 +1282,20 @@
 <div class="modal" id="accountsDeleteModal" role="dialog" aria-modal="true" aria-labelledby="accDeleteTitle" aria-describedby="accDeleteDesc" aria-hidden="true">
   <div class="modal-backdrop" data-close-accdelete></div>
   <div class="confirm-dialog acc-delete-dialog">
-    <div class="confirm-icon danger" aria-hidden="true">
-      <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+    <div class="acc-delete-head">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+      <h2 id="accDeleteTitle">Remove accounts?</h2>
     </div>
-    <h2 id="accDeleteTitle">Remove accounts?</h2>
     <p id="accDeleteDesc"></p>
     <div class="acc-delete-warning" id="accDeleteWarning" hidden>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5M12 17v.01"/></svg>
       <span id="accDeleteWarningText"></span>
     </div>
-    <div class="confirm-list acc-delete-list" id="accDeleteList"></div>
+    <div class="confirm-list acc-delete-list" id="accDeleteList" role="list" aria-label="Accounts to remove" tabindex="0"></div>
     <p class="confirm-foot">Their saved notes, tags, priority and check history are removed. Recordings already saved stay on disk. This cannot be undone.</p>
     <div class="acc-delete-actions">
-      <button class="btn btn-ghost btn-sm" type="button" id="accDeleteCancel">Keep accounts</button>
-      <button class="btn btn-sm btn-danger" type="button" id="accDeleteConfirm">Remove accounts</button>
+      <button class="btn btn-ghost" type="button" id="accDeleteCancel">Keep accounts</button>
+      <button class="btn btn-danger" type="button" id="accDeleteConfirm">Remove accounts</button>
     </div>
   </div>
 </div>

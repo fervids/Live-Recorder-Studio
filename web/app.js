@@ -2570,23 +2570,30 @@ function openAccountsDeleteModal() {
   if (!modal) return;
   $("#accDeleteTitle").textContent = count === 1 ? `Remove @${accounts[0].username}?` : `Remove ${count} accounts?`;
   $("#accDeleteDesc").innerHTML = count === 1
-    ? "This account will be removed from tracking and stop being checked for live streams."
-    : `These <b>${count} accounts</b> will be removed from tracking and stop being checked for live streams.`;
+    ? "This account will be removed from tracking. It will stop being checked for live streams."
+    : `These <b>${count} accounts</b> will be removed from tracking. They will stop being checked for live streams.`;
   const active = accounts.filter((a) => isRecording(a) || isBusy(a));
+  const activeKeys = new Set(active.map((a) => userKey(a.username)));
   const warning = $("#accDeleteWarning");
   if (warning) {
     warning.hidden = active.length === 0;
     if (active.length) {
+      const activeNames = active.map((a) => `@${a.username}`);
+      const shown = activeNames.slice(0, 3);
+      const more = active.length - shown.length;
+      const who = shown.join(", ") + (more > 0 ? ` and ${more} more` : "");
       $("#accDeleteWarningText").textContent = active.length === 1
-        ? "1 selected account is recording or finishing a recording. Removing it stops that active recording."
-        : `${active.length} selected accounts are recording or finishing a recording. Removing them stops those active recordings.`;
+        ? `${who} is recording or finishing up. Removing it stops that recording.`
+        : `${who} are recording or finishing up. Removing them stops those recordings.`;
     }
   }
   const list = $("#accDeleteList");
   if (list) {
-    const maxChips = 16;
-    list.innerHTML = accounts.slice(0, maxChips).map((a) => `<span>@${esc(a.username)}</span>`).join("")
-      + (count > maxChips ? `<span class="more">+${count - maxChips} more</span>` : "");
+    list.innerHTML = accounts.map((a) => {
+      const recording = activeKeys.has(userKey(a.username));
+      return `<span role="listitem"${recording ? ' class="is-recording"' : ""}>@${esc(a.username)}${recording ? '<em class="rec-flag">REC</em>' : ""}</span>`;
+    }).join("");
+    list.scrollTop = 0;
   }
   const confirmBtn = $("#accDeleteConfirm");
   if (confirmBtn) {
@@ -2594,22 +2601,56 @@ function openAccountsDeleteModal() {
     confirmBtn.textContent = count === 1 ? "Remove account" : `Remove ${count} accounts`;
   }
   state.modalReturnFocus = document.activeElement;
+  // Keep keyboard focus and screen readers inside the confirmation while it
+  // is open: everything behind the modal becomes inert.
+  document.querySelector(".app")?.setAttribute("inert", "");
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
   $("#accDeleteCancel")?.focus();
 }
 
-function closeAccountsDeleteModal() {
+function closeAccountsDeleteModal(restoreFocus = true) {
   const modal = $("#accountsDeleteModal");
   if (!modal) return;
   pendingAccountDeleteKeys = [];
   modal.classList.remove("open");
-  modal.setAttribute("aria-hidden", "true");
-  if (state.modalReturnFocus?.isConnected) state.modalReturnFocus.focus();
+  document.querySelector(".app")?.removeAttribute("inert");
+  const target = state.modalReturnFocus;
   state.modalReturnFocus = null;
+  if (restoreFocus && target?.isConnected) target.focus();
+  else if (modal.contains(document.activeElement)) document.activeElement.blur();
+  modal.setAttribute("aria-hidden", "true");
 }
 
-async function bulkRemoveAccounts(names) {
+function trapAccountsDeleteFocus(e) {
+  const modal = $("#accountsDeleteModal");
+  if (!modal?.classList.contains("open") || e.key !== "Tab") return;
+  const focusables = [...modal.querySelectorAll('button:not([disabled]), [tabindex="0"]')]
+    .filter((el) => el.getClientRects().length > 0);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (e.shiftKey) {
+    if (active === first || !modal.contains(active)) {
+      e.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || !modal.contains(active)) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+function focusAfterAccountRemoval() {
+  const first = document.querySelector("#accountsList [data-acc-select]");
+  if (first && first.getClientRects().length) { first.focus(); return; }
+  const emptyAdd = $("#accountsEmptyAdd");
+  if (emptyAdd && emptyAdd.getClientRects().length) { emptyAdd.focus(); return; }
+  $("#checkAllBtn2")?.focus();
+}
+
+async function bulkRemoveAccounts(names, opener = null) {
   if (state.accountBulkBusy || !names.length) return;
   const total = names.length;
   setAccountBulkBusy({ kind: "delete", total });
@@ -2637,10 +2678,12 @@ async function bulkRemoveAccounts(names) {
     } else {
       toast(`Removed ${removedCount} of ${total} accounts`, "success");
     }
+    focusAfterAccountRemoval();
   } catch (e) {
     setAccountBulkBusy(null);
     updateAccountsSelectionUI();
     toast(`Could not remove accounts: ${e.message}. Nothing was removed`, "error");
+    if (opener?.isConnected && opener.getClientRects().length) opener.focus();
   }
 }
 
@@ -2649,12 +2692,14 @@ function confirmAccountsDelete() {
   const modal = $("#accountsDeleteModal");
   if (!modal?.classList.contains("open")) return;
   const keys = pendingAccountDeleteKeys.slice();
-  closeAccountsDeleteModal();
-  const valid = new Set(state.accounts.map((a) => userKey(a.username)));
+  const keySet = new Set(keys);
+  const opener = state.modalReturnFocus;
+  closeAccountsDeleteModal(false);
   const names = state.accounts
-    .filter((a) => keys.includes(userKey(a.username)) && valid.has(userKey(a.username)))
+    .filter((a) => keySet.has(userKey(a.username)))
     .map((a) => a.username);
-  if (names.length) bulkRemoveAccounts(names);
+  if (names.length) bulkRemoveAccounts(names, opener);
+  else focusAfterAccountRemoval();
 }
 
 async function bulkSetAutoRecord(desired) {
@@ -6450,8 +6495,8 @@ $("#accClearSelection")?.addEventListener("click", () => {
 $("#accBulkAutoOn")?.addEventListener("click", () => bulkSetAutoRecord(true));
 $("#accBulkAutoOff")?.addEventListener("click", () => bulkSetAutoRecord(false));
 $("#accBulkDelete")?.addEventListener("click", openAccountsDeleteModal);
-$("#accDeleteCancel")?.addEventListener("click", closeAccountsDeleteModal);
-$$("[data-close-accdelete]").forEach((el) => el.addEventListener("click", closeAccountsDeleteModal));
+$("#accDeleteCancel")?.addEventListener("click", () => closeAccountsDeleteModal());
+$$("[data-close-accdelete]").forEach((el) => el.addEventListener("click", () => closeAccountsDeleteModal()));
 $("#accDeleteConfirm")?.addEventListener("click", confirmAccountsDelete);
 $("#recClearSelection")?.addEventListener("click", () => {
   state.selectedRecordings.clear();
@@ -7254,9 +7299,12 @@ $("#recUpdateWait").addEventListener("click", closeRecordingsWarning);
 $$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeRecordingsWarning));
 $("#recUpdateAnyway").addEventListener("click", () => installUpdate(true));
 document.addEventListener("keydown", (e) => {
+  if ($("#accountsDeleteModal")?.classList.contains("open")) {
+    if (e.key === "Tab") { trapAccountsDeleteFocus(e); return; }
+    if (e.key === "Escape") { closeAccountsDeleteModal(); return; }
+  }
   if (e.key !== "Escape") return;
-  if ($("#accountsDeleteModal")?.classList.contains("open")) closeAccountsDeleteModal();
-  else if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
+  if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
   else if ($("#releaseNotesModal").classList.contains("open")) closeReleaseNotes();
 });
 $("#updateDismissBtn").addEventListener("click", () => {

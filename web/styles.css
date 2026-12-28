@@ -597,19 +597,36 @@ body[data-theme="light"] .notes-eyebrow, body[data-theme="light"] .notes-mark { 
   color: #ff8497; font-variant-numeric: tabular-nums;
 }
 .confirm-foot { font-size: 11.5px !important; color: var(--muted) !important; }
-.confirm-icon.danger { background: rgba(201,48,69,.14); border-color: rgba(201,48,69,.35); color: var(--danger); }
 .acc-delete-dialog { width: min(480px, calc(100vw - 32px)); }
+.acc-delete-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.acc-delete-head svg { width: 18px; height: 18px; flex: 0 0 auto; color: var(--danger); stroke-width: 1.8; }
+.acc-delete-head h2 { margin: 0; }
+/* Center in short viewports, but let the dialog scroll instead of clipping. */
+#accountsDeleteModal.open { display: flex; align-items: flex-start; justify-content: center; overflow-y: auto; padding: 16px; }
+#accountsDeleteModal.open .confirm-dialog { margin: auto 0; }
+.acc-delete-dialog .confirm-foot { font-size: 12px !important; line-height: 1.55; }
 .acc-delete-warning {
   display: flex; align-items: flex-start; gap: 8px;
   margin: 10px 0 0; padding: 9px 11px; border-radius: 8px;
   border: 1px solid rgba(245,193,92,.32); background: rgba(245,193,92,.1);
-  color: var(--warn); font-size: 11.5px; line-height: 1.45;
+  color: var(--warn); font-size: 12px; line-height: 1.5;
 }
 .acc-delete-warning svg { width: 15px; height: 15px; flex: 0 0 auto; margin-top: 1px; stroke-width: 1.8; }
-.acc-delete-list { max-height: 116px; overflow-y: auto; align-content: flex-start; }
-.acc-delete-list span { flex: 0 0 auto; }
-.acc-delete-list .more { background: var(--panel-2); border-color: var(--border); color: var(--muted); }
-.acc-delete-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+.acc-delete-list {
+  max-height: 134px; overflow-y: auto; align-content: flex-start;
+  padding: 2px 4px 2px 2px; overscroll-behavior: contain;
+}
+.acc-delete-list:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.acc-delete-list::-webkit-scrollbar { width: 8px; }
+.acc-delete-list::-webkit-scrollbar-thumb { background: var(--border-strong); border: 2px solid var(--panel); border-radius: 8px; }
+.confirm-list.acc-delete-list span {
+  flex: 0 0 auto; height: 28px; display: inline-flex; align-items: center;
+  padding: 0 10px; font-size: 12px; background: var(--panel-2); border-color: var(--border-soft); color: var(--text-2);
+}
+.confirm-list.acc-delete-list span.is-recording { border-color: rgba(255,77,104,.42); color: var(--text); }
+.acc-delete-list .rec-flag { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: .04em; color: var(--rec-text); margin-left: 5px; }
+.acc-delete-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; flex-wrap: wrap; }
+.acc-delete-actions .btn { min-height: 36px; }
 .btn-danger { background: var(--danger-fill); color: #fff; }
 .btn-danger:hover { filter: brightness(1.08); color: #fff; }
 .btn-danger:active { filter: brightness(.95); }
