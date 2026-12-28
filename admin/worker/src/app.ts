@@ -10,6 +10,7 @@
 //            GET  /api/admin/{me,overview,versions,activity,recording,
 //                              errors,feed,feedback,installations,health}
 
+import { AdminResponseCache } from "./cache";
 import {
   ADMIN_HEADER,
   authenticate,
@@ -45,6 +46,7 @@ const FEEDBACK_LIMIT_PER_IP = 20;
 export interface HandlerDeps {
   store?: Store;
   nowS?: () => number;
+  cache?: AdminResponseCache;
 }
 
 function jsonResponse(data: unknown, status = 200, extraHeaders: Record<string, string> = {}): Response {
@@ -304,6 +306,18 @@ async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps 
 
   const store: Store | null = deps.store ?? createStore(env);
 
+  // Mutations invalidate cached admin reads. Regular telemetry ingestion is
+  // intentionally excluded: it is high frequency, and the 60s TTL bounds
+  // staleness without wiping the cache on every client heartbeat.
+  if (
+    request.method === "POST" &&
+    (path === "/api/telemetry/feedback" ||
+      path === "/api/telemetry/forget" ||
+      path.startsWith("/api/admin/"))
+  ) {
+    deps.cache?.clear();
+  }
+
   try {
     if (request.method === "GET" && path === "/") {
       return jsonResponse({ service: "live-recorder-studio-telemetry", ok: true }, 200, cors);
@@ -399,15 +413,27 @@ async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps 
       if ("response" in auth) return auth.response;
       if (!store) return errorResponse("database not configured", 503);
 
+      // Never cache /me: it reflects how the caller authenticated.
+      if (path === "/api/admin/me") {
+        return jsonResponse({ authenticated: true, via: auth.via }, 200, cors);
+      }
+
+      const cacheKey = `${path}${url.search}`;
+      const hit = deps.cache?.get(cacheKey);
+      if (hit !== null && hit !== undefined) {
+        return jsonResponse(hit, 200, cors);
+      }
+
+      let payload: unknown;
       switch (path) {
-        case "/api/admin/me":
-          return jsonResponse({ authenticated: true, via: auth.via }, 200, cors);
         case "/api/admin/overview":
-          return jsonResponse(await store.overview(nowS), 200, cors);
+          payload = await store.overview(nowS);
+          break;
         case "/api/admin/versions": {
           const versions = await store.versions();
           const total = versions.reduce((sum, v) => sum + v.installs, 0);
-          return jsonResponse({ versions, total_installs: total }, 200, cors);
+          payload = { versions, total_installs: total };
+          break;
         }
         case "/api/admin/activity": {
           const range = parseRange(url);
@@ -425,38 +451,45 @@ async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps 
               },
             );
           }
-          return jsonResponse({ range, bucket_seconds: bucketSeconds, series }, 200, cors);
+          payload = { range, bucket_seconds: bucketSeconds, series };
+          break;
         }
         case "/api/admin/recording": {
           const range = parseRange(url);
-          return jsonResponse({ range, stats: await store.recordingStats(nowS - RANGES[range]) }, 200, cors);
+          payload = { range, stats: await store.recordingStats(nowS - RANGES[range]) };
+          break;
         }
         case "/api/admin/errors": {
           const range = parseRange(url);
-          return jsonResponse(
-            { range, groups: await store.errorsGrouped(nowS - RANGES[range], 30) },
-            200,
-            cors,
-          );
+          payload = { range, groups: await store.errorsGrouped(nowS - RANGES[range], 30) };
+          break;
         }
         case "/api/admin/feed":
-          return jsonResponse({ feed: await store.feed(parseLimit(url, 50, 200)) }, 200, cors);
+          payload = { feed: await store.feed(parseLimit(url, 50, 200)) };
+          break;
         case "/api/admin/feedback":
-          return jsonResponse({ feedback: await store.feedback(parseLimit(url, 50, 100)) }, 200, cors);
+          payload = { feedback: await store.feedback(parseLimit(url, 50, 100)) };
+          break;
         case "/api/admin/insights":
-          return jsonResponse(await store.insights(nowS), 200, cors);
+          payload = await store.insights(nowS);
+          break;
         case "/api/admin/installations": {
           const limit = parseLimit(url, 25, 100);
           const offsetRaw = Number.parseInt(url.searchParams.get("offset") ?? "", 10);
           const offset = Number.isFinite(offsetRaw) ? Math.max(0, offsetRaw) : 0;
           const { rows, total } = await store.installations(limit, offset);
-          return jsonResponse({ installations: rows, total, limit, offset }, 200, cors);
+          payload = { installations: rows, total, limit, offset };
+          break;
         }
         case "/api/admin/health":
-          return jsonResponse(await store.health(nowS), 200, cors);
+          payload = await store.health(nowS);
+          break;
         default:
           return errorResponse("not found", 404);
       }
+
+      deps.cache?.set(cacheKey, payload);
+      return jsonResponse(payload, 200, cors);
     }
 
     return errorResponse("not found", 404);

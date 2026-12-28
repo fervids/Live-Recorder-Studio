@@ -85,10 +85,19 @@ const state = {
     pending: null,
     seeking: false,
     seekTimer: 0,
+    seekSeq: 0,
     settleTimer: 0,
     settling: false,
     time: null,
   },
+  // Presentation time (mediaTime) of the frame each player element is actually
+  // showing, tracked with requestVideoFrameCallback (see trackPresentedFrames).
+  // Frame stepping and the proxy/main handoff use it to stay on real frame
+  // boundaries instead of trusting a requested time.
+  presented: { main: null, proxy: null },
+  presentedSeq: { main: 0, proxy: 0 },
+  seekSeq: 0,
+  stepGoal: null,
   scrubPreviewMode: false,
   scrubRAF: 0,
   scrubToken: 0,
@@ -2704,6 +2713,56 @@ function playerDuration() {
     : (state.playerMeta?.duration || 0);
 }
 
+/* ---------------------------------------------------- frame presentation */
+// One-shot callbacks waiting for the next presented frame of each element.
+const PRESENTED_WAITERS = { main: [], proxy: [] };
+
+function trackPresentedFrames(video, key) {
+  if (!video || typeof video.requestVideoFrameCallback !== "function") return;
+  const onFrame = (now, meta) => {
+    state.presented[key] = meta.mediaTime;
+    state.presentedSeq[key]++;
+    const waiters = PRESENTED_WAITERS[key].splice(0);
+    for (const fn of waiters) {
+      try { fn(meta.mediaTime); } catch (_) {}
+    }
+    video.requestVideoFrameCallback(onFrame);
+    // While paused the rAF scrub loop is parked, so refresh the badge from the
+    // frame that was just presented (the picture and counter must agree).
+    if (key === "main" && video.paused && $("#playerModal").classList.contains("open")) {
+      updateScrubber();
+    }
+  };
+  video.requestVideoFrameCallback(onFrame);
+}
+
+function waitForPresentedFrame(key, sinceSeq, timeoutMs, fn) {
+  const video = key === "main" ? $("#recordingPlayer") : $("#scrubPreview");
+  if (!video || typeof video.requestVideoFrameCallback !== "function"
+      || state.presentedSeq[key] > sinceSeq) {
+    fn(state.presented[key]);
+    return;
+  }
+  let done = false;
+  const finish = (pts) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    fn(pts);
+  };
+  const timer = setTimeout(() => finish(state.presented[key]), timeoutMs);
+  PRESENTED_WAITERS[key].push(finish);
+}
+
+// Presentation time of the frame the visible element is showing, or null when
+// the browser has not reported one yet.
+function shownFrameTime() {
+  const stage = $("#playerStage");
+  const proxyShown = stage && stage.classList.contains("scrub-preview");
+  const pts = proxyShown ? state.presented.proxy : state.presented.main;
+  return Number.isFinite(pts) ? pts : null;
+}
+
 /* ---------------------------------------------------- frame-by-frame proxy */
 function scrubProxyUrl(rec) {
   return `/api/recordings/scrub-proxy?path=${encodeURIComponent(rec.path)}`;
@@ -2716,6 +2775,7 @@ function resetScrubProxy() {
   proxy.ready = false;
   proxy.pending = null;
   proxy.seeking = false;
+  proxy.seekSeq = 0;
   proxy.settling = false;
   proxy.time = null;
   clearTimeout(proxy.prepareTimer);
@@ -2727,6 +2787,9 @@ function resetScrubProxy() {
   proxy.seekTimer = 0;
   proxy.settleTimer = 0;
   state.scrubPreviewMode = false;
+  state.stepGoal = null;
+  state.presented.main = null;
+  state.presented.proxy = null;
   hideScrubPreview();
   const video = $("#scrubPreview");
   if (video) {
@@ -2822,11 +2885,31 @@ function hideScrubPreview() {
   if (stage) stage.classList.remove("scrub-preview");
 }
 
-function finishProxySeek() {
+function revealScrubPreview() {
+  if (!showScrubPreview()) return;
+  updateScrubber();
+}
+
+function finishProxySeek(alreadyPresented = false) {
   clearTimeout(state.proxy.seekTimer);
   state.proxy.seekTimer = 0;
   state.proxy.seeking = false;
-  if (state.proxy.pending != null) pumpProxySeek();
+  if (state.proxy.pending != null) {
+    pumpProxySeek();
+    return;
+  }
+  if (state.proxy.time == null) return;
+  const seq = state.proxy.seekSeq;
+  const afterFrame = () => {
+    if (state.proxy.time == null || state.proxy.seekSeq !== seq) return;
+    if (state.proxy.seeking || state.proxy.pending != null) return;
+    if (state.stepGoal) resolveStepGoal();
+    else if (!state.proxy.settling) revealScrubPreview();
+  };
+  // Reveal the proxy only once it is actually showing the target frame; before
+  // that it still paints the previous position and would flash a stale frame.
+  if (alreadyPresented || state.presentedSeq.proxy > seq) afterFrame();
+  else waitForPresentedFrame("proxy", seq, 120, afterFrame);
 }
 
 function pumpProxySeek() {
@@ -2835,10 +2918,11 @@ function pumpProxySeek() {
   const target = state.proxy.pending;
   state.proxy.pending = null;
   state.proxy.seeking = true;
-  if (Math.abs((v.currentTime || 0) - target) < 1e-3) {
-    finishProxySeek();
+  if (Math.abs((v.currentTime || 0) - target) < 1e-6) {
+    finishProxySeek(true);
     return;
   }
+  state.proxy.seekSeq = state.presentedSeq.proxy;
   try {
     // Exact assignment: the proxy is all-intra, so every frame is seekable.
     v.currentTime = target;
@@ -2847,16 +2931,20 @@ function pumpProxySeek() {
     return;
   }
   clearTimeout(state.proxy.seekTimer);
-  state.proxy.seekTimer = setTimeout(finishProxySeek, 1000);
+  state.proxy.seekTimer = setTimeout(() => finishProxySeek(), 1000);
 }
 
 function seekProxyTo(t) {
   const target = Math.max(0, Math.min(playerDuration(), Number(t) || 0));
-  if (!showScrubPreview()) {
+  if (!state.proxy.ready) {
     state.proxy.time = null;
+    state.stepGoal = null;
     hideScrubPreview();
     return false;
   }
+  // Do not reveal the proxy yet: it is still showing its previous frame until
+  // the seek lands (finishProxySeek reveals it once the target frame is up).
+  // Otherwise the first step after opening/jumping/playing flashes a stale frame.
   state.proxy.time = target;
   state.proxy.settling = false;
   state.proxy.pending = target;
@@ -2880,10 +2968,43 @@ function settleProxyPreview() {
   if (target == null) return;
   if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
   if (!$("#recordingPlayer").paused || state.scrubbing) return;
+  if (state.stepGoal) {
+    scheduleProxySettle(100);
+    return;
+  }
   // Bring the full-quality frame in behind the proxy; hide the proxy only
   // once that seek has landed so the image never jumps backwards.
   state.proxy.settling = true;
   seekTo(target, true);
+}
+
+const FRAME_STEP_MAX_TRIES = 4;
+
+// Called once the proxy has presented the frame for the current step target.
+// A fixed 1/fps step can land on the same frame when the file is VFR or its
+// timestamps are rounded to milliseconds; nudge forward until the picture
+// actually moved to the next frame, then hand over to the main video.
+function resolveStepGoal() {
+  const goal = state.stepGoal;
+  if (!goal) return;
+  const pts = state.presented.proxy;
+  const moved = Number.isFinite(pts)
+    ? (goal.delta > 0 ? pts > goal.base + 1e-3 : pts < goal.base - 1e-3)
+    : true;
+  if (!moved && goal.tries < FRAME_STEP_MAX_TRIES) {
+    goal.tries++;
+    const next = Math.max(0, Math.min(playerDuration(), goal.target + goal.delta / goal.fps));
+    if (Math.abs(next - goal.target) > 1e-4) {
+      goal.target = next;
+      if (seekProxyTo(next)) return;
+      state.stepGoal = null;
+      seekTo(next, true);
+      return;
+    }
+  }
+  state.stepGoal = null;
+  revealScrubPreview();
+  scheduleProxySettle();
 }
 
 function finishProxySettle() {
@@ -2899,6 +3020,7 @@ function clearScrubPreview() {
   state.proxy.settling = false;
   state.proxy.time = null;
   state.proxy.pending = null;
+  state.stepGoal = null;
   hideScrubPreview();
 }
 
@@ -2909,6 +3031,32 @@ function playerDisplayTime() {
   if (state.pendingSeek) return state.pendingSeek.t;
   if (state.seekInFlight != null) return state.seekInFlight;
   return $("#recordingPlayer").currentTime || 0;
+}
+
+function playerFrameTime() {
+  // Time of the frame actually on screen: the presentation timestamp reported
+  // for the painted frame. Fall back to the requested time before the browser
+  // has reported one (e.g. right after opening a recording).
+  const presented = shownFrameTime();
+  if (presented != null) return presented;
+  if (state.proxy.time != null) return state.proxy.time;
+  if (state.pendingSeek) return state.pendingSeek.t;
+  if (state.seekInFlight != null) return state.seekInFlight;
+  return $("#recordingPlayer").currentTime || 0;
+}
+
+// Browsers clamp currentTime to the media's seekable range (e.g. seeking to 0
+// can land on the track's start offset), so compare targets after clamping.
+function clampSeekTime(video, t) {
+  let lo = 0;
+  let hi = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Number(t) || 0;
+  try {
+    if (video.seekable && video.seekable.length) {
+      lo = video.seekable.start(0);
+      hi = video.seekable.end(video.seekable.length - 1);
+    }
+  } catch (_) {}
+  return Math.max(lo, Math.min(hi, Number(t) || 0));
 }
 
 function clearPlayerSeek() {
@@ -2933,9 +3081,12 @@ function pumpPlayerSeek() {
   const pending = state.pendingSeek;
   state.pendingSeek = null;
   state.seekInFlight = pending.t;
+  state.seekSeq = state.presentedSeq.main;
   state.lastSeekAt = performance.now();
-  if (Math.abs((v.currentTime || 0) - pending.t) < 1e-3) {
-    finishPlayerSeek();
+  // A target even a fraction of a millisecond away can be on the next frame,
+  // so only skip the seek when the element is already exactly there.
+  if (Math.abs((v.currentTime || 0) - clampSeekTime(v, pending.t)) < 1e-6) {
+    finishPlayerSeek(true);
     return;
   }
   try {
@@ -2948,10 +3099,10 @@ function pumpPlayerSeek() {
   clearTimeout(state.seekTimer);
   // `seeked` clears this immediately; the watchdog covers aborted/unsupported
   // seeks so a held arrow key can never wedge the queue.
-  state.seekTimer = setTimeout(finishPlayerSeek, 1500);
+  state.seekTimer = setTimeout(() => finishPlayerSeek(), 1500);
 }
 
-function finishPlayerSeek() {
+function finishPlayerSeek(atTarget = false) {
   clearTimeout(state.seekTimer);
   state.seekTimer = 0;
   state.seekInFlight = null;
@@ -2961,7 +3112,16 @@ function finishPlayerSeek() {
     pumpPlayerSeek();
     return;
   }
-  if (state.proxy.settling) finishProxySettle();
+  if (!state.proxy.settling) return;
+  // Keep the proxy up until the main video is really showing the settled
+  // frame: `seeked` can fire before that frame is presented.
+  const seq = state.seekSeq;
+  const swap = () => {
+    if (!state.proxy.settling || state.seekSeq !== seq) return;
+    finishProxySettle();
+  };
+  if (atTarget || state.presentedSeq.main > seq) swap();
+  else waitForPresentedFrame("main", seq, 120, swap);
 }
 
 function playerStepBase() {
@@ -2979,9 +3139,35 @@ function stepFrames(delta) {
   // the user stops and the player has been quiet for a moment.
   abortFilmstrip();
   v.pause();
-  const target = playerStepBase() + delta / (state.playerMeta?.fps || 30);
-  if (!seekProxyTo(target)) seekTo(target, true);
-  else scheduleProxySettle();
+  const fps = state.playerMeta?.fps || 30;
+  const dir = delta > 0 ? 1 : -1;
+  const idle = state.proxy.time == null && state.pendingSeek == null && state.seekInFlight == null;
+  const shown = idle ? shownFrameTime() : null;
+  state.stepGoal = null;
+  // From idle, step from the frame that is actually on screen: land in the
+  // middle of the next frame (1.5 frames forward), or just inside the previous
+  // frame backward. Landing exactly on the next frame's timestamp is fragile
+  // because fps is rounded (29.97 vs 30000/1001) and timestamps are quantized,
+  // and a target inside a frame keeps the proxy and main video in agreement.
+  // On ms-rounded or VFR files 1/fps is only an average, so a fixed step can
+  // land on the same frame; resolveStepGoal retries in those cases. While a
+  // step is queued (held keys), keep accumulating from the newest requested
+  // time instead.
+  const target = Math.max(0, Math.min(playerDuration(), shown != null
+    ? shown + (dir > 0 ? 1.5 / fps : -0.55 / fps)
+    : playerStepBase() + dir / fps));
+  if (state.proxy.ready) {
+    if (shown != null) {
+      state.stepGoal = { delta: dir, base: shown, fps, target, tries: 0 };
+    }
+    if (!seekProxyTo(target)) {
+      state.stepGoal = null;
+      seekTo(target, true);
+    }
+    if (!state.stepGoal) scheduleProxySettle();
+  } else {
+    seekTo(target, true);
+  }
   scheduleFilmstrip();
 }
 
@@ -2989,6 +3175,7 @@ function stepSeconds(delta) {
   const v = $("#recordingPlayer");
   abortFilmstrip();
   v.pause();
+  state.stepGoal = null;
   const target = playerStepBase() + delta;
   if (!seekProxyTo(target)) seekTo(target, true);
   else scheduleProxySettle();
@@ -3042,7 +3229,9 @@ function updateScrubber() {
   $("#playerDuration").textContent = fmtClock(dur);
   const fps = state.playerMeta?.fps || 30;
   const total = state.playerMeta?.frames || Math.round(dur * fps);
-  $("#frameBadge").textContent = `${Math.round(t * fps)} / ${total || "—"} · ${fps.toFixed(2)} fps`;
+  const frameStart = Number(state.playerMeta?.start_time) || 0;
+  const frameNo = Math.max(0, Math.round((playerFrameTime() - frameStart) * fps));
+  $("#frameBadge").textContent = `${frameNo} / ${total || "—"} · ${fps.toFixed(2)} fps`;
   let buffered = 0;
   try { if (v.buffered.length) buffered = v.buffered.end(v.buffered.length - 1); } catch (_) {}
   $("#scrubBuffered").style.width = dur ? `${Math.min(100, (buffered / dur) * 100)}%` : "0%";
@@ -5613,11 +5802,18 @@ $("#secondFwd").addEventListener("click", () => stepSeconds(1));
 $("#playToggle").addEventListener("click", togglePlay);
 initPlayerZoom();
 initVideoEditor();
+trackPresentedFrames($("#recordingPlayer"), "main");
+trackPresentedFrames($("#scrubPreview"), "proxy");
 ["play", "pause", "seeked", "timeupdate", "loadedmetadata"].forEach((evt) =>
   $("#recordingPlayer").addEventListener(evt, () => { updateScrubber(); ensureScrubLoop(); })
 );
-$("#recordingPlayer").addEventListener("seeked", finishPlayerSeek);
-$("#scrubPreview").addEventListener("seeked", finishProxySeek);
+$("#recordingPlayer").addEventListener("seeked", () => {
+  // A newer seek already started before this event ran: it must not complete
+  // the current seek/step early.
+  if ($("#recordingPlayer").seeking) return;
+  finishPlayerSeek();
+});
+$("#scrubPreview").addEventListener("seeked", () => finishProxySeek());
 $("#recordingPlayer").addEventListener("play", () => {
   // Playback always wins: abandon filmstrip seeks and release the hidden
   // decoder so it cannot steal CPU or bandwidth from the visible video.
@@ -5637,6 +5833,7 @@ scrubTrack.addEventListener("mouseleave", () => {
 scrubTrack.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType === "mouse" && ev.button !== 0) return;
   state.scrubbing = true;
+  state.stepGoal = null;
   // A drag outranks preview generation; restart the strip when the drag ends.
   abortFilmstrip();
   try { scrubTrack.setPointerCapture(ev.pointerId); } catch (_) {}

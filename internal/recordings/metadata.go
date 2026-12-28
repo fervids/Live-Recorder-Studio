@@ -23,6 +23,10 @@ type Metadata struct {
 	Frames   int     `json:"frames"`
 	Width    int     `json:"width"`
 	Height   int     `json:"height"`
+	// StartTime is the first video frame's timestamp. Recordings captured from
+	// FLV can start a frame or two into the container (audio first), so the UI
+	// subtracts it to number frames from the first picture.
+	StartTime float64 `json:"start_time"`
 }
 
 // Metadata ports recording_metadata (state.py:3479-3533): no ffprobe spawn
@@ -42,7 +46,7 @@ func (l *Library) Metadata(path string) Metadata {
 	// Exact argv from state.py:3496-3503.
 	cmd := exec.CommandContext(ctx, probe,
 		"-v", "error", "-select_streams", "v:0",
-		"-show_entries", "stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,duration",
+		"-show_entries", "stream=width,height,r_frame_rate,avg_frame_rate,nb_frames,duration,start_time",
 		"-show_entries", "format=duration",
 		"-of", "json", path)
 	var stdout bytes.Buffer
@@ -80,6 +84,7 @@ type probeOutput struct {
 		AvgFrameRate string          `json:"avg_frame_rate"`
 		NbFrames     json.RawMessage `json:"nb_frames"`
 		Duration     json.RawMessage `json:"duration"`
+		StartTime    json.RawMessage `json:"start_time"`
 	} `json:"streams"`
 	Format struct {
 		Duration json.RawMessage `json:"duration"`
@@ -102,6 +107,9 @@ func parseProbeJSON(result *Metadata, data []byte) {
 	}
 	if v, ok := rawInt(stream.NbFrames); ok {
 		result.Frames = v
+	}
+	if v, ok := rawFloat(stream.StartTime); ok && v > 0 {
+		result.StartTime = v
 	}
 	rate := stream.AvgFrameRate
 	if rate == "" {
@@ -241,7 +249,7 @@ func SidecarPaths(recording string, sidecar *Sidecar) []string {
 	if validated {
 		out = append(out, withExt(recording, ".json"), withExt(recording, ".jpg"))
 	}
-	for _, suffix := range []string{ScrubProxySuffix, LegacyScrubProxySuffix, FilmstripSuffix, LegacyFilmstripSuffix, ".filmstrip.tmp.jpg", ".scrub.tmp.mp4"} {
+	for _, suffix := range []string{ScrubProxySuffix, LegacyScrubProxyV2Suffix, LegacyScrubProxySuffix, FilmstripSuffix, LegacyFilmstripSuffix, ".filmstrip.tmp.jpg", ".scrub.tmp.mp4"} {
 		out = append(out, withExt(recording, suffix))
 	}
 	return out

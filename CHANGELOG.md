@@ -1,5 +1,11 @@
 # Changelog
 
+## 8.3.1
+
+- **Frame-by-frame stepping is steady now.** The arrow keys, comma/period and the on-screen step buttons no longer flash to a different frame after stepping. The scrub preview now keeps the recording's exact frame timestamps, only appears once its target frame is ready, and each press moves exactly one frame, even on recordings with millisecond-rounded or variable frame timestamps.
+- **The frame counter matches the picture.** The frame badge now counts the frame actually shown, starting at 0 for the first frame, instead of the requested time.
+- **The admin telemetry dashboard reads far less from the database.** Authenticated admin responses are cached for 60 seconds and cleared on changes, the dashboard auto-refreshes every 5 minutes and pauses while its tab is hidden, duplicate 7-day requests are skipped, and new covering indexes plus a combined overview query keep range scans index-only.
+
 ## 8.3.0
 
 - Redesigned the admin telemetry dashboard from top to bottom. Clear KPIs, readable charts, grouped errors, fleet snapshots, filterable installations, and a user feedback panel.

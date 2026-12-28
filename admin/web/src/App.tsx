@@ -20,6 +20,7 @@ import type {
 const PAGE_SIZE = 25;
 const FEED_LIMIT = 30;
 const FEEDBACK_LIMIT = 50;
+const AUTO_REFRESH_MS = 5 * 60_000;
 
 function messageOf(err: unknown): string {
   return err instanceof ApiError ? err.message : "Request failed";
@@ -495,61 +496,72 @@ export default function App() {
   rangeRef.current = range;
   const offsetRef = useRef(offset);
   offsetRef.current = offset;
+  const lastSuccessAtRef = useRef(0);
+  const loadInFlightRef = useRef(false);
 
   const load = useCallback(async () => {
+    loadInFlightRef.current = true;
     setLoading(true);
-    const r = rangeRef.current;
-    const off = offsetRef.current;
-    const results = await Promise.allSettled([
-      api.overview(),
-      api.versions(),
-      api.activity(r),
-      api.recording(r),
-      api.errors(r),
-      api.feed(FEED_LIMIT),
-      api.feedback(FEEDBACK_LIMIT),
-      api.installations(PAGE_SIZE, off),
-      api.health(),
-      api.insights(),
-    ]);
-    const [overviewR, versionsR, activityR, recordingR, errorsR, feedR, feedbackR, installsR, healthR, insightsR] = results;
+    try {
+      const r = rangeRef.current;
+      const off = offsetRef.current;
+      // For 7d the overview response already includes recordings_7d, so skip the duplicate recording endpoint.
+      const results = await Promise.allSettled([
+        api.overview(),
+        api.versions(),
+        api.activity(r),
+        r === "7d" ? Promise.resolve(null) : api.recording(r),
+        api.errors(r),
+        api.feed(FEED_LIMIT),
+        api.feedback(FEEDBACK_LIMIT),
+        api.installations(PAGE_SIZE, off),
+        api.health(),
+        api.insights(),
+      ]);
+      const [overviewR, versionsR, activityR, recordingR, errorsR, feedR, feedbackR, installsR, healthR, insightsR] = results;
 
-    const unauthorized = results.some(
-      (res) => res.status === "rejected" && res.reason instanceof ApiError && res.reason.status === 401,
-    );
-    if (unauthorized) {
-      setAuth("out");
+      const unauthorized = results.some(
+        (res) => res.status === "rejected" && res.reason instanceof ApiError && res.reason.status === 401,
+      );
+      if (unauthorized) {
+        setAuth("out");
+        return;
+      }
+
+      setData((prev) => ({
+        overview: overviewR.status === "fulfilled" ? overviewR.value : prev.overview,
+        versions: versionsR.status === "fulfilled" ? versionsR.value.versions : prev.versions,
+        versionsTotal: versionsR.status === "fulfilled" ? versionsR.value.total_installs : prev.versionsTotal,
+        series: activityR.status === "fulfilled" ? activityR.value.series : prev.series,
+        bucketSeconds: activityR.status === "fulfilled" ? activityR.value.bucket_seconds : prev.bucketSeconds,
+        recording: r === "7d"
+          ? (overviewR.status === "fulfilled" ? overviewR.value.recordings_7d : prev.recording)
+          : (recordingR.status === "fulfilled" && recordingR.value ? recordingR.value.stats : prev.recording),
+        errors: errorsR.status === "fulfilled" ? errorsR.value.groups : prev.errors,
+        feed: feedR.status === "fulfilled" ? feedR.value.feed : prev.feed,
+        feedback: feedbackR.status === "fulfilled" ? feedbackR.value.feedback : prev.feedback,
+        installations: installsR.status === "fulfilled" ? installsR.value.installations : prev.installations,
+        installsTotal: installsR.status === "fulfilled" ? installsR.value.total : prev.installsTotal,
+        health: healthR.status === "fulfilled" ? healthR.value : prev.health,
+        insights: insightsR.status === "fulfilled" ? insightsR.value : prev.insights,
+      }));
+
+      setFeedbackError(feedbackR.status === "rejected" ? messageOf(feedbackR.reason) : "");
+      const failures = results.filter((res, i) => res.status === "rejected" && i !== 6) as PromiseRejectedResult[];
+      if (failures.length) {
+        setError(failures.length === 1 ? messageOf(failures[0]?.reason) : `${failures.length} requests failed. Showing the data that loaded.`);
+      } else {
+        setError("");
+      }
+      if (results.some((res, i) => res.status === "fulfilled" && !(r === "7d" && i === 3))) {
+        const now = Date.now();
+        lastSuccessAtRef.current = now;
+        setUpdatedAt(Math.floor(now / 1000));
+      }
+    } finally {
+      loadInFlightRef.current = false;
       setLoading(false);
-      return;
     }
-
-    setData((prev) => ({
-      overview: overviewR.status === "fulfilled" ? overviewR.value : prev.overview,
-      versions: versionsR.status === "fulfilled" ? versionsR.value.versions : prev.versions,
-      versionsTotal: versionsR.status === "fulfilled" ? versionsR.value.total_installs : prev.versionsTotal,
-      series: activityR.status === "fulfilled" ? activityR.value.series : prev.series,
-      bucketSeconds: activityR.status === "fulfilled" ? activityR.value.bucket_seconds : prev.bucketSeconds,
-      recording: recordingR.status === "fulfilled" ? recordingR.value.stats : prev.recording,
-      errors: errorsR.status === "fulfilled" ? errorsR.value.groups : prev.errors,
-      feed: feedR.status === "fulfilled" ? feedR.value.feed : prev.feed,
-      feedback: feedbackR.status === "fulfilled" ? feedbackR.value.feedback : prev.feedback,
-      installations: installsR.status === "fulfilled" ? installsR.value.installations : prev.installations,
-      installsTotal: installsR.status === "fulfilled" ? installsR.value.total : prev.installsTotal,
-      health: healthR.status === "fulfilled" ? healthR.value : prev.health,
-      insights: insightsR.status === "fulfilled" ? insightsR.value : prev.insights,
-    }));
-
-    setFeedbackError(feedbackR.status === "rejected" ? messageOf(feedbackR.reason) : "");
-    const failures = results.filter((res, i) => res.status === "rejected" && i !== 6) as PromiseRejectedResult[];
-    if (failures.length) {
-      setError(failures.length === 1 ? messageOf(failures[0]?.reason) : `${failures.length} requests failed. Showing the data that loaded.`);
-    } else {
-      setError("");
-    }
-    if (results.some((res) => res.status === "fulfilled")) {
-      setUpdatedAt(Math.floor(Date.now() / 1000));
-    }
-    setLoading(false);
   }, []);
 
   const refreshFeedback = useCallback(async () => {
@@ -637,8 +649,21 @@ export default function App() {
   useEffect(() => {
     if (auth !== "in") return;
     void load();
-    const timer = setInterval(() => void load(), 30_000);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      if (document.hidden || loadInFlightRef.current) return;
+      void load();
+    }, AUTO_REFRESH_MS);
+    const onVisibilityChange = () => {
+      if (document.hidden || loadInFlightRef.current) return;
+      if (Date.now() - lastSuccessAtRef.current >= AUTO_REFRESH_MS) {
+        void load();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+    };
   }, [auth, load, range, offset]);
 
   async function cleanDuplicates() {

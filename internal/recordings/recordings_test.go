@@ -85,6 +85,7 @@ func TestListFindsAndExcludes(t *testing.T) {
 	writeFile(t, filepath.Join(out, "creator1", "half.mp4.partial"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "half2.partial.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.tmp.mp4"), "x")
+	writeFile(t, filepath.Join(out, "creator1", "clip.scrub-v3.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.scrub-v2.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.scrub.mp4"), "x")
 	gone := filepath.Join(out, "creator1", "gone.mp4")
@@ -290,7 +291,7 @@ func TestMetadata(t *testing.T) {
 	if err := json.Unmarshal(raw, &keys); err != nil {
 		t.Fatal(err)
 	}
-	for _, k := range []string{"duration", "fps", "frames", "width", "height"} {
+	for _, k := range []string{"duration", "fps", "frames", "width", "height", "start_time"} {
 		if _, ok := keys[k]; !ok {
 			t.Fatalf("metadata JSON missing %q: %s", k, raw)
 		}
@@ -337,14 +338,17 @@ func TestScrubProxy(t *testing.T) {
 	makeMP4(t, ffmpeg, rec)
 
 	proxy := ScrubProxyPath(rec)
-	if filepath.Base(proxy) != "rec.scrub-v2.mp4" {
+	if filepath.Base(proxy) != "rec.scrub-v3.mp4" {
 		t.Fatalf("ScrubProxyPath = %q", proxy)
 	}
 	if src, ok := ScrubProxySource(proxy); !ok || src != rec {
 		t.Fatalf("ScrubProxySource = %q,%v want %q", src, ok, rec)
 	}
+	// A v2 proxy from an older build is ignored: its timeline was shifted from
+	// the recording's, so it must never be served again.
+	writeFile(t, filepath.Join(out, "creator1", "rec.scrub-v2.mp4"), "stale-v2")
 	if lib.ScrubProxyReady(rec) {
-		t.Fatal("ready before generation")
+		t.Fatal("ready before generation (or stale v2 proxy accepted)")
 	}
 	ctx := context.Background()
 	if err := lib.EnsureScrubProxy(ctx, rec); err != nil {
@@ -406,16 +410,16 @@ func TestSidecarRoundTripAndPaths(t *testing.T) {
 
 	// SidecarPaths gating (state.py:603-613).
 	good := SidecarPaths(rec, &s)
-	if len(good) != 8 || good[0] != withExt(rec, ".json") || good[1] != withExt(rec, ".jpg") {
+	if len(good) != 9 || good[0] != withExt(rec, ".json") || good[1] != withExt(rec, ".jpg") {
 		t.Fatalf("validated SidecarPaths = %v", good)
 	}
 	other := s
 	other.File = "other.mp4"
-	if gated := SidecarPaths(rec, &other); len(gated) != 6 {
-		t.Fatalf("mismatched sidecar SidecarPaths = %v, want 6 media-cache paths only", gated)
+	if gated := SidecarPaths(rec, &other); len(gated) != 7 {
+		t.Fatalf("mismatched sidecar SidecarPaths = %v, want 7 media-cache paths only", gated)
 	}
-	if legacy := SidecarPaths(rec, nil); len(legacy) != 8 {
-		t.Fatalf("nil-sidecar SidecarPaths = %v, want 8 (legacy behavior)", legacy)
+	if legacy := SidecarPaths(rec, nil); len(legacy) != 9 {
+		t.Fatalf("nil-sidecar SidecarPaths = %v, want 9 (legacy behavior)", legacy)
 	}
 	_ = lib
 }

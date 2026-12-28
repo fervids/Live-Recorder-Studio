@@ -26,7 +26,7 @@ const (
 )
 
 // ScrubProxyPath returns the cached all-intra scrub proxy beside a recording
-// (state.py:714): <stem>.scrub-v2.mp4.
+// (state.py:714): <stem>.scrub-v3.mp4.
 func ScrubProxyPath(recording string) string {
 	return withExt(recording, ScrubProxySuffix)
 }
@@ -88,17 +88,30 @@ func (l *Library) EnsureScrubProxy(ctx context.Context, recording string) error 
 
 	tmp := withExt(path, ".scrub.tmp.mp4") // state.py:3761
 	ffmpeg := ffconv.ResolveFFmpeg(l.ffmpegConfig())
-	// Exact argv from state.py:3764-3777 (raw ffmpeg in Python; resolved here).
+	// Exact argv from state.py:3764-3777 (raw ffmpeg in Python; resolved here),
+	// plus timestamp preservation.
+	//
+	// The player seeks this proxy and the full-quality recording to the same
+	// time value and swaps between them (proxy while stepping/dragging, the
+	// recording once interaction settles). Without -copyts, ffmpeg rebases the
+	// video-only proxy (it drops the audio track, and with it the recording's
+	// earlier timeline origin), so the same time selects a different frame in
+	// the proxy than in the recording and the picture jumps when they swap.
+	// -enc_time_base demux keeps the encoder on the input stream's time base so
+	// millisecond-rounded/VFR frame timestamps survive the re-encode unchanged.
 	scale := fmt.Sprintf("scale=w='if(gt(iw,ih),min(%d,iw),min(%d,iw))':h=-2:flags=lanczos",
 		ScrubProxyLandscapeWidth, ScrubProxyPortraitWidth)
 	args := []string{
-		"-y", "-loglevel", "error", "-nostdin", "-i", path,
+		"-y", "-loglevel", "error", "-nostdin",
+		"-copyts",
+		"-i", path,
 		"-map", "0:v:0", "-an", "-sn", "-dn",
 		"-vf", scale,
 		"-c:v", "libx264", "-preset", ScrubProxyPreset,
 		"-crf", fmt.Sprint(ScrubProxyCRF),
 		"-g", "1", "-keyint_min", "1", "-sc_threshold", "0",
 		"-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
+		"-enc_time_base", "demux",
 		"-threads", "2", "-movflags", "+faststart", tmp,
 	}
 	gctx, cancel := context.WithTimeout(ctx, ScrubProxyTimeout)

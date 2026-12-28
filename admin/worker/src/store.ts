@@ -432,6 +432,43 @@ export class D1Store implements Store {
     };
   }
 
+  // One covering-index scan replaces six separate 24h event scans.
+  // idx_events_series(occurred_at, event_type, install_id, ...) covers every
+  // column below, so Turso reads range rows once with no table lookups.
+  private async eventsSummarySince(since: number) {
+    const row = await this.db
+      .prepare(
+        `SELECT
+           COUNT(*) AS events,
+           COALESCE(SUM(event_type IN ('app_error', 'recording_failed')), 0) AS errors,
+           COALESCE(SUM(event_type = 'heartbeat'), 0) AS heartbeats,
+           COALESCE(SUM(event_type = 'app_started'), 0) AS sessions,
+           COALESCE(SUM(event_type = 'recording_started'), 0) AS started,
+           COALESCE(SUM(event_type = 'recording_completed'), 0) AS completed,
+           COALESCE(SUM(event_type = 'recording_failed'), 0) AS failed,
+           COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN recording_seconds END), 0) AS seconds,
+           COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN file_size_mb END), 0) AS total_mb
+         FROM events WHERE occurred_at >= ?`,
+      )
+      .bind(since)
+      .first<Record<string, unknown>>();
+    const completed = num(row, "completed");
+    const failed = num(row, "failed");
+    const decided = completed + failed;
+    return {
+      events: num(row, "events"),
+      errors: num(row, "errors"),
+      heartbeats: num(row, "heartbeats"),
+      sessions: num(row, "sessions"),
+      started: num(row, "started"),
+      completed,
+      failed,
+      seconds: Math.round(num(row, "seconds") * 1000) / 1000,
+      total_mb: Math.round(num(row, "total_mb") * 1000) / 1000,
+      success_rate: decided ? completed / decided : null,
+    };
+  }
+
   async overview(now: number): Promise<Overview> {
     const dayAgo = now - DAY_S;
     const weekAgo = now - 7 * DAY_S;
@@ -448,12 +485,8 @@ export class D1Store implements Store {
       .bind(now - 3600, dayAgo, weekAgo, now - 30 * DAY_S)
       .first<Record<string, unknown>>();
 
-    const events24h = await this.countSince("events", "occurred_at", dayAgo);
-    const errors24h = await this.countSince(
-      "events", "occurred_at", dayAgo, "AND event_type IN ('app_error', 'recording_failed')",
-    );
+    const day = await this.eventsSummarySince(dayAgo);
     const rec7 = await this.recordingCounts(weekAgo);
-    const rec24 = await this.recordingCounts(dayAgo);
     const sessionRow = await this.db
       .prepare(
         "SELECT AVG(duration_sec) AS avg_s FROM events WHERE event_type = 'app_shutdown' AND occurred_at >= ? AND duration_sec IS NOT NULL",
@@ -471,13 +504,13 @@ export class D1Store implements Store {
         active_30d: num(inst, "active_30d"),
         active_1h: num(inst, "active_1h"),
       },
-      events_24h: events24h,
-      heartbeats_24h: await this.countSince("events", "occurred_at", dayAgo, "AND event_type = 'heartbeat'"),
-      sessions_24h: await this.countSince("events", "occurred_at", dayAgo, "AND event_type = 'app_started'"),
-      recordings_24h: { started: rec24.started, completed: rec24.completed, failed: rec24.failed, success_rate: rec24.success_rate },
+      events_24h: day.events,
+      heartbeats_24h: day.heartbeats,
+      sessions_24h: day.sessions,
+      recordings_24h: { started: day.started, completed: day.completed, failed: day.failed, success_rate: day.success_rate },
       recordings_7d: rec7,
-      errors_24h: errors24h,
-      error_rate_24h: events24h ? errors24h / events24h : null,
+      errors_24h: day.errors,
+      error_rate_24h: day.events ? day.errors / day.events : null,
       avg_session_seconds_7d: typeof avgSession === "number" && Number.isFinite(avgSession) ? avgSession : null,
     };
   }
@@ -861,10 +894,20 @@ export class D1Store implements Store {
 
   async health(now: number): Promise<HealthDiag> {
     const hourAgo = now - 3600;
-    const eventsLastHour = await this.countSince("events", "occurred_at", hourAgo);
-    const errorsLastHour = await this.countSince(
-      "events", "occurred_at", hourAgo, "AND event_type IN ('app_error', 'recording_failed')",
-    );
+    // One covering-index range scan for both 1h counts.
+    const lastHour = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS events,
+                COALESCE(SUM(event_type IN ('app_error', 'recording_failed')), 0) AS errors
+         FROM events WHERE occurred_at >= ?`,
+      )
+      .bind(hourAgo)
+      .first<Record<string, unknown>>();
+    const eventsLastHour = num(lastHour, "events");
+    const errorsLastHour = num(lastHour, "errors");
+    // Exact COUNT/MIN/MAX over the whole events table still needs one entry
+    // per event (even index-only). Avoiding it would require a maintained
+    // counter table kept in sync across ingest, dedupe, forget and prune.
     const bounds = await this.db
       .prepare("SELECT COUNT(*) AS total, MIN(occurred_at) AS oldest, MAX(occurred_at) AS newest FROM events")
       .first<Record<string, unknown>>();

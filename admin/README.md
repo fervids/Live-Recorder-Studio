@@ -98,6 +98,13 @@ Server limits (see `worker/src/ratelimit.ts`): 120 events/min per install,
 10 attempts / 15 min per IP hash. Adjust only with evidence from
 `/api/admin/health`.
 
+Free-tier read safeguards (Turso and D1 meter rows read): the dashboard
+auto-refreshes every 5 minutes, pauses while its tab is hidden, and skips the
+duplicate 7-day recording request; the Worker caches authenticated admin GET
+responses for 60 seconds (`worker/src/cache.ts`) and clears the cache on admin
+mutations; migration `0008_query_perf.sql` adds covering indexes and
+`overview()` combines its 24-hour event scans into one aggregate query.
+
 ## Deploy (one time)
 
 Prerequisites: a Cloudflare account, Node 18+, Wrangler auth
@@ -320,7 +327,7 @@ Worker.
 
 ```powershell
 cd admin
-npm test            # 87 tests: validate / auth / handler / feedback / replies / store / turso
+npm test            # 98 tests: validate / auth / handler / feedback / replies / store / turso / cache
 npm run typecheck
 npm run build:web
 ```

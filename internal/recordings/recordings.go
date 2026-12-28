@@ -31,9 +31,13 @@ import (
 
 // Suffix constants mirroring state.py:564-575.
 const (
-	ScrubProxySuffix          = ".scrub-v2.mp4" // state.py:564
-	LegacyScrubProxySuffix    = ".scrub.mp4"    // state.py:567 (pre-v2, never served)
-	PendingDeleteMarkerSuffix = ".deleting"     // state.py:575
+	// ScrubProxySuffix is the cached all-intra scrub proxy beside a recording.
+	// v3 preserves the recording's timestamps exactly; v2 and older proxies
+	// were re-timed by the video-only re-encode and are ignored.
+	ScrubProxySuffix          = ".scrub-v3.mp4"
+	LegacyScrubProxyV2Suffix  = ".scrub-v2.mp4"
+	LegacyScrubProxySuffix    = ".scrub.mp4" // state.py:567 (pre-v2, never served)
+	PendingDeleteMarkerSuffix = ".deleting"  // state.py:575
 )
 
 // Entry mirrors one dict emitted by AppState.recordings() (state.py:3893).
@@ -349,6 +353,7 @@ func (l *Library) listEntry(p string, seen map[string]struct{}) (Entry, bool) {
 		strings.HasSuffix(lower, ".partial.mp4") ||
 		strings.HasSuffix(lower, ".tmp.mp4") ||
 		strings.HasSuffix(lower, ScrubProxySuffix) ||
+		strings.HasSuffix(lower, LegacyScrubProxyV2Suffix) ||
 		strings.HasSuffix(lower, LegacyScrubProxySuffix) {
 		return Entry{}, false
 	}

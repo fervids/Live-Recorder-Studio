@@ -20,7 +20,8 @@ func TestDeleteHappyPath(t *testing.T) {
 	writeFile(t, rec, "video")
 	writeFile(t, filepath.Join(dir, "rec.json"), `{"file":"rec.mp4"}`)
 	writeFile(t, filepath.Join(dir, "rec.jpg"), "jpg")
-	writeFile(t, filepath.Join(dir, "rec.scrub-v2.mp4"), "scrub")
+	writeFile(t, filepath.Join(dir, "rec.scrub-v3.mp4"), "scrub")
+	writeFile(t, filepath.Join(dir, "rec.scrub-v2.mp4"), "legacy-scrub-v2")
 	writeFile(t, filepath.Join(dir, "rec.scrub.mp4"), "legacy-scrub")
 	writeFile(t, filepath.Join(dir, "rec.scrub.tmp.mp4"), "scrub-tmp")
 
@@ -35,6 +36,7 @@ func TestDeleteHappyPath(t *testing.T) {
 		rec,
 		filepath.Join(dir, "rec.json"),
 		filepath.Join(dir, "rec.jpg"),
+		filepath.Join(dir, "rec.scrub-v3.mp4"),
 		filepath.Join(dir, "rec.scrub-v2.mp4"),
 		filepath.Join(dir, "rec.scrub.mp4"),
 		filepath.Join(dir, "rec.scrub.tmp.mp4"),
@@ -192,7 +194,7 @@ func TestCleanupRetention(t *testing.T) {
 	writeFile(t, oldRec, "x")
 	writeFile(t, filepath.Join(dir, "old.json"), `{"file":"old.mp4"}`)
 	writeFile(t, filepath.Join(dir, "old.jpg"), "x")
-	writeFile(t, filepath.Join(dir, "old.scrub-v2.mp4"), "x")
+	writeFile(t, filepath.Join(dir, "old.scrub-v3.mp4"), "x")
 
 	// Stale by mtime, sidecar does NOT describe it: the mp4 and scrub
 	// proxy go, but the unproven .json/.jpg must survive (state.py:4382).
@@ -252,7 +254,7 @@ func TestCleanupRetention(t *testing.T) {
 	}
 	// Valid sidecars went with old; unproven ones stayed with old2.
 	if existsPath(filepath.Join(dir, "old.json")) || existsPath(filepath.Join(dir, "old.jpg")) ||
-		existsPath(filepath.Join(dir, "old.scrub-v2.mp4")) {
+		existsPath(filepath.Join(dir, "old.scrub-v3.mp4")) {
 		t.Fatal("valid sidecars of old.mp4 survived retention")
 	}
 	if !existsPath(filepath.Join(dir, "old2.json")) || !existsPath(filepath.Join(dir, "old2.jpg")) {

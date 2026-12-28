@@ -362,4 +362,217 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     expect(Number(canonical.rows[0]?.[2])).toBe(NOW - 500);
     expect(Number(canonical.rows[0]?.[3])).toBe(NOW - 500);
   });
+
+  async function explain(client: Client, sql: string, args: (string | number | null)[] = []): Promise<string[]> {
+    const rs = await client.execute({ sql: `EXPLAIN QUERY PLAN ${sql}`, args });
+    return rs.rows.map((row) => String(row[rs.columns.indexOf("detail")]));
+  }
+
+  function insertEventSql(
+    eventId: string,
+    type: string,
+    occurredAt: number,
+    extra: {
+      duration_sec?: number | null;
+      recording_seconds?: number | null;
+      file_size_mb?: number | null;
+      error_kind?: string | null;
+      error_stage?: string | null;
+      error_detail?: string | null;
+    } = {},
+  ) {
+    return {
+      sql: `INSERT INTO events (
+              event_id, install_id, event_type, occurred_at, received_at,
+              duration_sec, recording_seconds, file_size_mb,
+              error_kind, error_stage, error_detail, dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        eventId, INSTALL_A, type, occurredAt, occurredAt,
+        extra.duration_sec ?? null,
+        extra.recording_seconds ?? null,
+        extra.file_size_mb ?? null,
+        extra.error_kind ?? null,
+        extra.error_stage ?? null,
+        extra.error_detail ?? null,
+        `dedupe-${eventId}`,
+      ] as (string | number | null)[],
+    };
+  }
+
+  it("applies migration 0008 and uses its covering indexes for dashboard range scans", async () => {
+    const { client } = openStore();
+    const indexes = await client.execute(
+      "SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_events_series', 'idx_events_error_group') ORDER BY name",
+    );
+    expect(indexes.rows.map((r) => String(r[0]))).toEqual(["idx_events_error_group", "idx_events_series"]);
+
+    const dayAgo = NOW - 86400;
+    const seriesPlan = await explain(
+      client,
+      `SELECT CAST(occurred_at / ? AS INTEGER) * CAST(? AS INTEGER) AS bucket,
+              COUNT(*) AS total, COUNT(DISTINCT install_id) AS active_installs,
+              COALESCE(SUM(event_type = 'recording_started'), 0) AS recordings_started
+       FROM events WHERE occurred_at >= ? GROUP BY bucket ORDER BY bucket`,
+      [86400, 86400, dayAgo],
+    );
+    expect(seriesPlan.join(" ")).toContain("COVERING INDEX idx_events_series");
+    expect(seriesPlan.join(" ")).not.toContain("TABLE events");
+
+    const dayPlan = await explain(
+      client,
+      `SELECT COUNT(*) AS events,
+              COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN file_size_mb END), 0) AS total_mb
+       FROM events WHERE occurred_at >= ?`,
+      [dayAgo],
+    );
+    expect(dayPlan.join(" ")).toContain("COVERING INDEX idx_events_series");
+
+    // With table statistics available the planner chooses the covering error
+    // index instead of idx_events_type_time + per-row table lookups.
+    await client.execute({
+      sql: "INSERT INTO installations (install_id, first_seen_at, last_seen_at) VALUES (?, ?, ?)",
+      args: [INSTALL_A, NOW - 100, NOW - 100],
+    });
+    await client.execute(insertEventSql("e1", "app_error", NOW - 10, { error_kind: "net", error_detail: "timeout" }));
+    await client.execute("ANALYZE");
+    const errorPlan = await explain(
+      client,
+      `SELECT COALESCE(error_kind, 'other') AS error_kind,
+              MAX(COALESCE(error_stage, 'app')) AS error_stage,
+              NULLIF(NULLIF(error_detail, ''), 'unclassified') AS error_detail,
+              COUNT(*) AS count, MAX(occurred_at) AS last_seen_at
+       FROM events
+       WHERE occurred_at >= ? AND event_type IN ('app_error', 'recording_failed')
+       GROUP BY COALESCE(error_kind, 'other'), NULLIF(NULLIF(error_detail, ''), 'unclassified')
+       ORDER BY count DESC LIMIT ?`,
+      [dayAgo, 20],
+    );
+    expect(errorPlan.join(" ")).toContain("COVERING INDEX idx_events_error_group");
+  });
+
+  it("overview returns numerically identical metrics to the six-scan version", async () => {
+    const { store, client } = openStore();
+
+    // Reference implementation of the pre-optimization overview queries.
+    const one = async (sql: string, args: (string | number | null)[] = []) => {
+      const rs = await client.execute({ sql, args });
+      const obj: Record<string, unknown> = {};
+      rs.columns.forEach((c, i) => { obj[c] = rs.rows[0]?.[i]; });
+      return obj;
+    };
+    const ref = (row: Record<string, unknown>, key: string) =>
+      typeof row[key] === "number" && Number.isFinite(row[key]) ? (row[key] as number) : 0;
+
+    const referenceOverview = async (now: number) => {
+      const dayAgo = now - 86400;
+      const weekAgo = now - 7 * 86400;
+      const inst = await one(
+        `SELECT COUNT(*) AS total,
+                COALESCE(SUM(last_seen_at >= ?), 0) AS active_1h,
+                COALESCE(SUM(last_seen_at >= ?), 0) AS active_24h,
+                COALESCE(SUM(last_seen_at >= ?), 0) AS active_7d,
+                COALESCE(SUM(last_seen_at >= ?), 0) AS active_30d
+         FROM installations`,
+        [now - 3600, dayAgo, weekAgo, now - 30 * 86400],
+      );
+      const events24h = ref(await one("SELECT COUNT(*) AS n FROM events WHERE occurred_at >= ?", [dayAgo]), "n");
+      const errors24h = ref(
+        await one("SELECT COUNT(*) AS n FROM events WHERE occurred_at >= ? AND event_type IN ('app_error', 'recording_failed')", [dayAgo]),
+        "n",
+      );
+      const recordingCounts = async (since: number) => {
+        const row = await one(
+          `SELECT COALESCE(SUM(event_type = 'recording_started'), 0) AS started,
+                  COALESCE(SUM(event_type = 'recording_completed'), 0) AS completed,
+                  COALESCE(SUM(event_type = 'recording_failed'), 0) AS failed,
+                  COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN recording_seconds END), 0) AS seconds,
+                  COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN file_size_mb END), 0) AS total_mb
+           FROM events WHERE occurred_at >= ?`,
+          [since],
+        );
+        const completed = ref(row, "completed");
+        const failed = ref(row, "failed");
+        const seconds = ref(row, "seconds");
+        const decided = completed + failed;
+        return {
+          started: ref(row, "started"),
+          completed,
+          failed,
+          seconds: Math.round(seconds * 1000) / 1000,
+          avg_seconds: completed ? seconds / completed : null,
+          success_rate: decided ? completed / decided : null,
+          total_mb: Math.round(ref(row, "total_mb") * 1000) / 1000,
+        };
+      };
+      const rec7 = await recordingCounts(weekAgo);
+      const rec24 = await recordingCounts(dayAgo);
+      const avgSession = (await one(
+        "SELECT AVG(duration_sec) AS avg_s FROM events WHERE event_type = 'app_shutdown' AND occurred_at >= ? AND duration_sec IS NOT NULL",
+        [weekAgo],
+      )).avg_s;
+      return {
+        generated_at: now,
+        installs: {
+          total: ref(inst, "total"),
+          active_24h: ref(inst, "active_24h"),
+          active_7d: ref(inst, "active_7d"),
+          active_30d: ref(inst, "active_30d"),
+          active_1h: ref(inst, "active_1h"),
+        },
+        events_24h: events24h,
+        heartbeats_24h: ref(await one("SELECT COUNT(*) AS n FROM events WHERE occurred_at >= ? AND event_type = 'heartbeat'", [dayAgo]), "n"),
+        sessions_24h: ref(await one("SELECT COUNT(*) AS n FROM events WHERE occurred_at >= ? AND event_type = 'app_started'", [dayAgo]), "n"),
+        recordings_24h: { started: rec24.started, completed: rec24.completed, failed: rec24.failed, success_rate: rec24.success_rate },
+        recordings_7d: rec7,
+        errors_24h: errors24h,
+        error_rate_24h: events24h ? errors24h / events24h : null,
+        avg_session_seconds_7d: typeof avgSession === "number" && Number.isFinite(avgSession) ? avgSession : null,
+      };
+    };
+
+    expect(await store.overview(NOW)).toEqual(await referenceOverview(NOW));
+
+    await client.execute({
+      sql: "INSERT INTO installations (install_id, first_seen_at, last_seen_at) VALUES (?, ?, ?)",
+      args: [INSTALL_A, NOW - 8 * 86400, NOW - 100],
+    });
+    const rows = [
+      insertEventSql("e01", "heartbeat", NOW - 3600),
+      insertEventSql("e02", "heartbeat", NOW - 100),
+      insertEventSql("e03", "app_started", NOW - 7200),
+      insertEventSql("e04", "app_shutdown", NOW - 7000, { duration_sec: 180 }),
+      insertEventSql("e05", "recording_started", NOW - 6000),
+      insertEventSql("e06", "recording_started", NOW - 5000),
+      insertEventSql("e07", "recording_completed", NOW - 4500, { recording_seconds: 100.1234, file_size_mb: 12.3456 }),
+      insertEventSql("e08", "recording_completed", NOW - 4000, { recording_seconds: 50.5, file_size_mb: 3.25 }),
+      insertEventSql("e09", "recording_completed", NOW - 3500, { recording_seconds: 0.0004, file_size_mb: 0.0004 }),
+      insertEventSql("e10", "recording_failed", NOW - 3000, { error_kind: "network", error_stage: "download", error_detail: "timeout" }),
+      insertEventSql("e11", "app_error", NOW - 2500, { error_kind: "network", error_detail: "timeout" }),
+      insertEventSql("e12", "recording_started", NOW - 2 * 86400),
+      insertEventSql("e13", "recording_completed", NOW - 2 * 86400 - 10, { recording_seconds: 20.1111, file_size_mb: 1.5 }),
+      insertEventSql("e14", "recording_completed", NOW - 3 * 86400, { recording_seconds: 10, file_size_mb: 0.5 }),
+      insertEventSql("e15", "recording_failed", NOW - 4 * 86400, { error_kind: "disk", error_stage: "write", error_detail: "full" }),
+      insertEventSql("e16", "app_shutdown", NOW - 5 * 86400, { duration_sec: 120 }),
+      insertEventSql("e17", "recording_completed", NOW - 9 * 86400, { recording_seconds: 9999, file_size_mb: 9999 }),
+      insertEventSql("e18", "app_shutdown", NOW - 9 * 86400, { duration_sec: 9999 }),
+    ];
+    for (const row of rows) await client.execute(row);
+
+    const overview = await store.overview(NOW);
+    expect(overview).toEqual(await referenceOverview(NOW));
+    expect(overview.installs).toEqual({ total: 1, active_1h: 1, active_24h: 1, active_7d: 1, active_30d: 1 });
+    expect(overview.events_24h).toBe(11);
+    expect(overview.errors_24h).toBe(2);
+    expect(overview.error_rate_24h).toBe(2 / 11);
+    expect(overview.heartbeats_24h).toBe(2);
+    expect(overview.sessions_24h).toBe(1);
+    expect(overview.recordings_24h).toEqual({ started: 2, completed: 3, failed: 1, success_rate: 0.75 });
+    expect(overview.recordings_7d).toEqual({
+      started: 3, completed: 5, failed: 2,
+      seconds: 180.735, avg_seconds: 180.7349 / 5, success_rate: 5 / 7,
+      total_mb: 17.596,
+    });
+    expect(overview.avg_session_seconds_7d).toBe(150);
+  });
 });
