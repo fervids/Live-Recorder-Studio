@@ -27,7 +27,6 @@ import (
 
 	"github.com/fervids/Live-Recorder-Studio/internal/cookiehelper"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
-	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/telemetry"
 	"github.com/fervids/Live-Recorder-Studio/internal/updater"
@@ -83,6 +82,9 @@ type Server struct {
 	OnSettingsSaved func(settings map[string]any)
 	// ActiveRecordings returns usernames currently recording; defaults to State.
 	ActiveRecordings func() []string
+	// ActiveRecordingPaths returns canonical paths currently being written;
+	// defaults to State.
+	ActiveRecordingPaths func() map[string]bool
 	// OnShowWindow brings the app window forward (single-instance second
 	// launch); nil in headless mode.
 	OnShowWindow   func()
@@ -547,10 +549,7 @@ func (s *Server) bootstrap() map[string]any {
 	for i, e := range logs {
 		logMaps[i] = map[string]any{"ts": e.TS, "level": e.Level, "message": e.Message}
 	}
-	allRecordings := s.recordingsLib().List()
-	if allRecordings == nil {
-		allRecordings = []recordings.Entry{}
-	}
+	allRecordings := s.recordingEntries()
 	var storageBytes int64
 	for _, e := range allRecordings {
 		storageBytes += e.Size

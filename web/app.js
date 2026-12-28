@@ -3371,7 +3371,8 @@ function recordingIsOpen(rec) {
 
 function openRecordingsDeleteModal(paths, opener = null) {
   if (state.recordingsBulkBusy) return;
-  const recs = paths.map((path) => state.recordings.find((r) => r.path === path)).filter(Boolean);
+  const recs = paths.map((path) => state.recordings.find((r) => r.path === path))
+    .filter((r) => r && !r.recording);
   if (!recs.length) return;
   const modal = $("#recordingsDeleteModal");
   if (!modal) return;
@@ -3504,7 +3505,7 @@ function confirmRecordingsDelete() {
 }
 
 function openRecordingActionModal(rec, kind, opener = null) {
-  if (state.recordingsBulkBusy || !rec) return;
+  if (state.recordingsBulkBusy || !rec || rec.recording) return;
   const modal = $("#recordingActionModal");
   if (!modal) return;
   pendingRecordingAction = { rec, kind };
@@ -3572,10 +3573,11 @@ async function loadRecordings() {
     // Keep the Stats storage total live: it is only seeded at bootstrap, so
     // without this adds/deletes would not show until the next relaunch.
     state.storageBytes = state.recordings.reduce((s, r) => s + (Number(r.size) || 0), 0);
-    // Drop selections for files that disappeared on disk since the last load.
-    const paths = new Set(state.recordings.map((r) => r.path));
+    // Drop selections for files that disappeared or started recording since
+    // the last load.
+    const selectable = new Set(state.recordings.filter((r) => !r.recording).map((r) => r.path));
     [...state.selectedRecordings].forEach((path) => {
-      if (!paths.has(path)) state.selectedRecordings.delete(path);
+      if (!selectable.has(path)) state.selectedRecordings.delete(path);
     });
     renderRecordings();
     updateNavBadges();
@@ -3601,10 +3603,11 @@ function renderRecordings() {
     });
   const total = list.reduce((s, r) => s + (r.size || 0), 0);
   $("#recMeta").textContent = `${list.length} file${list.length === 1 ? "" : "s"} · ${fmtBytes(total)}`;
-  // Bulk actions must never touch a recording hidden by the search filter.
-  const visible = new Set(list.map((r) => r.path));
+  // Bulk actions must never touch a recording hidden by the search filter or
+  // one that is still being recorded.
+  const selectable = new Set(list.filter((r) => !r.recording).map((r) => r.path));
   [...state.selectedRecordings].forEach((path) => {
-    if (!visible.has(path)) state.selectedRecordings.delete(path);
+    if (!selectable.has(path)) state.selectedRecordings.delete(path);
   });
   const table = $("#recTable");
   table.innerHTML = "";
@@ -3640,9 +3643,10 @@ function renderRecordings() {
     return;
   }
   list.forEach((rec) => {
+    const locked = rec.recording === true;
     const row = document.createElement("div");
-    const selected = state.selectedRecordings.has(rec.path);
-    row.className = `rec-row${selected ? " is-selected" : ""}`;
+    const selected = !locked && state.selectedRecordings.has(rec.path);
+    row.className = `rec-row${selected ? " is-selected" : ""}${locked ? " is-recording" : ""}`;
     row.dataset.path = rec.path;  // lets a finished thumbnail update only this row
     const when = new Date((rec.mtime || 0) * 1000).toLocaleString();
     // Server-side thumbnails (ffmpeg) are reliable and cached; fall back to the
@@ -3650,21 +3654,37 @@ function renderRecordings() {
     const thumbnail = rec.thumbnail
       || state.thumbnailCache.get(rec.path)
       || `/api/recordings/thumb?path=${encodeURIComponent(rec.path)}`;
+    const thumbInner = thumbnail
+      ? `<img src="${esc(thumbnail)}" alt="" width="80" height="46" loading="lazy" />`
+      : '<span aria-hidden="true">▶</span>';
     const meta = rec.metadata || {};
     const metaLine = [meta.nickname ? `@${meta.nickname}` : "", meta.title || ""]
       .filter(Boolean)
       .join(" · ");
     const folder = rec.path.split("\\").slice(-2, -1)[0] || "";
     const subParts = [when, metaLine, folder].filter(Boolean);
+    const subLine = subParts.join(" · ");
     const seekable = rec.faststart !== false;
-    row.innerHTML = `
+    if (locked) {
+      row.innerHTML = `
+      <label class="rec-check"><input type="checkbox" disabled aria-label="${esc(rec.name)} is recording"/></label>
+      <div class="rec-thumb" aria-hidden="true">${thumbInner}</div>
+      <div class="rec-id">
+        <span class="rec-name" title="${esc(rec.path)}">${esc(rec.name)}</span>
+        <div class="rec-sub" title="${esc(subLine)}">${esc(subLine)}</div>
+      </div>
+      <div class="rec-status"><span class="status-chip live"><span class="sdot"></span>Recording</span></div>
+      <div class="num rec-size">${fmtBytes(rec.size)}</div>
+      <div class="rec-actions" aria-hidden="true"></div>`;
+    } else {
+      row.innerHTML = `
       <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""} ${state.recordingsBulkBusy ? "disabled" : ""} aria-label="Select ${esc(rec.name)}"/></label>
       <button class="rec-thumb" type="button" data-thumb title="Open player" aria-label="Open ${esc(rec.name)} in player">
-        ${thumbnail ? `<img src="${esc(thumbnail)}" alt="" width="80" height="46" loading="lazy" />` : '<span aria-hidden="true">▶</span>'}
+        ${thumbInner}
       </button>
       <div class="rec-id">
         <button class="rec-name" type="button" data-open-title title="${esc(rec.path)}">${esc(rec.name)}</button>
-        <div class="rec-sub" title="${esc(subParts.join(" · "))}">${esc(subParts.join(" · "))}</div>
+        <div class="rec-sub" title="${esc(subLine)}">${esc(subLine)}</div>
       </div>
       <div class="rec-status">${seekable ? "" : `
         <span class="status-chip warn"><span class="sdot"></span>Not seekable</span>
@@ -3687,70 +3707,71 @@ function renderRecordings() {
           </div>
         </div>
       </div>`;
-    row.querySelector("[data-select]").addEventListener("click", (e) => {
-      if (state.recordingsBulkBusy) {
-        updateRecordingBulkActions();
-        return;
-      }
-      const box = e.currentTarget;
-      const on = box.checked;
-      const anchor = recSelectAnchorPath;
-      if (e.shiftKey && anchor && anchor !== rec.path) {
-        const paths = [...table.querySelectorAll(".rec-row")].map((r) => r.dataset.path);
-        const from = paths.indexOf(anchor);
-        const to = paths.indexOf(rec.path);
-        if (from >= 0 && to >= 0) {
-          const lo = Math.min(from, to), hi = Math.max(from, to);
-          for (let i = lo; i <= hi; i++) {
-            if (on) state.selectedRecordings.add(paths[i]);
-            else state.selectedRecordings.delete(paths[i]);
-          }
+      row.querySelector("[data-select]").addEventListener("click", (e) => {
+        if (state.recordingsBulkBusy) {
+          updateRecordingBulkActions();
+          return;
+        }
+        const box = e.currentTarget;
+        const on = box.checked;
+        const anchor = recSelectAnchorPath;
+        if (e.shiftKey && anchor && anchor !== rec.path) {
+          const paths = [...table.querySelectorAll(".rec-row:not(.is-recording)")].map((r) => r.dataset.path);
+          const from = paths.indexOf(anchor);
+          const to = paths.indexOf(rec.path);
+          if (from >= 0 && to >= 0) {
+            const lo = Math.min(from, to), hi = Math.max(from, to);
+            for (let i = lo; i <= hi; i++) {
+              if (on) state.selectedRecordings.add(paths[i]);
+              else state.selectedRecordings.delete(paths[i]);
+            }
+          } else if (on) state.selectedRecordings.add(rec.path);
+          else state.selectedRecordings.delete(rec.path);
         } else if (on) state.selectedRecordings.add(rec.path);
         else state.selectedRecordings.delete(rec.path);
-      } else if (on) state.selectedRecordings.add(rec.path);
-      else state.selectedRecordings.delete(rec.path);
-      recSelectAnchorPath = rec.path;
-      updateRecordingBulkActions();
-    });
-    row.querySelector("[data-repair]").addEventListener("click", () => {
-      openRecordingActionModal(rec, "repair", row.querySelector(".menu-trigger"));
-    });
-    const optimize = row.querySelector("[data-optimize]");
-    if (optimize) optimize.addEventListener("click", () => openRecordingActionModal(rec, "optimize", optimize));
-    row.querySelector("[data-optimize-menu]")?.addEventListener("click", () =>
-      openRecordingActionModal(rec, "optimize", row.querySelector(".menu-trigger"))
-    );
-    row.querySelector("[data-edit]").addEventListener("click", () =>
-      openRecordingEditor(rec)
-    );
-    row.querySelector("[data-play]").addEventListener("click", () =>
-      openRecordingPlayer(rec)
-    );
-    row.querySelector("[data-thumb]").addEventListener("click", () => openRecordingPlayer(rec));
-    row.querySelector("[data-open-title]").addEventListener("click", () => openRecordingPlayer(rec));
-    row.querySelector("[data-reveal]").addEventListener("click", async () => {
-      try {
-        await api("/api/recordings/reveal", { method: "POST", body: JSON.stringify({ path: rec.path }) });
-      } catch (e) { toast(e.message, "error"); }
-    });
-    row.querySelector("[data-del]").addEventListener("click", () => {
-      closeRowMenus();
-      openRecordingsDeleteModal([rec.path], row.querySelector(".menu-trigger"));
-    });
-    const menuTrigger = row.querySelector(".menu-trigger");
-    const menu = row.querySelector(".menu");
-    if (menuTrigger && menu) {
-      menuTrigger.addEventListener("click", (e) => {
-        e.stopPropagation();
-        const open = menu.hidden;
-        closeRowMenus();
-        if (open) {
-          menu.hidden = false;
-          menuTrigger.setAttribute("aria-expanded", "true");
-        }
+        recSelectAnchorPath = rec.path;
+        updateRecordingBulkActions();
       });
+      row.querySelector("[data-repair]").addEventListener("click", () => {
+        openRecordingActionModal(rec, "repair", row.querySelector(".menu-trigger"));
+      });
+      const optimize = row.querySelector("[data-optimize]");
+      if (optimize) optimize.addEventListener("click", () => openRecordingActionModal(rec, "optimize", optimize));
+      row.querySelector("[data-optimize-menu]")?.addEventListener("click", () =>
+        openRecordingActionModal(rec, "optimize", row.querySelector(".menu-trigger"))
+      );
+      row.querySelector("[data-edit]").addEventListener("click", () =>
+        openRecordingEditor(rec)
+      );
+      row.querySelector("[data-play]").addEventListener("click", () =>
+        openRecordingPlayer(rec)
+      );
+      row.querySelector("[data-thumb]").addEventListener("click", () => openRecordingPlayer(rec));
+      row.querySelector("[data-open-title]").addEventListener("click", () => openRecordingPlayer(rec));
+      row.querySelector("[data-reveal]").addEventListener("click", async () => {
+        try {
+          await api("/api/recordings/reveal", { method: "POST", body: JSON.stringify({ path: rec.path }) });
+        } catch (e) { toast(e.message, "error"); }
+      });
+      row.querySelector("[data-del]").addEventListener("click", () => {
+        closeRowMenus();
+        openRecordingsDeleteModal([rec.path], row.querySelector(".menu-trigger"));
+      });
+      const menuTrigger = row.querySelector(".menu-trigger");
+      const menu = row.querySelector(".menu");
+      if (menuTrigger && menu) {
+        menuTrigger.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const open = menu.hidden;
+          closeRowMenus();
+          if (open) {
+            menu.hidden = false;
+            menuTrigger.setAttribute("aria-expanded", "true");
+          }
+        });
+      }
+      row.querySelectorAll(".menu-item").forEach((item) => item.addEventListener("click", () => closeRowMenus()));
     }
-    row.querySelectorAll(".menu-item").forEach((item) => item.addEventListener("click", () => closeRowMenus()));
     table.appendChild(row);
     // If the server-side (ffmpeg) thumbnail fails to load, fall back to the
     // in-browser generator so a preview still appears.
@@ -3867,25 +3888,27 @@ function releaseRecordingMedia(path) {
 function updateRecordingBulkActions() {
   const busy = state.recordingsBulkBusy;
   const rows = [...document.querySelectorAll("#recTable .rec-row")];
-  const visible = new Set(rows.map((r) => r.dataset.path));
+  const selectableRows = rows.filter((r) => !r.classList.contains("is-recording"));
+  const visible = new Set(selectableRows.map((r) => r.dataset.path));
   for (const path of [...state.selectedRecordings]) {
     if (!visible.has(path)) state.selectedRecordings.delete(path);
   }
-  const selected = state.recordings.filter((r) => state.selectedRecordings.has(r.path) && visible.has(r.path));
+  const selected = state.recordings.filter((r) => !r.recording && state.selectedRecordings.has(r.path) && visible.has(r.path));
   const count = selected.length;
   const selectedBytes = selected.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
   rows.forEach((row) => {
-    const on = state.selectedRecordings.has(row.dataset.path);
+    const locked = row.classList.contains("is-recording");
+    const on = !locked && state.selectedRecordings.has(row.dataset.path);
     row.classList.toggle("is-selected", on);
     const cb = row.querySelector("[data-select]");
     if (cb) {
       cb.checked = on;
-      cb.disabled = !!busy;
+      cb.disabled = !!busy || locked;
     }
   });
   const all = $("#recSelectAll");
   if (all) {
-    const total = rows.length;
+    const total = selectableRows.length;
     all.disabled = total === 0 || !!busy;
     all.checked = total > 0 && count === total;
     all.indeterminate = count > 0 && count < total;
@@ -4860,6 +4883,7 @@ async function buildFilmstrip(token, epoch, rec) {
 }
 
 async function openRecordingPlayer(rec) {
+  if (!rec || rec.recording) return;
   if ($("#editorModal")?.classList.contains("open")) closeRecordingEditor();
   const modal = $("#playerModal");
   const player = $("#recordingPlayer");
@@ -5183,7 +5207,7 @@ function waitEditMetadata(v) {
 }
 
 async function openRecordingEditor(rec) {
-  if (!rec) return;
+  if (!rec || rec.recording) return;
   // One modal at a time: the editor has its own scrub video and seek queue.
   if ($("#playerModal").classList.contains("open")) closeRecordingPlayer();
   state.editResult = null;  // so cancelEditSave() restores the "Cancel" label
@@ -6349,11 +6373,14 @@ function handleEvent(msg) {
     }
     case "job": {
       const name = (msg.username || "").toLowerCase();
-      if (msg.job) state.jobs[name] = msg.job;
       const acc = state.accounts.find((a) => a.username.toLowerCase() === name);
+      const prevJob = state.jobs[name];
+      const prevStatus = prevJob?.status || acc?.job_status || "";
+      const prevOutput = prevJob?.output_file || "";
+      if (msg.job) state.jobs[name] = msg.job;
+      const nextStatus = msg.job?.status || "";
+      const nextOutput = msg.job?.output_file || "";
       if (acc && msg.job) {
-        const prevStatus = acc.job_status || "";
-        const nextStatus = msg.job.status || "";
         acc.job_status = nextStatus;
         acc.elapsed = msg.job.elapsed;
         acc.bytes = msg.job.bytes_written;
@@ -6364,6 +6391,7 @@ function handleEvent(msg) {
           else if (nextStatus === "error") playCue("error");
         }
       }
+      if (state.page === "recordings" && acc && msg.job && (prevStatus !== nextStatus || prevOutput !== nextOutput)) loadRecordings();
       renderStudioLive();
       syncUpdateRecordingWarning();
       break;
@@ -7158,7 +7186,7 @@ $("#recSelectAll").addEventListener("change", (e) => {
     updateRecordingBulkActions();
     return;
   }
-  const paths = [...document.querySelectorAll("#recTable .rec-row")].map((r) => r.dataset.path);
+  const paths = [...document.querySelectorAll("#recTable .rec-row:not(.is-recording)")].map((r) => r.dataset.path);
   paths.forEach((path) => e.target.checked
     ? state.selectedRecordings.add(path)
     : state.selectedRecordings.delete(path));

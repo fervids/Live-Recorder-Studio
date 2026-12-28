@@ -2759,3 +2759,13 @@ body.mv .strip.grid-mode.compact-tiles .tile.video .tile-meta { font-size: 9px; 
 body.mv .strip.grid-mode.compact-tiles .tile.video.is-paused .tile-pause-btn {
   padding: 4px 8px; font-size: 10px;
 }
+
+/* A recording still being written is locked: no selection, player, trim or menu. */
+.rec-row.is-recording,
+.rec-row.is-recording:hover { background: transparent; }
+.rec-row.is-recording .rec-thumb,
+.rec-row.is-recording .rec-thumb:hover { cursor: default; border-color: var(--border-soft); }
+.rec-row.is-recording .rec-thumb img { opacity: .78; }
+.rec-row.is-recording .rec-name,
+.rec-row.is-recording .rec-name:hover { cursor: default; color: var(--text); }
+body[data-theme="light"] .rec-row.is-recording:hover { background: transparent; }

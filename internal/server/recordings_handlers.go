@@ -19,12 +19,21 @@ func (s *Server) recordingsLib() *recordings.Library {
 	return s.State.RecordingsLibrary()
 }
 
-func (s *Server) recordingsListHandler(w http.ResponseWriter, r *http.Request) {
+// recordingEntries lists recordings and flags files an active capture job is
+// still writing so the UI can lock them behind a "Recording" status.
+func (s *Server) recordingEntries() []recordings.Entry {
 	entries := s.recordingsLib().List()
 	if entries == nil {
 		entries = []recordings.Entry{}
 	}
-	s.writeJSON(w, r, 200, map[string]any{"recordings": entries})
+	for i := range entries {
+		entries[i].Recording = s.isActiveRecording(entries[i].Path)
+	}
+	return entries
+}
+
+func (s *Server) recordingsListHandler(w http.ResponseWriter, r *http.Request) {
+	s.writeJSON(w, r, 200, map[string]any{"recordings": s.recordingEntries()})
 }
 
 func (s *Server) recordingThumbHandler(w http.ResponseWriter, r *http.Request) {

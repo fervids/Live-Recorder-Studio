@@ -20,6 +20,9 @@ import (
 // (mirror server.py handlers).
 
 func (s *Server) isActiveRecording(p string) bool {
+	if s.ActiveRecordingPaths != nil {
+		return s.ActiveRecordingPaths()[resolvePathForCompare(p)]
+	}
 	return s.State.IsActiveRecordingPath(p)
 }
 

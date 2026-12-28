@@ -52,6 +52,7 @@ type Entry struct {
 	Status    string          `json:"status"`
 	Extension string          `json:"extension"`
 	Faststart bool            `json:"faststart"`
+	Recording bool            `json:"recording,omitempty"`
 	Metadata  json.RawMessage `json:"metadata"`
 	Thumbnail string          `json:"thumbnail"`
 }

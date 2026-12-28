@@ -46,6 +46,12 @@ func genMP4(t *testing.T, path string) {
 // containing creator/clip.mp4.
 func newRecordingsServer(t *testing.T) (*httptest.Server, string) {
 	t.Helper()
+	ts, _, clip := newRecordingsServerState(t)
+	return ts, clip
+}
+
+func newRecordingsServerState(t *testing.T) (*httptest.Server, *Server, string) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "state.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +67,7 @@ func newRecordingsServer(t *testing.T) (*httptest.Server, string) {
 	srv := New(appState, web, false, t.TempDir())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
-	return ts, clip
+	return ts, srv, clip
 }
 
 func TestRecordingsListAndFileRange(t *testing.T) {
@@ -106,6 +112,56 @@ func TestRecordingsListAndFileRange(t *testing.T) {
 }
 
 func outDir2(clip string) string { return filepath.Dir(filepath.Dir(clip)) }
+
+func TestRecordingsListMarksActive(t *testing.T) {
+	ts, srv, clip := newRecordingsServerState(t)
+	active := true
+	srv.ActiveRecordingPaths = func() map[string]bool {
+		if !active {
+			return nil
+		}
+		return map[string]bool{resolvePathForCompare(clip): true}
+	}
+
+	code, out, _ := call(t, ts, "GET", "/api/recordings", "")
+	recs, _ := out["recordings"].([]any)
+	if code != 200 || len(recs) != 1 {
+		t.Fatalf("active list = %d %v", code, out)
+	}
+	entry, _ := recs[0].(map[string]any)
+	if entry["recording"] != true {
+		t.Fatalf("active entry = %v, want recording=true", entry)
+	}
+
+	code, boot, _ := call(t, ts, "GET", "/api/bootstrap", "")
+	bootRecs, _ := boot["recordings"].([]any)
+	if code != 200 || len(bootRecs) != 1 {
+		t.Fatalf("active bootstrap = %d %v", code, boot)
+	}
+	if bootEntry, _ := bootRecs[0].(map[string]any); bootEntry["recording"] != true {
+		t.Fatalf("bootstrap entry = %v, want recording=true", bootEntry)
+	}
+
+	// Active files stay locked even if a client bypasses the UI.
+	code, out, _ = call(t, ts, "POST", "/api/recordings/delete", fmt.Sprintf(`{"path":%q}`, clip))
+	if code != 409 || !strings.Contains(fmt.Sprint(out["error"]), "in progress") {
+		t.Fatalf("active delete = %d %v", code, out)
+	}
+	code, out, _ = call(t, ts, "POST", "/api/recordings/optimize", fmt.Sprintf(`{"path":%q}`, clip))
+	if code != 409 {
+		t.Fatalf("active optimize = %d %v", code, out)
+	}
+
+	active = false
+	code, out, _ = call(t, ts, "GET", "/api/recordings", "")
+	recs, _ = out["recordings"].([]any)
+	if code != 200 || len(recs) != 1 {
+		t.Fatalf("finished list = %d %v", code, out)
+	}
+	if entry, _ := recs[0].(map[string]any); entry["recording"] != nil {
+		t.Fatalf("finished entry = %v, want no recording flag", entry)
+	}
+}
 
 func TestScrubProxyFlow(t *testing.T) {
 	ts, clip := newRecordingsServer(t)
