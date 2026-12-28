@@ -56,6 +56,7 @@ const state = {
   audioEnabled: false,
   audioVolume: 1,
   selectedRecordings: new Set(),
+  recordingsBulkBusy: null,
   selectedAccounts: new Set(),
   accountBulkBusy: null,
   recordingsToken: 0,
@@ -2622,8 +2623,7 @@ function closeAccountsDeleteModal(restoreFocus = true) {
   modal.setAttribute("aria-hidden", "true");
 }
 
-function trapAccountsDeleteFocus(e) {
-  const modal = $("#accountsDeleteModal");
+function trapModalFocus(e, modal) {
   if (!modal?.classList.contains("open") || e.key !== "Tab") return;
   const focusables = [...modal.querySelectorAll('button:not([disabled]), [tabindex="0"]')]
     .filter((el) => el.getClientRects().length > 0);
@@ -3357,6 +3357,210 @@ function renderCookieProfiles(profiles) {
 }
 
 /* -------------------------------------------------------------- recordings */
+let recSelectAnchorPath = "";
+let pendingRecordingDeletePaths = [];
+let pendingRecordingAction = null;
+
+function recordingIsOpen(rec) {
+  const path = typeof rec === "string" ? rec : rec?.path;
+  if (!path) return false;
+  if (state.playerRec?.path === path && $("#playerModal")?.classList.contains("open")) return true;
+  if (state.editRec?.path === path && $("#editorModal")?.classList.contains("open")) return true;
+  return false;
+}
+
+function openRecordingsDeleteModal(paths, opener = null) {
+  if (state.recordingsBulkBusy) return;
+  const recs = paths.map((path) => state.recordings.find((r) => r.path === path)).filter(Boolean);
+  if (!recs.length) return;
+  const modal = $("#recordingsDeleteModal");
+  if (!modal) return;
+  pendingRecordingDeletePaths = recs.map((r) => r.path);
+  const count = recs.length;
+  const open = recs.filter(recordingIsOpen);
+  const openPaths = new Set(open.map((r) => r.path));
+  $("#recDeleteTitle").textContent = count === 1 ? `Delete ${recs[0].name}?` : `Delete ${count} recordings?`;
+  $("#recDeleteDesc").innerHTML = count === 1
+    ? "This recording will be permanently removed from disk."
+    : `These <b>${count} recordings</b> will be permanently removed from disk.`;
+  const warning = $("#recDeleteWarning");
+  if (warning) {
+    warning.hidden = open.length === 0;
+    if (open.length) {
+      const names = open.map((r) => r.name);
+      const shown = names.slice(0, 3);
+      const more = open.length - shown.length;
+      const who = shown.join(", ") + (more > 0 ? ` and ${more} more` : "");
+      $("#recDeleteWarningText").textContent = open.length === 1
+        ? `${who} is open in the player or editor and will be closed before deleting.`
+        : `${who} are open in the player or editor and will be closed before deleting.`;
+    }
+  }
+  const list = $("#recDeleteList");
+  if (list) {
+    list.innerHTML = recs.map((r) => {
+      const isOpen = openPaths.has(r.path);
+      return `<span role="listitem"${isOpen ? ' class="is-open"' : ""}>${esc(r.name)}${isOpen ? '<em class="file-flag">OPEN</em>' : ""}</span>`;
+    }).join("");
+    list.scrollTop = 0;
+  }
+  const confirmBtn = $("#recDeleteConfirm");
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = count === 1 ? "Delete recording" : `Delete ${count} recordings`;
+  }
+  state.modalReturnFocus = opener?.isConnected ? opener : document.activeElement;
+  document.querySelector(".app")?.setAttribute("inert", "");
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  $("#recDeleteCancel")?.focus();
+}
+
+function closeRecordingsDeleteModal(restoreFocus = true) {
+  const modal = $("#recordingsDeleteModal");
+  if (!modal) return;
+  pendingRecordingDeletePaths = [];
+  modal.classList.remove("open");
+  document.querySelector(".app")?.removeAttribute("inert");
+  const target = state.modalReturnFocus;
+  state.modalReturnFocus = null;
+  if (restoreFocus && target?.isConnected) target.focus();
+  else if (modal.contains(document.activeElement)) document.activeElement.blur();
+  modal.setAttribute("aria-hidden", "true");
+}
+
+function focusAfterRecordingDeletion() {
+  const first = document.querySelector("#recTable .rec-row [data-select]");
+  if (first && first.getClientRects().length) { first.focus(); return; }
+  const emptyStudio = $("#recEmptyStudio");
+  if (emptyStudio && emptyStudio.getClientRects().length) { emptyStudio.focus(); return; }
+  $("#recSearch")?.focus();
+}
+
+async function deleteRecordings(paths, opener = null) {
+  if (state.recordingsBulkBusy || !paths.length) return;
+  const total = paths.length;
+  state.recordingsBulkBusy = { total, done: 0 };
+  const status = $("#recBulkStatus");
+  if (status) status.textContent = `Deleting ${total} recording${total === 1 ? "" : "s"}…`;
+  updateRecordingBulkActions();
+  // Release in-flight media first: thumbnail loads (and any open
+  // player/editor showing a selected file) hold files open on the server,
+  // which blocks unlink() on Windows.
+  const hadMedia = paths.map((path) => releaseRecordingMedia(path)).some(Boolean);
+  if (hadMedia) await new Promise((r) => setTimeout(r, 250));
+  let failed = 0;
+  let pending = 0;
+  let lastError = "";
+  for (const path of paths) {
+    try {
+      const data = await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path }) });
+      if (data?.pending) pending++;  // held by another program; server finishes it
+      state.selectedRecordings.delete(path);
+      state.thumbnailCache.delete(path);
+      const rec = state.recordings.find((r) => r.path === path);
+      if (rec) state.filmstripCache.delete(filmstripKey(rec));
+    } catch (e) {
+      failed++;  // keep failures selected for a retry
+      lastError = e?.message || "";
+    }
+    state.recordingsBulkBusy.done += 1;
+    updateRecordingBulkActions();
+  }
+  state.recordingsBulkBusy = null;
+  if (status) status.textContent = "";
+  updateRecordingBulkActions();
+  if (failed) {
+    if (total === 1) {
+      toast(`Could not delete recording${lastError ? `: ${lastError}` : ""}. Try again`, "error");
+    } else {
+      toast(`Could not delete ${failed} of ${total} recordings. They are still selected, so try again`, "error");
+    }
+  } else if (pending) {
+    toast(total === 1
+      ? "Deleted. The file was in use, so removal will finish automatically"
+      : `Deleted ${total} selected recordings. ${pending} file${pending === 1 ? "" : "s"} in use elsewhere will finish removing automatically`,
+      "info");
+  } else if (total === 1) {
+    toast("Deleted", "success");
+  } else {
+    toast(`Deleted ${total} selected recordings`, "success");
+  }
+  await loadRecordings();
+  if (failed && opener?.isConnected && opener.getClientRects().length) opener.focus();
+  else focusAfterRecordingDeletion();
+}
+
+function confirmRecordingsDelete() {
+  if (state.recordingsBulkBusy) return;
+  const modal = $("#recordingsDeleteModal");
+  if (!modal?.classList.contains("open")) return;
+  const paths = pendingRecordingDeletePaths.slice();
+  const opener = state.modalReturnFocus;
+  closeRecordingsDeleteModal(false);
+  const existing = paths.filter((path) => state.recordings.some((r) => r.path === path));
+  if (existing.length) deleteRecordings(existing, opener);
+  else { loadRecordings(); focusAfterRecordingDeletion(); }
+}
+
+function openRecordingActionModal(rec, kind, opener = null) {
+  if (state.recordingsBulkBusy || !rec) return;
+  const modal = $("#recordingActionModal");
+  if (!modal) return;
+  pendingRecordingAction = { rec, kind };
+  const repair = kind === "repair";
+  $("#recActionTitle").textContent = repair ? "Repair recording?" : "Optimize for seeking?";
+  $("#recActionDesc").innerHTML = repair
+    ? `<b>${esc(rec.name)}</b> will be re-encoded to remove long frozen frames. This can take a few minutes.`
+    : `<b>${esc(rec.name)}</b> will be remuxed so seeking works immediately. The video is not re-encoded.`;
+  $("#recActionConfirm").textContent = repair ? "Repair recording" : "Optimize recording";
+  state.modalReturnFocus = opener?.isConnected ? opener : document.activeElement;
+  document.querySelector(".app")?.setAttribute("inert", "");
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  $("#recActionCancel")?.focus();
+}
+
+function closeRecordingActionModal(restoreFocus = true) {
+  const modal = $("#recordingActionModal");
+  if (!modal) return;
+  pendingRecordingAction = null;
+  modal.classList.remove("open");
+  document.querySelector(".app")?.removeAttribute("inert");
+  const target = state.modalReturnFocus;
+  state.modalReturnFocus = null;
+  if (restoreFocus && target?.isConnected) target.focus();
+  else if (modal.contains(document.activeElement)) document.activeElement.blur();
+  modal.setAttribute("aria-hidden", "true");
+}
+
+async function confirmRecordingAction() {
+  if (state.recordingsBulkBusy) return;
+  const modal = $("#recordingActionModal");
+  if (!modal?.classList.contains("open") || !pendingRecordingAction) return;
+  const action = pendingRecordingAction;
+  const opener = state.modalReturnFocus;
+  closeRecordingActionModal(false);
+  if (opener?.isConnected && opener.getClientRects().length) opener.focus();
+  const { rec, kind } = action;
+  try {
+    if (kind === "repair") {
+      await api("/api/recordings/repair", { method: "POST", body: JSON.stringify({ path: rec.path }) });
+      toast("Repair started. Check Activity for progress", "info");
+      setTimeout(loadRecordings, 4000);
+    } else {
+      const res = await api("/api/recordings/optimize", { method: "POST", body: JSON.stringify({ path: rec.path }) });
+      toast("Optimize started. Check Activity for progress", "info");
+      const token = res?.job || res?.token;
+      if (token) await pollOptimizeJob(token);
+      toast("Optimized. Seeking should work now", "success");
+      loadRecordings();
+    }
+  } catch (e) {
+    toast(e.message, "error");
+  }
+}
+
 async function loadRecordings() {
   // Overlapping refreshes (navigation, SSE, repair/optimize callbacks) must not
   // apply an older response after a newer one has already landed.
@@ -3402,8 +3606,6 @@ function renderRecordings() {
   [...state.selectedRecordings].forEach((path) => {
     if (!visible.has(path)) state.selectedRecordings.delete(path);
   });
-  $("#recSelectAll").checked = list.length > 0 && list.every((r) => state.selectedRecordings.has(r.path));
-  updateRecordingBulkActions();
   const table = $("#recTable");
   table.innerHTML = "";
   if (!list.length) {
@@ -3434,14 +3636,15 @@ function renderRecordings() {
         catch (e) { toast(e.message, "error"); }
       });
     }
+    updateRecordingBulkActions();
     return;
   }
   list.forEach((rec) => {
     const row = document.createElement("div");
-    row.className = "rec-row";
+    const selected = state.selectedRecordings.has(rec.path);
+    row.className = `rec-row${selected ? " is-selected" : ""}`;
     row.dataset.path = rec.path;  // lets a finished thumbnail update only this row
     const when = new Date((rec.mtime || 0) * 1000).toLocaleString();
-    const selected = state.selectedRecordings.has(rec.path);
     // Server-side thumbnails (ffmpeg) are reliable and cached; fall back to the
     // on-demand thumb route when the list arrived before the sidecar finished.
     const thumbnail = rec.thumbnail
@@ -3455,7 +3658,7 @@ function renderRecordings() {
     const subParts = [when, metaLine, folder].filter(Boolean);
     const seekable = rec.faststart !== false;
     row.innerHTML = `
-      <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""} aria-label="Select ${esc(rec.name)}"/></label>
+      <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""} ${state.recordingsBulkBusy ? "disabled" : ""} aria-label="Select ${esc(rec.name)}"/></label>
       <button class="rec-thumb" type="button" data-thumb title="Open player" aria-label="Open ${esc(rec.name)} in player">
         ${thumbnail ? `<img src="${esc(thumbnail)}" alt="" width="80" height="46" loading="lazy" />` : '<span aria-hidden="true">▶</span>'}
       </button>
@@ -3484,32 +3687,39 @@ function renderRecordings() {
           </div>
         </div>
       </div>`;
-    row.querySelector("[data-select]").addEventListener("change", (e) => {
-      if (e.target.checked) state.selectedRecordings.add(rec.path);
+    row.querySelector("[data-select]").addEventListener("click", (e) => {
+      if (state.recordingsBulkBusy) {
+        updateRecordingBulkActions();
+        return;
+      }
+      const box = e.currentTarget;
+      const on = box.checked;
+      const anchor = recSelectAnchorPath;
+      if (e.shiftKey && anchor && anchor !== rec.path) {
+        const paths = [...table.querySelectorAll(".rec-row")].map((r) => r.dataset.path);
+        const from = paths.indexOf(anchor);
+        const to = paths.indexOf(rec.path);
+        if (from >= 0 && to >= 0) {
+          const lo = Math.min(from, to), hi = Math.max(from, to);
+          for (let i = lo; i <= hi; i++) {
+            if (on) state.selectedRecordings.add(paths[i]);
+            else state.selectedRecordings.delete(paths[i]);
+          }
+        } else if (on) state.selectedRecordings.add(rec.path);
+        else state.selectedRecordings.delete(rec.path);
+      } else if (on) state.selectedRecordings.add(rec.path);
       else state.selectedRecordings.delete(rec.path);
+      recSelectAnchorPath = rec.path;
       updateRecordingBulkActions();
     });
-    row.querySelector("[data-repair]").addEventListener("click", async () => {
-      if (!confirm(`Repair ${rec.name}? This re-encodes the file to remove long frozen frames and may take a few minutes.`)) return;
-      try {
-        await api("/api/recordings/repair", { method: "POST", body: JSON.stringify({ path: rec.path }) });
-        toast("Repair started. Check Activity for progress", "info");
-        setTimeout(loadRecordings, 4000);
-      } catch (e) { toast(e.message, "error"); }
+    row.querySelector("[data-repair]").addEventListener("click", () => {
+      openRecordingActionModal(rec, "repair", row.querySelector(".menu-trigger"));
     });
     const optimize = row.querySelector("[data-optimize]");
-    if (optimize) optimize.addEventListener("click", async () => {
-      if (!confirm(`Optimize ${rec.name} for seeking? This remuxes the file without re-encoding.`)) return;
-      try {
-        const res = await api("/api/recordings/optimize", { method: "POST", body: JSON.stringify({ path: rec.path }) });
-        toast("Optimize started. Check Activity for progress", "info");
-        const token = res?.job || res?.token;
-        if (token) await pollOptimizeJob(token);
-        toast("Optimized. Seeking should work now", "success");
-        loadRecordings();
-      } catch (e) { toast(e.message, "error"); }
-    });
-    row.querySelector("[data-optimize-menu]")?.addEventListener("click", () => optimize?.click());
+    if (optimize) optimize.addEventListener("click", () => openRecordingActionModal(rec, "optimize", optimize));
+    row.querySelector("[data-optimize-menu]")?.addEventListener("click", () =>
+      openRecordingActionModal(rec, "optimize", row.querySelector(".menu-trigger"))
+    );
     row.querySelector("[data-edit]").addEventListener("click", () =>
       openRecordingEditor(rec)
     );
@@ -3523,23 +3733,9 @@ function renderRecordings() {
         await api("/api/recordings/reveal", { method: "POST", body: JSON.stringify({ path: rec.path }) });
       } catch (e) { toast(e.message, "error"); }
     });
-    row.querySelector("[data-del]").addEventListener("click", async () => {
-      if (!confirm(`Delete ${rec.name}?`)) return;
-      const hadMedia = releaseRecordingMedia(rec.path);  // release the file before deleting it
-      if (hadMedia) await new Promise((r) => setTimeout(r, 250));
-      let data;
-      try {
-        data = await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path: rec.path }) });
-      } catch (e) { toast(e.message, "error"); return; }
-      state.selectedRecordings.delete(rec.path);  // don't keep a deleted path selected
-      state.thumbnailCache.delete(rec.path);
-      state.filmstripCache.delete(filmstripKey(rec));
-      // "pending": another program still holds the file open.  It is gone
-      // from the list; the server finishes removing it automatically.
-      toast(data?.pending
-        ? "Deleted. The file was in use, so removal will finish automatically"
-        : "Deleted", data?.pending ? "info" : "success");
-      loadRecordings();
+    row.querySelector("[data-del]").addEventListener("click", () => {
+      closeRowMenus();
+      openRecordingsDeleteModal([rec.path], row.querySelector(".menu-trigger"));
     });
     const menuTrigger = row.querySelector(".menu-trigger");
     const menu = row.querySelector(".menu");
@@ -3567,6 +3763,7 @@ function renderRecordings() {
       }, { once: true });
     }
   });
+  updateRecordingBulkActions();
 }
 
 function recordingUrl(rec) {
@@ -3668,31 +3865,69 @@ function releaseRecordingMedia(path) {
 }
 
 function updateRecordingBulkActions() {
-  const count = state.selectedRecordings.size;
-  const selectedBytes = state.recordings
-    .filter((r) => state.selectedRecordings.has(r.path))
-    .reduce((sum, r) => sum + (Number(r.size) || 0), 0);
+  const busy = state.recordingsBulkBusy;
+  const rows = [...document.querySelectorAll("#recTable .rec-row")];
+  const visible = new Set(rows.map((r) => r.dataset.path));
+  for (const path of [...state.selectedRecordings]) {
+    if (!visible.has(path)) state.selectedRecordings.delete(path);
+  }
+  const selected = state.recordings.filter((r) => state.selectedRecordings.has(r.path) && visible.has(r.path));
+  const count = selected.length;
+  const selectedBytes = selected.reduce((sum, r) => sum + (Number(r.size) || 0), 0);
+  rows.forEach((row) => {
+    const on = state.selectedRecordings.has(row.dataset.path);
+    row.classList.toggle("is-selected", on);
+    const cb = row.querySelector("[data-select]");
+    if (cb) {
+      cb.checked = on;
+      cb.disabled = !!busy;
+    }
+  });
+  const all = $("#recSelectAll");
+  if (all) {
+    const total = rows.length;
+    all.disabled = total === 0 || !!busy;
+    all.checked = total > 0 && count === total;
+    all.indeterminate = count > 0 && count < total;
+  }
+  const toolbar = $("#recToolbar");
+  if (toolbar) toolbar.classList.toggle("has-selection", count > 0 || !!busy);
   const meta = $("#recMeta");
-  if (meta) meta.hidden = count > 0;
+  if (meta) meta.hidden = count > 0 || !!busy;
   const summary = $("#recSelection");
   if (summary) {
-    summary.hidden = count === 0;
-    summary.textContent = count ? `${count} selected · ${fmtBytes(selectedBytes)}` : "";
+    summary.hidden = count === 0 && !busy;
+    summary.textContent = busy
+      ? `Deleting ${Math.min(busy.done + 1, busy.total)}/${busy.total}…`
+      : (count ? `${count} selected` : "");
+  }
+  const detail = $("#recSelectionDetail");
+  if (detail) {
+    detail.hidden = count === 0 || !!busy;
+    if (!busy && count) {
+      const openCount = selected.filter(recordingIsOpen).length;
+      detail.textContent = [fmtBytes(selectedBytes), openCount ? `${openCount} open` : ""].filter(Boolean).join(" · ");
+      detail.classList.toggle("is-warn", openCount > 0);
+    } else {
+      detail.textContent = "";
+      detail.classList.remove("is-warn");
+    }
   }
   ["recClearSelection", "recBulkReveal", "recBulkDelete"].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.hidden = count === 0;
   });
+  const clear = $("#recClearSelection");
+  if (clear) clear.disabled = !!busy || count === 0;
   const reveal = $("#recBulkReveal");
   if (reveal) {
-    reveal.textContent = count ? `Reveal (${count})` : "Reveal selected";
-    reveal.disabled = count === 0;
+    reveal.textContent = `Reveal (${count})`;
+    reveal.disabled = !!busy || count === 0;
   }
   const del = $("#recBulkDelete");
-  if (del) {
-    del.textContent = count ? `Delete (${count})` : "Delete selected";
-    del.disabled = count === 0;
-  }
+  if (del) del.disabled = !!busy || count === 0;
+  const delLabel = $("#recBulkDeleteLabel");
+  if (delLabel) delLabel.textContent = busy ? "Deleting…" : `Delete (${count})`;
 }
 
 function fmtClock(sec, precise = false) {
@@ -6499,9 +6734,9 @@ $("#accDeleteCancel")?.addEventListener("click", () => closeAccountsDeleteModal(
 $$("[data-close-accdelete]").forEach((el) => el.addEventListener("click", () => closeAccountsDeleteModal()));
 $("#accDeleteConfirm")?.addEventListener("click", confirmAccountsDelete);
 $("#recClearSelection")?.addEventListener("click", () => {
+  if (state.recordingsBulkBusy) return;
   state.selectedRecordings.clear();
-  $$("#recTable [data-select]").forEach((cb) => { cb.checked = false; });
-  const all = $("#recSelectAll"); if (all) all.checked = false;
+  recSelectAnchorPath = "";
   updateRecordingBulkActions();
 });
 document.addEventListener("click", () => closeRowMenus());
@@ -6919,13 +7154,16 @@ $("#recOptimizeAll").addEventListener("click", async () => {
 $("#exportRecs").addEventListener("click", () => { window.location.href = "/api/recordings/export"; });
 $("#recSort").addEventListener("change", renderRecordings);
 $("#recSelectAll").addEventListener("change", (e) => {
-  const visible = state.recordings.filter((r) =>
-    r.name.toLowerCase().includes(($("#recSearch").value || "").toLowerCase())
-  );
-  visible.forEach((rec) => e.target.checked
-    ? state.selectedRecordings.add(rec.path)
-    : state.selectedRecordings.delete(rec.path));
-  renderRecordings();
+  if (state.recordingsBulkBusy) {
+    updateRecordingBulkActions();
+    return;
+  }
+  const paths = [...document.querySelectorAll("#recTable .rec-row")].map((r) => r.dataset.path);
+  paths.forEach((path) => e.target.checked
+    ? state.selectedRecordings.add(path)
+    : state.selectedRecordings.delete(path));
+  recSelectAnchorPath = "";
+  updateRecordingBulkActions();
 });
 $("#recBulkReveal").addEventListener("click", async () => {
   const paths = [...state.selectedRecordings];
@@ -6935,37 +7173,15 @@ $("#recBulkReveal").addEventListener("click", async () => {
   }
   if (paths.length) toast(`Revealed ${paths.length} recording${paths.length === 1 ? "" : "s"}`, "success");
 });
-$("#recBulkDelete").addEventListener("click", async () => {
-  const paths = [...state.selectedRecordings];
-  if (!paths.length || !confirm(`Delete ${paths.length} selected recording${paths.length === 1 ? "" : "s"}?`)) return;
-  const btn = $("#recBulkDelete");
-  btn.disabled = true;
-  // Release in-flight media first: thumbnail loads (and any open
-  // player/editor showing a selected file) hold files open on the server,
-  // which blocks unlink() on Windows.
-  const hadMedia = paths.map((path) => releaseRecordingMedia(path)).some(Boolean);
-  if (hadMedia) await new Promise((r) => setTimeout(r, 250));
-  const failed = [];
-  let pending = 0;
-  for (const path of paths) {
-    try {
-      const data = await api("/api/recordings/delete", { method: "POST", body: JSON.stringify({ path }) });
-      if (data?.pending) pending++;  // held by another program; server finishes it
-      state.selectedRecordings.delete(path);
-      state.thumbnailCache.delete(path);
-    } catch (_) { failed.push(path); }  // keep failures selected for a retry
-  }
-  btn.disabled = false;
-  updateRecordingBulkActions();
-  if (failed.length) {
-    toast(`Could not delete ${failed.length} of ${paths.length} recording${paths.length === 1 ? "" : "s"}. They are still selected, so try again`, "error");
-  } else if (pending) {
-    toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"}. ${pending} file${pending === 1 ? "" : "s"} in use elsewhere will finish removing automatically`, "info");
-  } else {
-    toast(`Deleted ${paths.length} selected recording${paths.length === 1 ? "" : "s"}`, "success");
-  }
-  loadRecordings();
+$("#recBulkDelete").addEventListener("click", (e) => {
+  openRecordingsDeleteModal([...state.selectedRecordings], e.currentTarget);
 });
+$("#recDeleteCancel")?.addEventListener("click", () => closeRecordingsDeleteModal());
+$$("[data-close-recdelete]").forEach((el) => el.addEventListener("click", () => closeRecordingsDeleteModal()));
+$("#recDeleteConfirm")?.addEventListener("click", confirmRecordingsDelete);
+$("#recActionCancel")?.addEventListener("click", () => closeRecordingActionModal());
+$$("[data-close-recaction]").forEach((el) => el.addEventListener("click", () => closeRecordingActionModal()));
+$("#recActionConfirm")?.addEventListener("click", confirmRecordingAction);
 $("#playbackSpeed").addEventListener("change", (e) => {
   $("#recordingPlayer").playbackRate = Number(e.target.value) || 1;
 });
@@ -7299,9 +7515,15 @@ $("#recUpdateWait").addEventListener("click", closeRecordingsWarning);
 $$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeRecordingsWarning));
 $("#recUpdateAnyway").addEventListener("click", () => installUpdate(true));
 document.addEventListener("keydown", (e) => {
-  if ($("#accountsDeleteModal")?.classList.contains("open")) {
-    if (e.key === "Tab") { trapAccountsDeleteFocus(e); return; }
-    if (e.key === "Escape") { closeAccountsDeleteModal(); return; }
+  for (const [id, close] of [
+    ["#recordingsDeleteModal", closeRecordingsDeleteModal],
+    ["#recordingActionModal", closeRecordingActionModal],
+    ["#accountsDeleteModal", closeAccountsDeleteModal],
+  ]) {
+    const modal = $(id);
+    if (!modal?.classList.contains("open")) continue;
+    if (e.key === "Tab") { trapModalFocus(e, modal); return; }
+    if (e.key === "Escape") { close(); return; }
   }
   if (e.key !== "Escape") return;
   if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
