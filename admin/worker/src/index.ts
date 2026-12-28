@@ -3,7 +3,7 @@
 // named export) lives in app.ts.
 
 import { handleRequest, pruneStore } from "./app";
-import { D1Store } from "./store";
+import { createStore } from "./turso";
 import type { Env } from "./types";
 
 export default {
@@ -11,7 +11,8 @@ export default {
     return handleRequest(request, env);
   },
   async scheduled(_controller: unknown, env: Env, ctx: { waitUntil(p: Promise<unknown>): void }): Promise<void> {
-    if (!env.DB) return;
-    ctx.waitUntil(pruneStore(new D1Store(env.DB), Math.floor(Date.now() / 1000)));
+    const store = createStore(env);
+    if (!store) return;
+    ctx.waitUntil(pruneStore(store, Math.floor(Date.now() / 1000)));
   },
 };

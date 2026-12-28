@@ -13,10 +13,14 @@
     "test": "vitest run",
     "db:migrate:local": "wrangler d1 migrations apply live-recorder-telemetry --local",
     "db:migrate:remote": "wrangler d1 migrations apply live-recorder-telemetry --remote",
+    "db:migrate:turso": "node scripts/turso-migrate.mjs",
+    "db:import:d1": "tsx scripts/d1-to-turso.ts",
+    "db:dedupe:turso": "tsx scripts/dedupe-turso.ts",
     "deploy:worker": "wrangler deploy",
     "deploy:web": "npm run build:web && wrangler deploy --config web/wrangler.toml"
   },
   "dependencies": {
+    "@libsql/client": "^0.18.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },
@@ -27,6 +31,7 @@
     "@types/react-dom": "^19.1.0",
     "@vitejs/plugin-react": "^4.4.0",
     "tailwindcss": "^4.1.0",
+    "tsx": "^4.23.16",
     "typescript": "^5.8.0",
     "vite": "^6.3.0",
     "vitest": "^5.1.2",

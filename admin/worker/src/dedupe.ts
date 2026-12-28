@@ -34,35 +34,38 @@ export function eventDedupeKey(e: ValidEvent): string {
   ]);
 }
 
-/** Requires the same public IP and a specific hardware/OS fingerprint. */
+/** Stable hardware/OS fingerprint for one machine.
+ *
+ * The Go desktop client omits GPU probing (and older builds never sent
+ * gpu_model), so GPU is not part of the key. The public IP is deliberately
+ * excluded too: dual-stack machines flip between IPv4 and IPv6 (and dynamic
+ * addresses change), which used to turn one PC into dozens of installations.
+ * cpu_model + core counts + RAM + OS version/release + locale still separate
+ * distinct machines well enough for merge purposes.
+ */
 export function machineKey(
-  ip: string | null,
   snapshot: Record<string, number | string | string[]> | null,
 ): string | null {
-  if (!ip || !snapshot) return null;
+  if (!snapshot) return null;
   const cpu = snapshot.cpu_model;
-  const gpu = snapshot.gpu_model;
   const ram = snapshot.ram_total_gb;
   const osVersion = snapshot.os_version;
-  if (typeof cpu !== "string" || typeof gpu !== "string" ||
-      typeof ram !== "number" || typeof osVersion !== "string") {
+  if (typeof cpu !== "string" || typeof ram !== "number" || typeof osVersion !== "string") {
     return null;
   }
   return fingerprint([
-    "machine-v1",
-    ip,
+    "machine-v2",
     cpu,
-    gpu,
     Math.round(ram * 10),
     osVersion,
+    snapshot.os_release ?? "",
     snapshot.locale_primary ?? "",
+    snapshot.cpu_physical_cores ?? "",
+    snapshot.cpu_logical_cores ?? "",
   ]);
 }
 
-export function machineKeyFromRow(
-  ip: unknown,
-  snapshotJson: unknown,
-): string | null {
+export function machineKeyFromRow(snapshotJson: unknown): string | null {
   let snapshot: Record<string, number | string | string[]> | null = null;
   if (typeof snapshotJson === "string" && snapshotJson) {
     try {
@@ -74,5 +77,5 @@ export function machineKeyFromRow(
       return null;
     }
   }
-  return machineKey(typeof ip === "string" ? ip : null, snapshot);
+  return machineKey(snapshot);
 }

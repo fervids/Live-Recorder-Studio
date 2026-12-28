@@ -45,7 +45,7 @@ Telegram upload was dropped in the Go port; the `telegram` setting is still acce
 
 ## Admin / telemetry backend
 
-`admin/` — private monitoring dashboard (Cloudflare Worker + D1). See `admin/README.md`.
+`admin/` — private monitoring dashboard (Cloudflare Worker + Turso/libSQL, with a D1 fallback). See `admin/README.md`.
 
 ## Android (paused)
 

@@ -3,3 +3,9 @@
 ADMIN_TOKEN="local-dev-token-change-me"
 # Optional pepper for IP hashing in rate-limit keys.
 # RATE_LIMIT_SALT="another-random-string"
+
+# Optional: use Turso/libSQL instead of the D1 binding (see README.md).
+# When TURSO_DATABASE_URL is set it takes precedence over D1, both locally
+# and in production.
+# TURSO_DATABASE_URL="libsql://<database>-<org>.<region>.turso.io"
+# TURSO_AUTH_TOKEN="<database token with read & write access>"

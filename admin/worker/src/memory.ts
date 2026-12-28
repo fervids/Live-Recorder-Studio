@@ -94,7 +94,7 @@ export class MemoryStore implements Store {
     let duplicates = 0;
     let installsMerged = 0;
     for (const incoming of events) {
-      const mKey = machineKey(incoming.client_ip, incoming.snapshot);
+      const mKey = machineKey(incoming.snapshot);
       let installId = incoming.install_id;
       if (mKey) {
         const canonical = this.machineKeys.get(mKey);

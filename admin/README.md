@@ -3,14 +3,21 @@
 A private, Cloudflare-only monitoring platform for Live Recorder Studio:
 
 - **Worker** (`worker/src/`) — telemetry ingestion + authenticated admin API
-- **D1** (`migrations/`) — SQLite database of anonymous events/installations
+- **Database** (`migrations/`) — SQLite database of anonymous events/installations, on **Turso/libSQL** (preferred) or Cloudflare **D1** (fallback when `TURSO_DATABASE_URL` is unset)
 - **Dashboard** (`web/`) — React + TypeScript + Tailwind admin UI (Workers Static Assets; the current Wrangler model for what was formerly a Pages site)
 
 Live deployment: dashboard at `https://admin.ianlab.net.eu.org`, telemetry API at `https://telemetry.ianlab.net.eu.org`.
 
-Everything runs on Cloudflare's free tier: Workers (100k requests/day), D1
-(5 GB storage, generous read/write quotas), and Pages (unlimited requests for
-static assets). No VPS, no cron host, no external database.
+Everything runs on free tiers: Cloudflare Workers (100k requests/day), Turso
+(5 GB storage, 500M row reads/month, 10M row writes/month) or D1 (5 GB
+storage, 5M row reads/day, 100k row writes/day), and Workers Static Assets
+(unlimited requests for static assets). No VPS, no cron host, no external
+database.
+
+The Worker prefers Turso when `TURSO_DATABASE_URL` is set and falls back to
+the `DB` D1 binding otherwise. `worker/src/turso.ts` exposes
+`@libsql/client/web` through the same `D1Like` interface `D1Store` already
+uses, so the store queries stay in one SQLite dialect.
 
 ## What telemetry contains (and never contains)
 
@@ -72,11 +79,11 @@ elsewhere. Opting out clears the local queue and calls
 ## Architecture
 
 ```
-Desktop app ──HTTPS POST /api/telemetry──▶ Worker ──▶ D1 (events, installations, feedback, feedback_replies)
+Desktop app ──HTTPS POST /api/telemetry──▶ Worker ──▶ Turso/libSQL or D1 (events, installations, feedback, feedback_replies)
  (uuid + offline queue + heartbeat)        │
                                            ├─ GET /api/telemetry/replies (install UUID)
                                            ├─ GET /api/admin/* (auth required)
-Dashboard (Pages) ──cookie/Bearer──────────┘
+Dashboard (Static Assets) ──cookie/Bearer──────┘
 Daily cron ── prune events, feedback and replies >90 days, stale rate-limit windows
 ```
 
@@ -101,7 +108,25 @@ cd admin
 npm install   # if your npm blocks install scripts, approve esbuild/workerd
 ```
 
-### 1. Create the D1 database
+### 1. Create the database
+
+**Turso (preferred):** create a database in the Turso dashboard (or with the
+Turso CLI), then create a database token with **Read & Write** access. Put the
+database URL and token in `admin/.dev.vars` for local commands:
+
+```powershell
+TURSO_DATABASE_URL="libsql://<database>-<org>.<region>.turso.io"
+TURSO_AUTH_TOKEN="<read-write database token>"
+```
+
+Then apply the schema:
+
+```powershell
+npm run db:migrate:turso
+```
+
+**D1 fallback:** keep using Cloudflare D1 by leaving `TURSO_DATABASE_URL`
+unset in production:
 
 ```powershell
 npx wrangler d1 create live-recorder-telemetry
@@ -114,13 +139,34 @@ Copy the printed `database_id` into `wrangler.toml` (replacing
 npm run db:migrate:remote
 ```
 
-### 2. Set the admin secret
+To copy existing rows from D1 into Turso (works even while D1 is over its
+daily row-read limit because it uses `wrangler d1 export --remote`):
 
-Generate a long random token (32+ chars) and store it as a Worker secret —
-never commit it:
+```powershell
+npm run db:import:d1              # export, import, dedupe, report
+npm run db:import:d1 -- --dry-run # export + analysis only, no writes
+```
+
+The import snapshots any Turso rows written since the cutover, rebuilds the
+database from the D1 export, replays the snapshot, then runs
+`D1Store.dedupeInstalls()` until every event has a dedupe key (removing
+duplicate events and merging duplicate installations). The export is saved to
+`admin/.wrangler/d1-export.sql` (gitignored) as a local backup.
+
+### 2. Set the secrets
+
+Generate a long random admin token (32+ chars) and store it as a Worker secret
+— never commit it:
 
 ```powershell
 npx wrangler secret put ADMIN_TOKEN
+```
+
+If production uses Turso, store those two values as Worker secrets too:
+
+```powershell
+npx wrangler secret put TURSO_DATABASE_URL
+npx wrangler secret put TURSO_AUTH_TOKEN
 ```
 
 Optionally rotate the IP-hash pepper independently:
@@ -181,15 +227,20 @@ Invoke-RestMethod https://telemetry.ianlab.net.eu.org/api/health
 cd admin
 npm install
 Copy-Item .dev.vars.example .dev.vars   # set a local ADMIN_TOKEN
-npm run db:migrate:local
+npm run db:migrate:local                 # only when using local D1
 npm run dev:worker                       # http://localhost:8787
 npm run dev:web                          # http://localhost:5173 (/api proxied)
 ```
 
+If `.dev.vars` sets `TURSO_DATABASE_URL`, the local Worker uses Turso instead
+of the local D1 binding; apply the schema with `npm run db:migrate:turso`
+first and skip `db:migrate:local`. Otherwise it uses the local D1 database.
+
 Point a desktop run at the local Worker with
 `TLR_TELEMETRY_ENDPOINT=http://localhost:8787` and watch events land in the
 dashboard. `npm test` runs the Worker suite (validation, auth, handler,
-rate limiting, aggregation). `npm run typecheck` type-checks Worker + web.
+rate limiting, aggregation, Turso adapter). `npm run typecheck` type-checks
+Worker + web.
 
 ## API summary
 
@@ -250,24 +301,26 @@ Worker.
 ## Security notes
 
 - Keep this directory/deploy **private**: the Worker holds the only copy of
-  `ADMIN_TOKEN`; D1 is reachable only through the Worker (never expose D1
-  credentials or a public database URL).
+  `ADMIN_TOKEN` and the Turso credentials (`TURSO_DATABASE_URL`,
+  `TURSO_AUTH_TOKEN`); the database is reachable only through the Worker
+  (never expose database credentials or the public database URL).
 - Admin endpoints fail closed when `ADMIN_TOKEN` is unset (503).
 - Consider putting the dashboard behind Cloudflare Access in addition to the
   token login for defence in depth.
-- Free-tier guardrails: D1 queries are aggregate `COUNT/SUM/GROUP BY` over
-  indexed columns; events, feedback and replies are pruned at 90 days, and
-  `POST /api/telemetry/forget` deletes that install's replies too. If you ever approach D1
-  quotas, first check `/api/admin/health` for abuse patterns, then tighten
-  the rate limits in `worker/src/ratelimit.ts`.
-- Back up relations: D1 exports (`wrangler d1 export`) contain only the
-  anonymous telemetry above — still treat backups as private.
+- Free-tier guardrails: database queries are aggregate `COUNT/SUM/GROUP BY`
+  over indexed columns; events, feedback and replies are pruned at 90 days,
+  and `POST /api/telemetry/forget` deletes that install's replies too. If you
+  ever approach D1/Turso quotas, first check `/api/admin/health` for abuse
+  patterns, then tighten the rate limits in `worker/src/ratelimit.ts`.
+- Back up relations: database exports (D1 `wrangler d1 export` or a Turso
+  dump) contain only the anonymous telemetry above — still treat backups as
+  private.
 
 ## Tests
 
 ```powershell
 cd admin
-npm test            # 78 tests: validate / auth / handler / feedback / replies / store
+npm test            # 87 tests: validate / auth / handler / feedback / replies / store / turso
 npm run typecheck
 npm run build:web
 ```

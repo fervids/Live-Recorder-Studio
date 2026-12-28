@@ -26,3 +26,5 @@ ADMIN_ORIGIN = "https://admin.ianlab.net.eu.org"
 
 # Secrets (never commit): set with `wrangler secret put ADMIN_TOKEN`.
 # Optional: RATE_LIMIT_SALT to rotate IP-hash pepper independently.
+# Optional: TURSO_DATABASE_URL + TURSO_AUTH_TOKEN to use Turso/libSQL instead
+# of D1 (takes precedence over the DB binding when TURSO_DATABASE_URL is set).

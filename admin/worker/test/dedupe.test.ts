@@ -82,6 +82,42 @@ describe("deduplication and telemetry quality", () => {
     expect(store.installs.get(INSTALL_A)?.app_version).toBe("8.3.0");
   });
 
+  it("merges the same machine across IPv4/IPv6 without gpu_model (Go client)", async () => {
+    const { env, deps, store } = setup();
+    const goSnapshot = {
+      cpu_model: "13th Gen Intel Core i5-13450HX",
+      ram_total_gb: 7.78,
+      os_version: "10.0.26300",
+      os_release: "windows11",
+      locale_primary: "en",
+      cpu_physical_cores: 16,
+      cpu_logical_cores: 16,
+    };
+    await handleRequest(
+      post(
+        "/api/telemetry",
+        { events: [event({ snapshot: goSnapshot, ts: iso(NOW - 3600) })] },
+        { "CF-Connecting-IP": "180.195.17.220" },
+      ),
+      env,
+      deps,
+    );
+    const res = await handleRequest(
+      post(
+        "/api/telemetry",
+        { events: [event({ install_id: INSTALL_B, snapshot: goSnapshot, ts: iso(NOW - 30), app_version: "8.3.0" })] },
+        { "CF-Connecting-IP": "2a09:bac5:4fcb:16d2::246:9a" },
+      ),
+      env,
+      deps,
+    );
+    const body = await res.json() as { accepted: number; installs_merged: number };
+    expect(body.accepted).toBe(1);
+    expect(body.installs_merged).toBe(1);
+    expect([...store.installs.keys()]).toEqual([INSTALL_A]);
+    expect(store.events.every((e) => e.install_id === INSTALL_A)).toBe(true);
+  });
+
   it("does not merge distinct machines that happen to share an IP", async () => {
     const { env, deps, store } = setup();
     await handleRequest(post("/api/telemetry", { events: [event({ snapshot })] }), env, deps);

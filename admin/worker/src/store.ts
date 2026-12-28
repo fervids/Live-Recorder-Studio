@@ -67,7 +67,7 @@ export class D1Store implements Store {
     const canonical = new Map<string, string>();
     const keysToCheck = new Set<string>();
     for (const e of events) {
-      const key = machineKey(e.client_ip, e.snapshot);
+      const key = machineKey(e.snapshot);
       if (key) keysToCheck.add(key);
     }
     for (const key of keysToCheck) {
@@ -80,7 +80,7 @@ export class D1Store implements Store {
       const canonicalId = typeof results[0]?.install_id === "string" ? results[0].install_id : null;
       if (!canonicalId) continue;
       for (const e of events) {
-        if (e.install_id !== canonicalId && machineKey(e.client_ip, e.snapshot) === key) {
+        if (e.install_id !== canonicalId && machineKey(e.snapshot) === key) {
           canonical.set(e.install_id, canonicalId);
         }
       }
@@ -102,7 +102,7 @@ export class D1Store implements Store {
       }
       seenEventIds.add(ev.event_id);
       seenKeys.add(dedupeKey);
-      statements.push(this.installationUpsert(ev, machineKey(ev.client_ip, ev.snapshot)));
+      statements.push(this.installationUpsert(ev, machineKey(ev.snapshot)));
       statements.push(this.eventInsert(ev, dedupeKey));
       eventIndexes.push(statements.length - 1);
     }
@@ -276,13 +276,14 @@ export class D1Store implements Store {
     const byMachine = new Map<string, Record<string, unknown>>();
     let installsMerged = 0;
     for (const row of installs) {
-      const key = typeof row.machine_key === "string" && row.machine_key
-        ? row.machine_key
-        : machineKeyFromRow(row.last_ip, row.snapshot_json);
+      // Recompute from the snapshot when possible so existing rows pick up
+      // the current fingerprint version after a machineKey change.
+      const computed = machineKeyFromRow(row.snapshot_json);
+      const key = computed ?? (typeof row.machine_key === "string" && row.machine_key ? row.machine_key : null);
       if (!key) continue;
       const canonical = byMachine.get(key);
       if (!canonical) {
-        if (!row.machine_key) {
+        if (row.machine_key !== key) {
           await this.db.prepare("UPDATE installations SET machine_key = ? WHERE install_id = ?")
             .bind(key, String(row.install_id)).run();
         }
@@ -334,7 +335,8 @@ export class D1Store implements Store {
            WHERE install_id = ?`,
         )
         .bind(
-          num(row, "first_seen_at"), num(row, "last_seen_at"),
+          num(row, "first_seen_at"),
+          num(row, "last_seen_at"),
           typeof row.last_heartbeat_at === "number" ? row.last_heartbeat_at : null,
           typeof row.last_heartbeat_at === "number" ? row.last_heartbeat_at : null,
           (row.app_version as string | null) ?? null,
@@ -344,6 +346,7 @@ export class D1Store implements Store {
           (row.snapshot_json as string | null) ?? null,
           typeof row.snapshot_at === "number" ? row.snapshot_at : null,
           (row.snapshot_json as string | null) ?? null,
+          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
           typeof row.snapshot_at === "number" ? row.snapshot_at : null,
           typeof row.snapshot_at === "number" ? row.snapshot_at : null,
           (row.last_ip as string | null) ?? null,

@@ -1,7 +1,12 @@
 // Shared types for the telemetry Worker. Epoch seconds everywhere.
 
 export interface Env {
+  /** Cloudflare D1 binding (fallback when no Turso/libSQL URL is set). */
   DB?: D1Like;
+  /** libSQL/Turso database URL. When set, it takes precedence over DB. */
+  TURSO_DATABASE_URL?: string;
+  /** Auth token for the libSQL/Turso database. */
+  TURSO_AUTH_TOKEN?: string;
   ADMIN_TOKEN?: string;
   ADMIN_ORIGIN?: string;
   RATE_LIMIT_SALT?: string;

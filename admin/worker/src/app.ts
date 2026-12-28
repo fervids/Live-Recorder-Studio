@@ -32,7 +32,7 @@ import {
   retryAfterSeconds,
   windowStart,
 } from "./ratelimit";
-import { D1Store } from "./store";
+import { createStore } from "./turso";
 import type { Env, Store, ValidEvent } from "./types";
 import { MAX_BATCH_EVENTS, MAX_BODY_BYTES, isUuid, validateEvent, validateFeedback, validateReplyBody } from "./validate";
 
@@ -302,8 +302,7 @@ async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps 
     return new Response(null, { status: 204, headers: cors });
   }
 
-  const store: Store | null =
-    deps.store ?? (env.DB ? new D1Store(env.DB) : null);
+  const store: Store | null = deps.store ?? createStore(env);
 
   try {
     if (request.method === "GET" && path === "/") {
