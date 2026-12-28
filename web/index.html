@@ -7,16 +7,12 @@
 <link rel="icon" href="/favicon.svg" />
 <link rel="stylesheet" href="/styles.css" />
 </head>
-<body>
+<body data-page="studio">
 <div class="app">
   <aside class="sidebar">
     <div class="brand">
-      <div class="brand-mark">
-        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-          <circle cx="9" cy="17" r="4"/>
-          <rect x="11.5" y="3" width="2.6" height="14" rx="1"/>
-          <path d="M14 3h2.4c.3 2.2 1.8 3.8 4.1 4.1v2.5c-1.5 0-2.9-.4-4.1-1.1v1.3H14z"/>
-        </svg>
+      <div class="brand-mark" aria-hidden="true">
+        <img src="/favicon.svg" alt="" width="30" height="30" draggable="false" />
       </div>
       <div class="brand-text">
         <strong>Live Recorder</strong>
@@ -24,38 +20,45 @@
       </div>
     </div>
 
-    <nav class="nav" id="nav">
-      <button class="nav-item active" data-page="studio" aria-current="page">
+    <nav class="nav" id="nav" aria-label="Main navigation">
+      <div class="nav-group-label">Workspace</div>
+      <button class="nav-item active" data-page="studio" data-hotkey="1" aria-current="page" title="Studio (Alt+1)">
         <svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m22 8-6 4 6 4V8Z"/></svg>
         <span class="nav-label">Studio</span>
       </button>
-      <button class="nav-item" data-page="accounts">
+      <button class="nav-item" data-page="accounts" data-hotkey="2" title="Accounts (Alt+2)">
         <svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
         <span class="nav-label">Accounts</span>
         <span class="nav-badge" id="navAccounts">0</span>
       </button>
-      <button class="nav-item" data-page="cookies">
+
+      <div class="nav-divider" aria-hidden="true"></div>
+      <div class="nav-group-label">Library &amp; insights</div>
+      <button class="nav-item" data-page="recordings" data-hotkey="4" title="Recordings (Alt+4)">
+        <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.18"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5"/></svg>
+        <span class="nav-label">Recordings</span>
+      </button>
+      <button class="nav-item" data-page="stats" data-hotkey="5" title="Stats (Alt+5)">
+        <svg viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
+        <span class="nav-label">Stats</span>
+      </button>
+      <button class="nav-item" data-page="activity" data-hotkey="6" title="Activity (Alt+6)">
+        <svg viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
+        <span class="nav-label">Activity</span>
+      </button>
+
+      <div class="nav-divider" aria-hidden="true"></div>
+      <div class="nav-group-label">Setup &amp; support</div>
+      <button class="nav-item" data-page="cookies" data-hotkey="3" title="Cookies (Alt+3)">
         <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01M16 15.5v.01M12 12v.01M11 17v.01M7 14v.01"/></svg>
         <span class="nav-label">Cookies</span>
         <span class="nav-badge" id="navCookies">0</span>
       </button>
-      <button class="nav-item" data-page="recordings">
-        <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.18"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5"/></svg>
-        <span class="nav-label">Recordings</span>
-      </button>
-      <button class="nav-item" data-page="stats">
-        <svg viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></svg>
-        <span class="nav-label">Stats</span>
-      </button>
-      <button class="nav-item" data-page="activity">
-        <svg viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></svg>
-        <span class="nav-label">Activity</span>
-      </button>
-      <button class="nav-item" data-page="settings">
+      <button class="nav-item" data-page="settings" data-hotkey="7" title="Settings (Alt+7)">
         <svg viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
         <span class="nav-label">Settings</span>
       </button>
-      <button class="nav-item" data-page="feedback" title="Feedback (Alt+8)">
+      <button class="nav-item" data-page="feedback" data-hotkey="8" title="Feedback (Alt+8)">
         <svg viewBox="0 0 24 24"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z"/></svg>
         <span class="nav-label">Feedback</span>
         <span class="nav-badge is-new" id="navFeedback" hidden>New</span>
@@ -72,7 +75,7 @@
       <div class="engine-meta" id="engineMeta">0 recording · 0 live</div>
       <div class="engine-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
     </div>
-    <div class="side-foot">Local only · v<span id="version">7.9.11</span>
+    <div class="side-foot">Local only · v<span id="version">9.0.0</span>
       <span class="test-tag" id="testBuildTag" hidden title="This is a test build">TEST BUILD</span>
     </div>
   </aside>
@@ -80,18 +83,19 @@
   <main class="main">
     <header class="topbar">
       <div class="topbar-left">
-        <h1 id="pageTitle">Studio</h1>
+        <h1 id="pageTitle" class="sr-only">Studio</h1>
         <span class="topbar-sub" id="pageSub">Live preview and multi-account recording</span>
       </div>
       <div class="topbar-right">
         <div class="quick-add">
           <svg viewBox="0 0 20 20"><circle cx="9" cy="9" r="5.4"/><path d="m13 13 4 4"/></svg>
           <input id="quickAdd" aria-label="Add @username or live URL" placeholder="Add @username or live URL…" spellcheck="false" />
-          <kbd>↵</kbd>
+          <kbd>/</kbd>
         </div>
         <button class="btn btn-primary" id="addBtn">Add account</button>
+        <button class="btn btn-ghost btn-sm" id="addBtnCompact" title="Add an account">+ Add account</button>
         <div class="conn off" id="conn" role="status" aria-live="polite" aria-label="Connecting…" title="Connecting…">
-          <span class="conn-dot"></span>
+          <span class="conn-dot"></span><span class="conn-label" id="connLabel">Connecting…</span>
         </div>
       </div>
     </header>
@@ -180,7 +184,10 @@
                       <option value="0">Auto</option>
                     </select>
                   </div>
-                  <button class="icon-btn audio-btn" id="audioToggle" title="Enable live audio" aria-label="Enable live audio" aria-pressed="false">🔇</button>
+                  <button class="icon-btn audio-btn" id="audioToggle" title="Enable live audio" aria-label="Enable live audio" aria-pressed="false">
+                    <svg class="ico-muted" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="m16 9 5 6M21 9l-5 6"/></svg>
+                    <svg class="ico-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.2 5.8a9 9 0 0 1 0 12.4"/></svg>
+                  </button>
                   <button class="icon-btn" id="fullscreenBtn" title="Fullscreen" aria-label="Toggle fullscreen" aria-pressed="false">
                     <svg viewBox="0 0 20 20"><path d="M7 3H3v4M13 3h4v4M7 17H3v-4M13 17h4v-4"/></svg>
                   </button>
@@ -188,13 +195,19 @@
               </div>
 
               <div class="hero-stage" id="heroStage">
+                <div class="stage-grid" aria-hidden="true"></div>
+                <span class="stage-corner tl" aria-hidden="true"></span>
+                <span class="stage-corner tr" aria-hidden="true"></span>
+                <span class="stage-corner bl" aria-hidden="true"></span>
+                <span class="stage-corner br" aria-hidden="true"></span>
                 <video id="hero" muted playsinline autoplay></video>
                 <div class="hero-empty" id="heroEmpty">
                   <div class="empty-icon">
                     <svg viewBox="0 0 24 24"><rect x="3" y="5" width="13" height="14" rx="2.5"/><path d="m16 10 5-3v10l-5-3"/></svg>
                   </div>
-                  <strong>Nothing playing</strong>
-                  <span>Pick a live account from the strip below</span>
+                  <strong id="heroEmptyTitle">No stream selected</strong>
+                  <span id="heroEmptyText">Pick a live account below, or add @username to start checking.</span>
+                  <div class="hero-empty-actions" id="heroEmptyActions"></div>
                 </div>
                 <div class="hero-overlay" id="heroOverlay">
                   <div class="ov-stat"><span id="ovViewers">0</span><small>watching</small></div>
@@ -247,10 +260,16 @@
             </div>
             <div class="card watch-card">
               <div class="card-head">
-                <h3>Watchlist</h3>
-                <button class="link" id="manageAccounts">Manage</button>
+                <h3>Tracked</h3>
+                <div class="row gap-8">
+                  <span class="pill" id="watchCount">0</span>
+                  <button class="link" id="manageAccounts">Manage →</button>
+                </div>
               </div>
               <div class="watch-list" id="watchList"></div>
+              <div class="watch-foot">
+                <button class="text-btn" id="watchAdd">+ Add account</button>
+              </div>
             </div>
           </aside>
         </div>
@@ -262,17 +281,24 @@
           <div class="card-head">
             <h3>Tracked accounts</h3>
             <div class="row gap-8">
-              <span class="muted" id="accountsHint">Choose which accounts should be recorded automatically</span>
+              <span class="muted" id="accountsHint">0 tracked · 0 live · 0 auto-record</span>
               <button class="btn btn-ghost btn-sm" id="checkAllBtn2">Check all</button>
             </div>
           </div>
           <div class="accounts-head">
-            <span></span><span>Account</span><span>Status</span><span>Viewers</span><span>Last checked</span><span>Details</span><span>Auto-record</span><span></span>
+            <span></span><span>Account</span><span>Status</span><span>Last checked</span><span>Details</span><span>Auto-record</span><span></span>
           </div>
           <div id="accountsList" class="accounts-list"></div>
           <div class="empty-state" id="accountsEmpty">
+            <div class="state-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="9" cy="7" r="4"/><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </div>
             <strong>No accounts yet</strong>
-            <span>Add a @username above to start tracking.</span>
+            <span>Add a @username to track a creator, check when they go live, and record them automatically.</span>
+            <div class="state-actions">
+              <button class="btn btn-primary btn-sm" id="accountsEmptyAdd">Add your first account</button>
+              <button class="btn btn-ghost btn-sm" id="accountsEmptyCookies">Set up cookies →</button>
+            </div>
           </div>
         </div>
       </section>
@@ -339,29 +365,41 @@
       <!-- ============================ RECORDINGS ============================ -->
       <section class="page" id="page-recordings">
         <div class="card">
-          <div class="card-head">
+          <div class="card-head rec-head">
             <h3>Recordings</h3>
-            <div class="row gap-8">
-              <input class="input input-sm" id="recSearch" aria-label="Search recordings" placeholder="Search…" />
-              <select class="input input-sm" id="recSort" aria-label="Sort recordings" title="Sort recordings">
+            <div class="rec-tools">
+              <div class="rec-search">
+                <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.4"/><path d="m13 13 4 4"/></svg>
+                <input class="input input-sm" id="recSearch" aria-label="Search recordings" placeholder="Search recordings…" />
+              </div>
+              <select class="input input-sm rec-sort" id="recSort" aria-label="Sort recordings" title="Sort recordings">
                 <option value="newest">Newest</option>
                 <option value="oldest">Oldest</option>
                 <option value="largest">Largest</option>
                 <option value="smallest">Smallest</option>
               </select>
-              <button class="btn btn-ghost btn-sm" id="openFolder">Open folder</button>
-              <button class="btn btn-ghost btn-sm" id="refreshRecs">Refresh</button>
-              <button class="btn btn-ghost btn-sm" id="exportRecs">Export CSV</button>
+              <button class="btn btn-ghost btn-sm" id="recOptimizeAll" title="Move MP4 indexes to the front so recordings can be seeked">Optimize all</button>
+              <div class="rec-utils">
+                <button class="icon-btn" id="refreshRecs" title="Refresh recordings" aria-label="Refresh recordings">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+                </button>
+                <button class="icon-btn" id="openFolder" title="Open recordings folder" aria-label="Open recordings folder">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+                </button>
+                <button class="icon-btn" id="exportRecs" title="Export CSV" aria-label="Export recordings CSV">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+                </button>
+              </div>
             </div>
           </div>
           <div class="rec-toolbar">
-            <label class="check"><input type="checkbox" id="recSelectAll" /> Select visible</label>
+            <label class="check"><input type="checkbox" id="recSelectAll" /> <span>Select visible</span></label>
             <span class="rec-meta" id="recMeta">—</span>
-            <div class="row gap-8">
-              <button class="btn btn-ghost btn-sm" id="recOptimizeAll" title="Move MP4 indexes to the front so recordings can be seeked">Optimize all</button>
-              <button class="btn btn-ghost btn-sm" id="recBulkReveal" disabled>Reveal selected</button>
-              <button class="btn btn-ghost btn-sm danger-action" id="recBulkDelete" disabled>Delete selected</button>
-            </div>
+            <span class="rec-selection" id="recSelection" hidden></span>
+            <div class="spacer"></div>
+            <button class="text-btn" id="recClearSelection" hidden>Clear</button>
+            <button class="btn btn-ghost btn-sm" id="recBulkReveal" hidden>Reveal selected</button>
+            <button class="btn btn-ghost btn-sm danger-action" id="recBulkDelete" hidden>Delete selected</button>
           </div>
           <div class="rec-table" id="recTable"></div>
         </div>
@@ -429,216 +467,355 @@
 
       <!-- ============================ SETTINGS ============================ -->
       <section class="page" id="page-settings">
-        <div class="settings-grid">
-          <div class="card">
-            <div class="card-head"><h3>Recording</h3></div>
-            <div class="form">
-              <label>Output folder
-                <input class="input" id="setOutput" placeholder="C:\Users\you\Videos\TikTokRecorder" />
-              </label>
-              <label>ffmpeg path
-                <input class="input" id="setFfmpeg" placeholder="ffmpeg" />
-              </label>
-              <label>Bitrate <span class="muted">(empty = original)</span>
-                <input class="input" id="setBitrate" placeholder="1M" />
-              </label>
-              <label>Video encoder <span class="muted">(used for repair / bitrate)</span>
-                <select class="input" id="setEncoder">
-                  <option value="auto">Auto (GPU when available)</option>
-                  <option value="h264_nvenc">NVIDIA NVENC</option>
-                  <option value="h264_qsv">Intel Quick Sync</option>
-                  <option value="h264_amf">AMD AMF</option>
-                  <option value="libx264">CPU (libx264)</option>
-                </select>
-              </label>
-              <label class="check">
-                <input type="checkbox" id="setTelegram" />
-                Upload finished videos to Telegram
-              </label>
-              <label>Maximum recording (minutes, 0 = unlimited)
-                <input class="input" id="setDuration" type="number" min="0" />
-              </label>
-              <label>Minimum free disk space (GB)
-                <input class="input" id="setMinFree" type="number" min="0" step="0.5" />
-              </label>
-              <label>Delete recordings older than (days, 0 = never)
-                <input class="input" id="setRetention" type="number" min="0" />
-              </label>
+        <div class="settings-layout">
+          <aside class="settings-rail" aria-label="Settings sections">
+            <div class="settings-search">
+              <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.4"/><path d="m13 13 4 4"/></svg>
+              <input class="input input-sm" id="settingsFilter" type="search" placeholder="Filter settings…" aria-label="Filter settings" autocomplete="off" spellcheck="false" />
             </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Automation</h3></div>
-            <div class="form">
-              <label class="check">
-                <input type="checkbox" id="setAutoRecord" />
-                Automatically record accounts when live
-              </label>
-              <label class="check">
-                <input type="checkbox" id="setNotifyAllLive" />
-                Check all accounts and notify when someone goes live
-              </label>
-              <label>Poll interval (seconds, minimum 65)
-                <input class="input" id="setPoll" type="number" min="65" step="10" />
-              </label>
-              <label>Max concurrent recordings
-                <input class="input" id="setMax" type="number" min="1" max="16" />
-              </label>
-              <label>Concurrent live checks
-                <input class="input" id="setCheckConc" type="number" min="1" max="8" />
-              </label>
-              <label>Max autoplay tiles (Multiview) <span class="muted">(extra live feeds stay paused until you click them; high values can crash the window on weak GPUs)</span>
-                <input class="input" id="setGridMax" type="number" min="1" max="9" />
-              </label>
-              <label class="check">
-                <input type="checkbox" id="setRateSaver" />
-                Rate-limit saver (batched checks and slower offline retries)
-              </label>
-              <label>Max offline backoff (seconds)
-                <input class="input" id="setOfflineBackoff" type="number" min="65" step="60" />
-              </label>
-              <label class="check">
-                <input type="checkbox" id="setUseTikrec" />
-                Use third-party room-ID service (tikrec)
-              </label>
-              <label>Proxy URL <span class="muted">(http://user:pass@host:port)</span>
-                <input class="input" id="setProxy" placeholder="Empty = direct connection" spellcheck="false" />
-              </label>
-              <label>Webhook URL <span class="muted">(Discord-compatible)</span>
-                <input class="input" id="setWebhook" placeholder="https://discord.com/api/webhooks/..." spellcheck="false" />
-              </label>
-              <label class="check" title='Shows a Discord Rich Presence ("now playing") status while the app is open. Your Discord friends can see what you are recording or previewing, along with a GitHub button. Off by default.'>
-                <input type="checkbox" id="setDiscordPresence" /> Discord Rich Presence status (now playing, optional)
-              </label>
-              <label>Discord Application ID <span class="muted">(optional, the built-in app is used by default)</span>
-                <input class="input" id="setDiscordClientId" inputmode="numeric" autocomplete="off" placeholder="Leave blank to use the built-in app" spellcheck="false" />
-              </label>
-              <div class="muted">
-                Tick the box above to use the project's built-in Discord app.
-                Paste an ID here only if you registered your own Discord app and
-                want the status to show its name and artwork. The status shows
-                public creator handles only, not stream URLs, filenames or paths,
-                and connects whenever Discord is running. Other people see a
-                GitHub button on your profile, and the status text and artwork
-                link to the repository. Discord hides buttons on your own profile.
-                <span id="discordStatus"></span>
-              </div>
-              <label class="check"><input type="checkbox" id="setNotifyLive" /> Notify when an account goes live</label>
-              <label class="check"><input type="checkbox" id="setNotifyStart" /> Notify when recording starts</label>
-              <label class="check"><input type="checkbox" id="setNotifyFinish" /> Notify when a recording is saved</label>
-              <label class="check"><input type="checkbox" id="setNotifyError" /> Notify when a recording fails</label>
-              <label class="check"><input type="checkbox" id="setNotifySound" /> Play a sound for live/failure alerts</label>
-              <label>Theme
-                <select class="input" id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
-              </label>
-              <label title="Optional window material layered over the flat theme. Liquid Glass is translucent with a pointer highlight; Mica is the calm Windows 11-style tinted material. Switching back to Flat restores the original theme right away.">
-                Window material
-                <select class="input" id="setWindowMaterial">
-                  <option value="flat">Flat (default)</option>
-                  <option value="liquid_glass">Liquid Glass UI (translucent, optional)</option>
-                  <option value="mica">Mica UI (Windows-style, optional)</option>
-                </select>
-              </label>
-              <label class="check">
-                <input type="checkbox" id="setUpdateCheck" />
-                Automatically check for updates while the app is running
-              </label>
-              <label class="check">
-                <input type="checkbox" id="setTelemetry" />
-                Send anonymous telemetry (app health only; on by default)
-              </label>
-              <div class="muted" id="telemetryInfo">
-                Sends your app version, launch and heartbeat times, session length,
-                recording counts and sizes, short error codes, the TikTok handles
-                you track, and rough hardware info (CPU/GPU model, cores, RAM,
-                OS version). Each install gets a random ID stored on this PC. The
-                collector server also sees your public IP and keeps the last-seen
-                IP and country on an admin-only record for that install.
-                It does not send stream URLs, room IDs, filenames, cookies,
-                account notes, your hostname, your Windows username, or any video.
-                Turning this off stops collection and asks the server to delete
-                this installation's record. <span id="telemetryStatus"></span>
-              </div>
-              <div class="row gap-8">
-                <button class="btn btn-ghost" id="healthBtn">System health</button>
-                <button class="btn btn-ghost" id="backupBtn">Backup state</button>
-                <button class="btn btn-ghost" id="checkUpdateBtn">Check for updates</button>
-                <button class="btn btn-ghost" id="settingsNotesBtn">What's new</button>
-                <span class="muted" id="healthText"></span>
-              </div>
-              <div class="row gap-8" style="margin-top:8px">
-                <button class="btn btn-primary" id="saveSettings">Save changes</button>
-                <button class="btn btn-ghost danger-action" id="resetSettings">Reset…</button>
-                <span class="muted" id="settingsDirty" role="status" aria-live="polite"></span>
-              </div>
+            <div class="settings-tabs" id="settingsTabs" role="tablist" aria-orientation="vertical" aria-label="Settings sections">
+              <button class="settings-tab active" role="tab" data-section="recording" aria-selected="true">Recording</button>
+              <button class="settings-tab" role="tab" data-section="automation" aria-selected="false" tabindex="-1">Automation</button>
+              <button class="settings-tab" role="tab" data-section="notifications" aria-selected="false" tabindex="-1">Notifications</button>
+              <button class="settings-tab" role="tab" data-section="integrations" aria-selected="false" tabindex="-1">Integrations</button>
+              <button class="settings-tab" role="tab" data-section="requests" aria-selected="false" tabindex="-1">Request shaping</button>
+              <button class="settings-tab" role="tab" data-section="appearance" aria-selected="false" tabindex="-1">Appearance &amp; updates</button>
+              <button class="settings-tab" role="tab" data-section="privacy" aria-selected="false" tabindex="-1">Privacy</button>
             </div>
-          </div>
-          <div class="card">
-            <div class="card-head"><h3>Human-like requests</h3><span class="pill">polite &amp; coherent</span></div>
-            <div class="form">
-              <div class="muted">The app uses one Chrome 136 identity across the user agent, client hints and TLS. Headers match each request type, and cookies are scoped so signers, CDNs and asset requests don't get them. On 429 or Retry-After the app slows down instead of pushing past the limit. Media and webhook requests take their own paths.</div>
-              <label>Browser profile
-                <select class="input" id="setFingerprintProfile" data-setting="fingerprint_profile">
-                  <option value="chrome136" selected>Chrome 136 (coherent)</option>
-                  <option value="chrome142">Chrome 142 (coherent)</option>
-                  <option value="chrome145">Chrome 145 (coherent)</option>
-                  <option value="chrome146">Chrome 146 (coherent)</option>
-                  <option value="chrome150">Chrome 150 (coherent)</option>
-                  <option value="chrome151">Chrome 151 (coherent)</option>
-                  <option value="chrome152">Chrome 152 (coherent)</option>
-                </select>
-              </label>
-              <label>Locale
-                <input class="input" id="setLocale" data-setting="locale" placeholder="en-US" spellcheck="false" />
-              </label>
-              <label class="check"><input type="checkbox" id="setHttp2" data-setting="http2_enabled" /> Native HTTP/2 (reversible flag)</label>
-              <label>Request timeout (seconds)
-                <input class="input" id="setTimeoutS" data-setting="request_timeout_s" type="number" min="1" max="120" />
-              </label>
-              <label>Minimum gap between checks (ms)
-                <input class="input" id="setMinGapMs" data-setting="min_request_gap_ms" type="number" min="0" max="5000" step="100" />
-              </label>
-              <label>Gap jitter (ms)
-                <input class="input" id="setGapJitterMs" data-setting="gap_jitter_ms" type="number" min="0" max="5000" step="100" />
-              </label>
-              <label>Jitter distribution
-                <select class="input" id="setJitterProfile" data-setting="jitter_profile">
-                  <option value="lognormal">Lognormal</option>
-                  <option value="uniform">Uniform</option>
-                </select>
-              </label>
-              <label class="check"><input type="checkbox" id="setPhaseSpread" data-setting="phase_spread" /> Stagger requests across accounts</label>
-              <label>Scheduler tick (seconds)
-                <input class="input" id="setSchedulerTick" data-setting="scheduler_tick_s" type="number" min="1" max="120" />
-              </label>
-              <label class="check"><input type="checkbox" id="setRespectRetryAfter" data-setting="respect_retry_after" /> Honor 429 / Retry-After</label>
-              <label class="check"><input type="checkbox" id="setAdaptive" data-setting="adaptive_enabled" /> Adaptive slowdown on rate limits</label>
-              <label>Maximum detection delay (seconds)
-                <input class="input" id="setMaxDetectDelay" data-setting="max_detect_delay_s" type="number" min="65" max="600" />
-              </label>
-              <details>
-                <summary class="muted" style="cursor:pointer">Advanced timing &amp; TLS</summary>
-                <div class="form" style="padding:12px 0 0">
-                  <label>TLS version
-                    <select class="input" id="setTlsVersion" data-setting="tls_version">
-                      <option value="auto">Auto (TLS 1.3 when available)</option>
-                      <option value="1.2">TLS 1.2</option>
-                      <option value="1.3">TLS 1.3</option>
-                    </select>
-                  </label>
-                  <label>Jitter coefficient of variation
-                    <input class="input" id="setJitterCv" data-setting="jitter_cv" type="number" min="0" max="2" step="0.05" />
-                  </label>
-                  <label>Minimum jitter (seconds)
-                    <input class="input" id="setJitterMinS" data-setting="jitter_min_s" type="number" min="0" max="300" step="0.5" />
-                  </label>
-                  <label>Maximum jitter (seconds)
-                    <input class="input" id="setJitterMaxS" data-setting="jitter_max_s" type="number" min="0" max="3600" step="0.5" />
-                  </label>
-                  <label class="check"><input type="checkbox" id="setHumanWindow" data-setting="human_window_enabled" /> Human-active window (off by default)</label>
+            <div class="settings-tools">
+              <div class="settings-tools-label">Tools</div>
+              <button class="settings-tool" id="healthBtn">System health</button>
+              <button class="settings-tool" id="backupBtn">Backup state</button>
+              <button class="settings-tool" id="checkUpdateBtn">Check for updates</button>
+              <button class="settings-tool" id="settingsNotesBtn">What's new</button>
+              <span class="settings-tool-status" id="healthText" role="status" aria-live="polite"></span>
+            </div>
+          </aside>
+
+          <div class="settings-panels" id="settingsPanels">
+            <div class="settings-no-results" id="settingsNoResults" hidden>
+              <strong>No settings match that filter</strong>
+              <span>Try a different word, or clear the filter to browse every section.</span>
+              <button class="btn btn-ghost btn-sm" id="settingsFilterClear">Clear filter</button>
+            </div>
+
+            <section class="settings-panel active" data-panel="recording" role="tabpanel" aria-labelledby="settingsTabRecording">
+              <div class="settings-panel-head">
+                <h2>Recording</h2>
+                <p>Where finished videos are saved and how they are captured.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setOutput">Output folder</label><span>Recordings and trim results are saved here.</span></div>
+                  <input class="input" id="setOutput" placeholder="C:\Users\you\Videos\TikTokRecorder" spellcheck="false" />
                 </div>
-              </details>
-            </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setFfmpeg">ffmpeg path</label><span>Used for conversion, repair, optimize and bitrate changes.</span></div>
+                  <input class="input" id="setFfmpeg" placeholder="ffmpeg" spellcheck="false" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setBitrate">Bitrate</label><span>Re-encode target for recording and repair. Blank keeps the original.</span></div>
+                  <div class="setting-control-unit">
+                    <input class="input" id="setBitrate" placeholder="1M" />
+                  </div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setEncoder">Video encoder</label><span>Used for repair and bitrate re-encodes.</span></div>
+                  <select class="input" id="setEncoder">
+                    <option value="auto">Auto (GPU when available)</option>
+                    <option value="h264_nvenc">NVIDIA NVENC</option>
+                    <option value="h264_qsv">Intel Quick Sync</option>
+                    <option value="h264_amf">AMD AMF</option>
+                    <option value="libx264">CPU (libx264)</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setDuration">Max recording length</label><span>Minutes per recording. 0 means unlimited.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setDuration" type="number" min="0" /><span class="unit">min</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setMinFree">Minimum free disk space</label><span>Recording stops when the drive drops below this.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setMinFree" type="number" min="0" step="0.5" /><span class="unit">GB</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setRetention">Auto-delete recordings after</label><span>Days to keep finished recordings. 0 means never delete.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setRetention" type="number" min="0" /><span class="unit">days</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setTelegram">Upload finished videos to Telegram</label><span>Sends new recordings to the configured Telegram destination.</span></div>
+                  <label class="switch"><input type="checkbox" id="setTelegram" /><i></i></label>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" data-panel="automation" role="tabpanel">
+              <div class="settings-panel-head">
+                <h2>Automation</h2>
+                <p>How the app watches accounts, records them, and stays polite to TikTok.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setAutoRecord">Automatically record accounts when live</label><span>Accounts also need their own auto-record switch enabled on the Accounts page.</span></div>
+                  <label class="switch"><input type="checkbox" id="setAutoRecord" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setNotifyAllLive">Check all accounts and notify when someone goes live</label><span>Runs checks even without auto-record enabled.</span></div>
+                  <label class="switch"><input type="checkbox" id="setNotifyAllLive" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setPoll">Check interval</label><span>Seconds between live checks. Minimum 65.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setPoll" type="number" min="65" step="10" /><span class="unit">sec</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setMax">Max concurrent recordings</label><span>Upper limit on simultaneous captures.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setMax" type="number" min="1" max="16" /></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setCheckConc">Concurrent live checks</label><span>Accounts checked in parallel per batch (1–8).</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setCheckConc" type="number" min="1" max="8" /></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setGridMax">Autoplay tiles in Multiview</label><span>Extra feeds stay paused until clicked. High values can crash on weak GPUs.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setGridMax" type="number" min="1" max="9" /></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setRateSaver">Rate-limit saver</label><span>Batches checks and slows offline retries.</span></div>
+                  <label class="switch"><input type="checkbox" id="setRateSaver" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setOfflineBackoff">Max offline backoff</label><span>Longest wait between retries for an offline account.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setOfflineBackoff" type="number" min="65" step="60" /><span class="unit">sec</span></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" data-panel="notifications" role="tabpanel">
+              <div class="settings-panel-head">
+                <h2>Notifications</h2>
+                <p>Choose which moments deserve a desktop alert.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setNotifyLive">Notify when an account goes live</label><span>Also covers all-account live alerts.</span></div>
+                  <label class="switch"><input type="checkbox" id="setNotifyLive" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setNotifyStart">Notify when recording starts</label><span>A quick confirmation that capture began.</span></div>
+                  <label class="switch"><input type="checkbox" id="setNotifyStart" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setNotifyFinish">Notify when a recording is saved</label><span>Alerts when the finished MP4 is ready.</span></div>
+                  <label class="switch"><input type="checkbox" id="setNotifyFinish" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setNotifyError">Notify when a recording fails</label><span>Includes conversion and network errors.</span></div>
+                  <label class="switch"><input type="checkbox" id="setNotifyError" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setNotifySound">Play sound effects</label><span>Live alerts, recording cues, and quiet UI ticks. Visual toasts still appear.</span></div>
+                  <label class="switch"><input type="checkbox" id="setNotifySound" /><i></i></label>
+                </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><span>Preview sounds</span><span>Hear each cue before a live session starts.</span></div>
+                  <div class="sound-preview-row">
+                    <button class="mini-btn" type="button" data-sound-preview="live">Account live</button>
+                    <button class="mini-btn" type="button" data-sound-preview="record">Recording starts</button>
+                    <button class="mini-btn" type="button" data-sound-preview="saved">Clip saved</button>
+                    <button class="mini-btn" type="button" data-sound-preview="error">Recording failed</button>
+                    <button class="mini-btn" type="button" data-sound-preview="tick">UI tick</button>
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" data-panel="integrations" role="tabpanel">
+              <div class="settings-panel-head">
+                <h2>Integrations</h2>
+                <p>Optional room lookup, proxy, webhook and Discord Rich Presence settings.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setUseTikrec">Use third-party room-ID service (tikrec)</label><span>Helps resolve live room IDs when TikTok's own lookup is thin.</span></div>
+                  <label class="switch"><input type="checkbox" id="setUseTikrec" /><i></i></label>
+                </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setProxy">Proxy URL</label><span>Format: http://user:pass@host:port. Leave blank for a direct connection.</span></div>
+                  <input class="input" id="setProxy" placeholder="Empty = direct connection" spellcheck="false" />
+                </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setWebhook">Webhook URL</label><span>Discord-compatible endpoint that receives live and recording notices.</span></div>
+                  <input class="input" id="setWebhook" placeholder="https://discord.com/api/webhooks/..." spellcheck="false" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setDiscordPresence">Discord Rich Presence status</label><span>Shows what you are recording or previewing while the app is open. Off by default.</span></div>
+                  <label class="switch"><input type="checkbox" id="setDiscordPresence" /><i></i></label>
+                </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setDiscordClientId">Discord Application ID</label><span>Optional. Leave blank to use the built-in app.</span></div>
+                  <input class="input" id="setDiscordClientId" inputmode="numeric" autocomplete="off" placeholder="Leave blank to use the built-in app" spellcheck="false" />
+                  <span class="setting-status" id="discordStatus"></span>
+                  <details class="setting-details">
+                    <summary>What the Discord status shares</summary>
+                    <div>
+                      Paste an ID here only if you registered your own Discord app and want the status to show its name and artwork. The status shows public creator handles only — not stream URLs, filenames or paths — and connects whenever Discord is running. Other people see a GitHub button linking to the repository; Discord hides buttons on your own profile.
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" data-panel="requests" role="tabpanel">
+              <div class="settings-panel-head">
+                <h2>Request shaping</h2>
+                <p>One coherent Chrome identity across headers, client hints and TLS, with polite backoff on rate limits.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setFingerprintProfile">Browser profile</label><span>User agent, client hints and TLS stay matched to this profile.</span></div>
+                  <select class="input" id="setFingerprintProfile" data-setting="fingerprint_profile">
+                    <option value="chrome136" selected>Chrome 136 (coherent)</option>
+                    <option value="chrome142">Chrome 142 (coherent)</option>
+                    <option value="chrome145">Chrome 145 (coherent)</option>
+                    <option value="chrome146">Chrome 146 (coherent)</option>
+                    <option value="chrome150">Chrome 150 (coherent)</option>
+                    <option value="chrome151">Chrome 151 (coherent)</option>
+                    <option value="chrome152">Chrome 152 (coherent)</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setLocale">Locale</label><span>Language header sent with requests.</span></div>
+                  <input class="input" id="setLocale" data-setting="locale" placeholder="en-US" spellcheck="false" />
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setHttp2">Native HTTP/2</label><span>Reversible flag for the alternate transport.</span></div>
+                  <label class="switch"><input type="checkbox" id="setHttp2" data-setting="http2_enabled" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setTimeoutS">Request timeout</label><span>Seconds before a single request is abandoned.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setTimeoutS" data-setting="request_timeout_s" type="number" min="1" max="120" /><span class="unit">sec</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setMinGapMs">Minimum gap between checks</label><span>Milliseconds between requests inside a batch.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setMinGapMs" data-setting="min_request_gap_ms" type="number" min="0" max="5000" step="100" /><span class="unit">ms</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setGapJitterMs">Gap jitter</label><span>Random extra wait added to the gap, in milliseconds.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setGapJitterMs" data-setting="gap_jitter_ms" type="number" min="0" max="5000" step="100" /><span class="unit">ms</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setJitterProfile">Jitter distribution</label><span>Shape of the random delay between checks.</span></div>
+                  <select class="input" id="setJitterProfile" data-setting="jitter_profile">
+                    <option value="lognormal">Lognormal</option>
+                    <option value="uniform">Uniform</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setPhaseSpread">Stagger requests across accounts</label><span>Spreads account checks across the interval instead of bursting together.</span></div>
+                  <label class="switch"><input type="checkbox" id="setPhaseSpread" data-setting="phase_spread" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setSchedulerTick">Scheduler tick</label><span>Seconds between scheduler passes (1–120).</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setSchedulerTick" data-setting="scheduler_tick_s" type="number" min="1" max="120" /><span class="unit">sec</span></div>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setRespectRetryAfter">Honor 429 / Retry-After</label><span>Back off immediately when TikTok asks for a pause.</span></div>
+                  <label class="switch"><input type="checkbox" id="setRespectRetryAfter" data-setting="respect_retry_after" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setAdaptive">Adaptive slowdown on rate limits</label><span>Widens request spacing automatically after throttling.</span></div>
+                  <label class="switch"><input type="checkbox" id="setAdaptive" data-setting="adaptive_enabled" /><i></i></label>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setMaxDetectDelay">Maximum detection delay</label><span>Seconds to wait for a delayed live start.</span></div>
+                  <div class="setting-control-unit"><input class="input" id="setMaxDetectDelay" data-setting="max_detect_delay_s" type="number" min="65" max="600" /><span class="unit">sec</span></div>
+                </div>
+                <details class="setting-details">
+                  <summary>Advanced timing &amp; TLS (5)</summary>
+                  <div class="setting-details-body">
+                    <div class="setting-row">
+                      <div class="setting-copy"><label for="setTlsVersion">TLS version</label></div>
+                      <select class="input" id="setTlsVersion" data-setting="tls_version">
+                        <option value="auto">Auto (TLS 1.3 when available)</option>
+                        <option value="1.2">TLS 1.2</option>
+                        <option value="1.3">TLS 1.3</option>
+                      </select>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy"><label for="setJitterCv">Jitter coefficient of variation</label></div>
+                      <input class="input" id="setJitterCv" data-setting="jitter_cv" type="number" min="0" max="2" step="0.05" />
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy"><label for="setJitterMinS">Minimum jitter</label></div>
+                      <div class="setting-control-unit"><input class="input" id="setJitterMinS" data-setting="jitter_min_s" type="number" min="0" max="300" step="0.5" /><span class="unit">sec</span></div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy"><label for="setJitterMaxS">Maximum jitter</label></div>
+                      <div class="setting-control-unit"><input class="input" id="setJitterMaxS" data-setting="jitter_max_s" type="number" min="0" max="3600" step="0.5" /><span class="unit">sec</span></div>
+                    </div>
+                    <div class="setting-row">
+                      <div class="setting-copy"><label for="setHumanWindow">Human-active window</label><span>Off by default. Only checks during active hours.</span></div>
+                      <label class="switch"><input type="checkbox" id="setHumanWindow" data-setting="human_window_enabled" /><i></i></label>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </section>
+
+            <section class="settings-panel" data-panel="appearance" role="tabpanel">
+              <div class="settings-panel-head">
+                <h2>Appearance &amp; updates</h2>
+                <p>Theme, optional window material, and update checks.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setTheme">Theme</label><span>Dark graphite by default; light keeps the same layout.</span></div>
+                  <select class="input" id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
+                </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setWindowMaterial">Window material</label><span>Optional layer over the flat theme. Flat restores the default look immediately.</span></div>
+                  <select class="input" id="setWindowMaterial">
+                    <option value="flat">Flat (default)</option>
+                    <option value="liquid_glass">Liquid Glass (translucent)</option>
+                    <option value="mica">Mica (Windows 11 tint)</option>
+                  </select>
+                </div>
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setUpdateCheck">Automatically check for updates while the app is running</label><span>Checks the release feed quietly in the background.</span></div>
+                  <label class="switch"><input type="checkbox" id="setUpdateCheck" /><i></i></label>
+                </div>
+              </div>
+            </section>
+
+            <section class="settings-panel" data-panel="privacy" role="tabpanel">
+              <div class="settings-panel-head">
+                <h2>Privacy &amp; telemetry</h2>
+                <p>Optional health reports that help spot breakage. Recording content is never included.</p>
+              </div>
+              <div class="settings-group">
+                <div class="setting-row">
+                  <div class="setting-copy"><label for="setTelemetry">Send anonymous telemetry</label><span>App health and counts only; on by default.</span></div>
+                  <label class="switch"><input type="checkbox" id="setTelemetry" /><i></i></label>
+                </div>
+                <div class="setting-row setting-row-stack">
+                  <span class="setting-status" id="telemetryStatus"></span>
+                  <details class="setting-details" open>
+                    <summary>What's sent and what's never sent</summary>
+                    <div id="telemetryInfo">
+                      <p><strong>Sent:</strong> app version, launch and heartbeat times, session length, recording counts and sizes, short error codes, the TikTok handles you track, rough hardware info (CPU/GPU model, cores, RAM, OS version), and a random installation ID stored on this PC. The collector server also sees your public IP and keeps the last-seen IP and country on an admin-only record for that install.</p>
+                      <p><strong>Never sent:</strong> stream URLs, room IDs, filenames, cookies, account notes, hostname, Windows username, or any video. Turning telemetry off stops collection and asks the server to delete this installation's record.</p>
+                    </div>
+                  </details>
+                </div>
+              </div>
+            </section>
           </div>
+        </div>
+        <div class="settings-savebar">
+          <span class="settings-state" id="settingsDirty" role="status" aria-live="polite"></span>
+          <div class="spacer"></div>
+          <button class="btn btn-ghost btn-sm" id="discardSettings" disabled>Discard</button>
+          <button class="btn btn-ghost btn-sm danger-action" id="resetSettings">Reset…</button>
+          <button class="btn btn-primary btn-sm" id="saveSettings">Save changes</button>
         </div>
       </section>
 

@@ -814,23 +814,156 @@ function dismissStarBanner() {
 }
 
 let audioCtx = null;
-function playBeep(kind = "info") {
-  if (state.settings.notify_sound === false) return;
+let audioMaster = null;
+
+function ensureAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!audioCtx) {
+    audioCtx = new AC();
+    audioMaster = audioCtx.createGain();
+    audioMaster.gain.value = 0.65;
+    const comp = audioCtx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.knee.value = 18;
+    comp.ratio.value = 4;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.2;
+    audioMaster.connect(comp);
+    comp.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  return audioCtx;
+}
+
+// Browsers only allow audio after a user gesture. Create/resume the context on
+// the first click or key press so later live alerts and recording cues play.
+function unlockAudio() {
+  try { ensureAudio(); } catch (_) {}
+  window.removeEventListener("pointerdown", unlockAudio);
+  window.removeEventListener("keydown", unlockAudio);
+}
+window.addEventListener("pointerdown", unlockAudio, { passive: true });
+window.addEventListener("keydown", unlockAudio);
+
+function audioTone(ctx, { freq, at = 0, dur = 0.25, type = "sine", gain = 0.08, attack = 0.006, slideTo = 0, pan = 0, detune = 0, filter = 0 }) {
+  const t0 = ctx.currentTime + at;
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+  if (detune) osc.detune.value = detune;
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t0 + attack);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  let node = osc;
+  if (filter) {
+    const f = ctx.createBiquadFilter();
+    f.type = "lowpass";
+    f.frequency.setValueAtTime(filter, t0);
+    f.Q.value = 0.6;
+    node.connect(f);
+    node = f;
+  }
+  let out = node;
+  if (pan && ctx.createStereoPanner) {
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    node.connect(p);
+    out = p;
+  }
+  out.connect(g);
+  g.connect(audioMaster);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.03);
+}
+
+function audioNoise(ctx, { at = 0, dur = 0.12, gain = 0.05, type = "bandpass", freq = 1200, freqTo = 0, q = 0.8, pan = 0 }) {
+  const t0 = ctx.currentTime + at;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * Math.max(0.05, dur + 0.03)));
+  const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+  const src = ctx.createBufferSource();
+  src.buffer = buffer;
+  const f = ctx.createBiquadFilter();
+  f.type = type;
+  f.frequency.setValueAtTime(freq, t0);
+  f.Q.value = q;
+  if (freqTo) f.frequency.exponentialRampToValueAtTime(Math.max(30, freqTo), t0 + dur);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain), t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  src.connect(f);
+  f.connect(g);
+  let out = g;
+  if (pan && ctx.createStereoPanner) {
+    const p = ctx.createStereoPanner();
+    p.pan.value = Math.max(-1, Math.min(1, pan));
+    g.connect(p);
+    out = p;
+  }
+  out.connect(audioMaster);
+  src.start(t0);
+  src.stop(t0 + dur + 0.02);
+}
+
+// Warm glassy pluck: sine fundamental, quiet octave shimmer, and a slightly
+// detuned triangle for body.
+function audioBell(ctx, freq, at, gain = 0.09, dur = 0.5, pan = 0) {
+  audioTone(ctx, { freq, at, dur, type: "sine", gain, attack: 0.008, pan });
+  audioTone(ctx, { freq: freq * 2, at, dur: dur * 0.62, type: "sine", gain: gain * 0.22, attack: 0.006, pan });
+  audioTone(ctx, { freq, at, dur: dur * 0.8, type: "triangle", gain: gain * 0.18, attack: 0.01, detune: 4, pan });
+}
+
+function playCue(kind = "info") {
+  if (!state.settings || state.settings.notify_sound === false) return;
+  let ctx;
+  try { ctx = ensureAudio(); } catch (_) { return; }
+  if (!ctx) return;
   try {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return;
-    audioCtx = audioCtx || new AC();
-    if (audioCtx.state === "suspended") audioCtx.resume();
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = kind === "error" ? 330 : kind === "live" ? 880 : 660;
-    const now = audioCtx.currentTime;
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(0.12, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
-    osc.connect(gain); gain.connect(audioCtx.destination);
-    osc.start(now); osc.stop(now + 0.3);
+    switch (kind) {
+      case "live":
+        // Bright three-note signal lock with an airy upward sweep.
+        audioNoise(ctx, { at: 0, dur: 0.22, gain: 0.022, type: "bandpass", freq: 900, freqTo: 3600, q: 0.7, pan: -0.1 });
+        audioBell(ctx, 587.33, 0.00, 0.09, 0.42, -0.18);
+        audioBell(ctx, 880.00, 0.085, 0.10, 0.5, 0.05);
+        audioBell(ctx, 1174.66, 0.17, 0.095, 0.62, 0.1);
+        audioBell(ctx, 1760.00, 0.27, 0.022, 0.5, 0.2);
+        audioTone(ctx, { freq: 293.66, at: 0.02, dur: 0.55, type: "sine", gain: 0.035, attack: 0.03, pan: -0.05 });
+        break;
+      case "record":
+        // Tactile punch-in: soft low thump, tiny switch click, two rising notes.
+        audioTone(ctx, { freq: 150, slideTo: 74, at: 0, dur: 0.13, type: "sine", gain: 0.16, attack: 0.004 });
+        audioNoise(ctx, { at: 0.005, dur: 0.028, gain: 0.045, type: "highpass", freq: 1600, q: 0.6 });
+        audioBell(ctx, 440.00, 0.085, 0.055, 0.22, -0.08);
+        audioBell(ctx, 659.25, 0.16, 0.06, 0.3, 0.08);
+        break;
+      case "saved":
+        // Warm major arpeggio for a finished recording or trim.
+        audioBell(ctx, 392.00, 0.0, 0.055, 0.72, -0.12);
+        audioBell(ctx, 523.25, 0.06, 0.075, 0.62, -0.04);
+        audioBell(ctx, 659.25, 0.13, 0.075, 0.62, 0.06);
+        audioBell(ctx, 783.99, 0.21, 0.085, 0.74, 0.12);
+        audioNoise(ctx, { at: 0.02, dur: 0.18, gain: 0.016, type: "bandpass", freq: 1200, freqTo: 4200, q: 0.6 });
+        break;
+      case "error":
+        // Low descending two-note cue; firm but never shrill.
+        audioTone(ctx, { freq: 247, at: 0, dur: 0.2, type: "sine", gain: 0.11, attack: 0.005, pan: -0.08 });
+        audioTone(ctx, { freq: 185, at: 0.14, dur: 0.32, type: "sine", gain: 0.12, attack: 0.006, pan: 0.06 });
+        audioTone(ctx, { freq: 92.5, at: 0.14, dur: 0.3, type: "triangle", gain: 0.035, attack: 0.01 });
+        audioNoise(ctx, { at: 0, dur: 0.06, gain: 0.022, type: "lowpass", freq: 420, q: 0.5 });
+        break;
+      case "tick":
+        // Quiet tactile click for navigation and segmented controls.
+        audioTone(ctx, { freq: 1320, at: 0, dur: 0.045, type: "sine", gain: 0.018, attack: 0.003 });
+        audioNoise(ctx, { at: 0, dur: 0.015, gain: 0.008, type: "highpass", freq: 2200, q: 0.5 });
+        break;
+      default:
+        audioBell(ctx, 783.99, 0, 0.08, 0.36);
+    }
   } catch (_) {}
 }
 
@@ -877,6 +1010,53 @@ const PAGE_META = {
   feedback: ["Feedback", "Send a note to the maintainer"],
 };
 
+/* Context line in the top bar. The active page lives in the sidebar and the
+   screen-reader title, so the visible top-bar text reports live state instead
+   of repeating the nav label. */
+function renderTopbarContext() {
+  const el = $("#pageSub");
+  if (!el) return;
+  const tracked = state.accounts.length;
+  const live = state.accounts.filter((a) => a.live).length;
+  const rec = state.accounts.filter((a) => isRecording(a)).length;
+  let text = "";
+  switch (state.page) {
+    case "studio":
+      text = `${live} live · ${tracked} tracked · ${rec} recording`;
+      break;
+    case "accounts": {
+      const auto = state.accounts.filter((a) => a.auto_record).length;
+      text = `${tracked} tracked · ${live} live · ${auto} auto-record`;
+      break;
+    }
+    case "cookies": {
+      const n = (state.cookieProfiles || []).length;
+      text = `${n} profile${n === 1 ? "" : "s"} · live detection ${n ? "active" : "degraded"}`;
+      break;
+    }
+    case "recordings": {
+      const n = state.recordings.length;
+      text = `${n} file${n === 1 ? "" : "s"} · ${fmtBytes(state.storageBytes || 0)}`;
+      break;
+    }
+    case "stats":
+      text = "All-time viewer trends and recorded time";
+      break;
+    case "activity":
+      text = `${state.logs.length} event${state.logs.length === 1 ? "" : "s"}`;
+      break;
+    case "settings":
+      text = $("#settingsDirty")?.textContent ? "Unsaved changes" : "Recording, automation and network";
+      break;
+    case "feedback":
+      text = "Send a note to the maintainer";
+      break;
+    default:
+      text = PAGE_META[state.page]?.[1] || "";
+  }
+  el.textContent = text;
+}
+
 // The fullscreen Multiview shell belongs to the Studio page only. Leaving it
 // in "mv" on other pages hides navigation and makes them impossible to exit.
 function syncShell() {
@@ -891,7 +1071,10 @@ function go(page) {
     state.feedbackNewIds.clear();
     state.feedbackNotifiedMax = feedbackLastSeen();
   }
+  const changedPage = state.page !== page;
   state.page = page;
+  document.body.dataset.page = page;
+  if (changedPage) playCue("tick");
   $$(".nav-item").forEach((b) => {
     const active = b.dataset.page === page;
     b.classList.toggle("active", active);
@@ -901,9 +1084,10 @@ function go(page) {
   $$(".page").forEach((p) => p.classList.toggle("active", p.id === `page-${page}`));
   $(".content").scrollTop = 0;
   syncShell();
-  const [title, sub] = PAGE_META[page] || ["", ""];
+  const [title] = PAGE_META[page] || ["", ""];
   $("#pageTitle").textContent = title;
-  $("#pageSub").textContent = sub;
+  renderTopbarContext();
+  if (page === "accounts") renderAccountsHint();
   if (page === "accounts") renderAccounts();
   if (page === "recordings") loadRecordings();
   if (page === "cookies") { resetCookieForm(); loadCookieProfiles(); }
@@ -1218,10 +1402,61 @@ function pruneHeroStream() {
   return true;
 }
 
+function renderHeroEmpty() {
+  const titleEl = $("#heroEmptyTitle");
+  const textEl = $("#heroEmptyText");
+  const actions = $("#heroEmptyActions");
+  if (!titleEl || !textEl || !actions) return;
+  const acc = currentHero();
+  if (!acc) {
+    if (!state.accounts.length) {
+      titleEl.textContent = "No stream selected";
+      textEl.textContent = "Add a creator to preview their live stream and record it here.";
+      const hasCookies = (state.cookieProfiles || []).length > 0;
+      actions.innerHTML =
+        '<button class="btn btn-primary btn-sm" data-hero-action="add">Add your first account</button>' +
+        (hasCookies ? "" : '<button class="btn btn-ghost btn-sm" data-hero-action="cookies">Set up cookies →</button>');
+    } else {
+      const names = state.accounts.slice(0, 3).map((a) => `@${a.username}`).join(", ");
+      const more = state.accounts.length > 3 ? ` and ${state.accounts.length - 3} more` : "";
+      const anyLive = state.accounts.some((a) => a.live);
+      titleEl.textContent = anyLive ? "Pick a live account" : "Nobody is live right now";
+      textEl.textContent = anyLive
+        ? "Choose a live tile below to start the preview."
+        : `Checking ${names}${more}. Preview starts automatically when one goes live.`;
+      actions.innerHTML = anyLive
+        ? '<button class="btn btn-primary btn-sm" data-hero-action="accounts">Open live accounts</button>'
+        : '<button class="btn btn-primary btn-sm" data-hero-action="checkall">Check all now</button>' +
+          '<button class="btn btn-ghost btn-sm" data-hero-action="accounts">Manage accounts →</button>';
+    }
+    return;
+  }
+  if (state.heroStreamFailed) {
+    titleEl.textContent = "Signal lost";
+    textEl.textContent = `Couldn't open the preview for @${acc.username}. Check the stream and try again.`;
+    actions.innerHTML = '<button class="btn btn-primary btn-sm" data-hero-action="retry">Retry preview</button>';
+    return;
+  }
+  if (!acc.live) {
+    const when = acc.last_checked ? fmtLastChecked(acc.last_checked) : "not checked yet";
+    titleEl.textContent = `@${acc.username} is offline`;
+    textEl.textContent = `Last checked ${when}. We'll start the preview when they go live.`;
+    actions.innerHTML =
+      '<button class="btn btn-primary btn-sm" data-hero-action="check">Check now</button>' +
+      '<button class="btn btn-ghost btn-sm" data-hero-action="tiktok">Open on TikTok ↗</button>';
+    return;
+  }
+  titleEl.textContent = `Connecting to @${acc.username}…`;
+  textEl.textContent = "Opening the live preview…";
+  actions.innerHTML = "";
+}
+
 function renderHero() {
   const acc = currentHero();
   const pill = $("#heroPill");
   const stage = $("#heroStage");
+  const heroCard = $(".hero");
+  if (heroCard) heroCard.classList.toggle("no-stream", !acc);
   const ambient = acc ? (acc.cover || acc.avatar || "") : "";
   if (ambient) {
     stage.style.setProperty("--ambient", `url(${JSON.stringify(ambient)})`);
@@ -1230,13 +1465,17 @@ function renderHero() {
     stage.style.removeProperty("--ambient");
     stage.classList.remove("has-ambient");
   }
+  renderHeroEmpty();
   if (!acc) {
     $("#heroName").textContent = "No stream selected";
-    $("#heroSub").textContent = "Add an account and check if they are live";
+    const live = state.accounts.filter((a) => a.live).length;
+    $("#heroSub").textContent = state.accounts.length
+      ? `${state.accounts.length} accounts tracked · ${live} live`
+      : "Add an account and check if they are live";
     pill.textContent = "OFFLINE";
     pill.classList.remove("on");
-    ["heroRecord", "heroCheck", "heroTiktok", "quality", "fullscreenBtn"]
-      .forEach((id) => { $(`#${id}`).disabled = true; });
+    ["heroRecord", "heroCheck", "heroTiktok", "quality", "fullscreenBtn", "audioToggle"]
+      .forEach((id) => { const el = $(`#${id}`); if (el) el.disabled = true; });
     $("#heroTiktok").title = "";
     $("#heroHint").textContent = "Muted preview · click the speaker to listen";
     $("#ovViewers").textContent = "0";
@@ -1246,8 +1485,8 @@ function renderHero() {
     $("#heroSpinner").classList.remove("on");
     return;
   }
-  ["heroRecord", "heroCheck", "heroTiktok", "quality", "fullscreenBtn"]
-    .forEach((id) => { $(`#${id}`).disabled = false; });
+  ["heroRecord", "heroCheck", "heroTiktok", "quality", "fullscreenBtn", "audioToggle"]
+    .forEach((id) => { const el = $(`#${id}`); if (el) el.disabled = false; });
   pill.textContent = state.heroStreamFailed ? "NO SIGNAL" : acc.live ? "LIVE" : "OFFLINE";
   pill.classList.toggle("on", !!acc.live && !state.heroStreamFailed);
   $("#heroName").textContent = `@${acc.username}`;
@@ -1258,7 +1497,6 @@ function renderHero() {
 
   const btn = $("#heroRecord");
   const audio = $("#audioToggle");
-  audio.textContent = state.audioEnabled ? "🔊" : "🔇";
   audio.title = state.audioEnabled ? "Mute live audio" : "Enable live audio";
   audio.setAttribute("aria-label", audio.title);
   audio.setAttribute("aria-pressed", String(state.audioEnabled));
@@ -1290,8 +1528,10 @@ let stripSig = "";
 let stripOrderSig = "";
 
 function setView(view) {
+  const changedView = state.view !== view;
   state.view = view;
   try { localStorage.setItem("tk.view", view); } catch (_) {}
+  if (changedView) playCue("tick");
   $$("#viewSeg .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   const studio = $(".studio");
   if (studio) studio.classList.toggle("multiview", view === "grid");
@@ -1416,9 +1656,11 @@ function renderStrip() {
 
   const sig = live.length
     ? live.map((a) => userKey(a.username)).sort().join("|")
-    : (state.accounts.length ? "empty:offline" : "empty:no-accounts");
+    : (state.accounts.length
+      ? "empty:offline:" + state.accounts.map((a) => userKey(a.username)).sort().join("|")
+      : "empty:no-accounts");
   const orderSig = live.map((a) => userKey(a.username)).join("|");
-  const hasStrip = strip.querySelector(".tile:not(.video), .strip-empty");
+  const hasStrip = strip.querySelector(".tile:not(.video), .strip-empty, .offline-chips");
   if (sig === stripSig && hasStrip) {
     // Membership is unchanged: a job tick or a viewer-count broadcast only
     // needs the cheap fields refreshed. Keep the existing nodes so the cover
@@ -1431,6 +1673,12 @@ function renderStrip() {
       stripOrderSig = orderSig;
     }
     updateStripMeta(live);
+    if (!live.length) {
+      state.accounts.forEach((acc) => {
+        const chip = strip.querySelector(`.offline-chip[data-user="${CSS.escape(acc.username)}"] .offline-meta`);
+        if (chip) chip.textContent = acc.last_checked ? `offline · ${fmtLastChecked(acc.last_checked)}` : "offline · not checked";
+      });
+    }
     return;
   }
   stripSig = sig;
@@ -1439,11 +1687,28 @@ function renderStrip() {
   destroyGridPlayers();
   strip.innerHTML = "";
   if (!state.accounts.length) {
-    strip.innerHTML = `<div class="strip-empty">No accounts yet. Add a @username in the top bar.</div>`;
+    strip.innerHTML = `<div class="strip-empty"><span>No accounts yet. Add a creator to start checking.</span><button class="text-btn" data-strip-action="add">Add your first account</button></div>`;
+    strip.querySelector("[data-strip-action='add']")?.addEventListener("click", () => {
+      go("accounts");
+      setTimeout(() => $("#quickAdd")?.focus(), 40);
+    });
     return;
   }
   if (!live.length) {
-    strip.innerHTML = `<div class="strip-empty">No one is live right now. Enable auto-record and the recorder will catch them.</div>`;
+    const chips = state.accounts.map((acc) => {
+      const meta = acc.last_checked ? `offline · ${fmtLastChecked(acc.last_checked)}` : "offline · not checked";
+      return `<button class="offline-chip" data-user="${esc(acc.username)}" title="Open Accounts">
+        <span class="offline-dot"></span>
+        <span class="offline-name">@${esc(acc.username)}</span>
+        <span class="offline-meta">${esc(meta)}</span>
+      </button>`;
+    }).join("");
+    strip.innerHTML = `<div class="offline-chips">${chips}
+      <button class="offline-chip manage" data-manage-all><span class="offline-name">Manage all (${state.accounts.length}) →</span></button>
+    </div>`;
+    strip.querySelectorAll("[data-user], [data-manage-all]").forEach((el) =>
+      el.addEventListener("click", () => go("accounts"))
+    );
     return;
   }
 
@@ -1986,6 +2251,9 @@ function buildAccountRow(acc, idx) {
   const recording = isRecording(acc);
   const anyAuto = state.accounts.some((a) => a.auto_record);
   const master = !!state.settings.auto_record;
+  const tags = acc.tags || [];
+  const tagChips = tags.slice(0, 2).map((t) => `<span class="tag-chip">${esc(t)}</span>`).join("")
+    + (tags.length > 2 ? `<span class="tag-chip muted">+${tags.length - 2}</span>` : "");
   row.innerHTML = `
       <div class="acc-grip" title="Drag to reorder">
         <svg viewBox="0 0 16 16"><path d="M6 4h.01M6 8h.01M6 12h.01M10 4h.01M10 8h.01M10 12h.01" stroke-width="2"/></svg>
@@ -1997,30 +2265,38 @@ function buildAccountRow(acc, idx) {
           <div class="acc-sub">${esc(acc.nickname || acc.title || (acc.room_id ? `room ${acc.room_id}` : "not checked yet"))}</div>
         </div>
       </div>
-      <div>
+      <div class="acc-status">
         <span class="status-chip ${acc.live ? "live" : ""}">
           <span class="sdot"></span>${acc.live ? "LIVE" : "offline"}
         </span>
+        ${acc.live ? `<span class="acc-viewers">${fmtNum(acc.viewers)} watching</span>` : ""}
       </div>
-      <div class="num">${acc.live ? fmtNum(acc.viewers) : "—"}</div>
       <div class="acc-sub acc-checked" data-checked="${Number(acc.last_checked) || 0}"
            title="${Number(acc.last_checked) ? esc(new Date(Number(acc.last_checked) * 1000).toLocaleString()) : "Never checked"}">${fmtLastChecked(acc.last_checked)}</div>
-      <div class="acc-sub account-details" tabindex="0" role="button"
-           title="${esc(acc.notes || "")}${acc.notes ? " · " : ""}Double-click to edit tags, notes &amp; priority"
-           aria-label="Edit tags, notes and priority for @${esc(acc.username)}">${esc((acc.tags || []).join(" · ") || "no tags")} · P${Number(acc.priority || 0)} · CP${Number(acc.cookie_profile ?? 0)} <span class="acc-edit-hint">✎</span></div>
-      <div>
+      <div class="acc-details-cell" title="${esc(acc.notes || "")}">
+        <div class="acc-detail-line">${tagChips || '<span class="acc-no-tags">No tags</span>'}<span class="detail-meta">P${Number(acc.priority || 0)} · CP${Number(acc.cookie_profile ?? 0)}</span>${acc.notes ? '<span class="note-mark" title="Has a private note">note</span>' : ""}</div>
+        <button class="text-btn acc-edit-btn" type="button" data-edit-details>Edit details</button>
+      </div>
+      <div class="acc-switch-cell">
         <label class="switch${anyAuto && !master && acc.auto_record ? " warn" : ""}"
                title="${anyAuto && !master && acc.auto_record ? "Master auto-record is off in Settings, so this toggle won't record" : "Auto-record when live"}">
-          <input type="checkbox" ${acc.auto_record ? "checked" : ""} data-auto="${esc(acc.username)}"/>
+          <input type="checkbox" ${acc.auto_record ? "checked" : ""} data-auto="${esc(acc.username)}" aria-label="Auto-record @${esc(acc.username)}"/>
           <i></i>
         </label>
       </div>
       <div class="acc-actions">
         <button class="mini-btn" data-act="check">Check</button>
-        <button class="mini-btn ${recording ? "danger" : ""}" data-act="record" ${isBusy(acc) ? "disabled" : ""}>
+        <button class="mini-btn acc-record-btn ${recording ? "recording" : ""}" data-act="record" ${isBusy(acc) ? "disabled" : ""}>
           ${recButtonText(acc)}
         </button>
-        <button class="mini-btn danger" data-act="remove" aria-label="Remove @${esc(acc.username)}">✕</button>
+        <div class="menu-wrap">
+          <button class="icon-btn menu-trigger" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" title="More actions for @${esc(acc.username)}" aria-label="More actions for @${esc(acc.username)}">⋯</button>
+          <div class="menu" role="menu" hidden>
+            <button class="menu-item" type="button" data-act="open-tiktok" role="menuitem">Open on TikTok ↗</button>
+            <div class="menu-sep" role="separator"></div>
+            <button class="menu-item danger" type="button" data-act="remove" role="menuitem">Remove account</button>
+          </div>
+        </div>
       </div>`;
 
     const cookieChip = row.querySelector('[data-act="cookies"]');
@@ -2053,7 +2329,25 @@ function buildAccountRow(acc, idx) {
       finally { checkBtn.disabled = false; checkBtn.textContent = "Check"; }
     });
     row.querySelector('[data-act="record"]').addEventListener("click", () => toggleRecord(acc));
+    const menuTrigger = row.querySelector(".menu-trigger");
+    const menu = row.querySelector(".menu");
+    if (menuTrigger && menu) {
+      menuTrigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = menu.hidden;
+        closeRowMenus();
+        if (open) {
+          menu.hidden = false;
+          menuTrigger.setAttribute("aria-expanded", "true");
+        }
+      });
+    }
+    row.querySelector('[data-act="open-tiktok"]')?.addEventListener("click", () => {
+      closeRowMenus();
+      window.open(`https://www.tiktok.com/@${encodeURIComponent(acc.username)}`, "_blank");
+    });
     row.querySelector('[data-act="remove"]').addEventListener("click", async () => {
+      closeRowMenus();
       if (!confirm(`Remove @${acc.username} from tracking? This cannot be undone.`)) return;
       try {
         await api(`/api/accounts/${encodeURIComponent(acc.username)}`, { method: "DELETE" });
@@ -2072,31 +2366,16 @@ function buildAccountRow(acc, idx) {
         e.target.checked = !e.target.checked;  // keep the toggle in sync
       }
     });
-    const details = row.querySelector(".account-details");
-    details.addEventListener("dblclick", editAccountDetails);
-    details.addEventListener("keydown", (ev) => {
-      if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); editAccountDetails(); }
+    const detailsCell = row.querySelector(".acc-details-cell");
+    const openAccountDetails = () => openAccountDetailsEditor(acc, row);
+    row.querySelector("[data-edit-details]")?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openAccountDetails();
     });
-    async function editAccountDetails() {
-      const tags = prompt("Tags (comma separated):", (acc.tags || []).join(", "));
-      if (tags === null) return;
-      const notes = prompt("Private note:", acc.notes || "");
-      if (notes === null) return;
-      const priorityRaw = prompt("Priority (0-100):", String(acc.priority || 0));
-      if (priorityRaw === null) return;  // cancelling must not wipe priority
-      const priority = Math.max(0, Math.min(100, Number(priorityRaw) || 0));
-      try {
-        await api(`/api/accounts/${encodeURIComponent(acc.username)}`, {
-          method: "PATCH",
-          body: JSON.stringify({
-            tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
-            notes,
-            priority,
-          }),
-        });
-        toast("Account details saved", "success");
-      } catch (e) { toast(e.message, "error"); }
-    }
+    detailsCell.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button")) return;
+      openAccountDetails();
+    });
 
     // Row wiring that incremental updates rely on: each freshly built row
     // carries its own handlers, so repeated renderAccountsChanged() calls
@@ -2140,16 +2419,99 @@ function buildAccountRow(acc, idx) {
     return row;
 }
 
+function closeRowMenus() {
+  $$(".menu-trigger[aria-expanded='true']").forEach((btn) => {
+    btn.setAttribute("aria-expanded", "false");
+    const menu = btn.closest(".menu-wrap")?.querySelector(".menu");
+    if (menu) menu.hidden = true;
+  });
+}
+
+function openAccountDetailsEditor(acc, row) {
+  closeRowMenus();
+  $$(".acc-edit-row").forEach((el) => el.remove());
+  const cp = Number(acc.cookie_profile ?? 0);
+  const profiles = Array.isArray(state.cookieProfiles) ? state.cookieProfiles : [];
+  let options = `<option value="0"${cp === 0 ? " selected" : ""}>Default (0)</option>`;
+  profiles.forEach((p, i) => {
+    const idx = Number(p.index ?? i);
+    options += `<option value="${idx}"${idx === cp ? " selected" : ""}>${esc(p.name || `Profile ${idx}`)} (${idx})</option>`;
+  });
+  if (cp !== 0 && !profiles.some((p, i) => Number(p.index ?? i) === cp)) {
+    options += `<option value="${cp}" selected>Profile ${cp}</option>`;
+  }
+  const editor = document.createElement("div");
+  editor.className = "acc-edit-row";
+  editor.dataset.for = acc.username;
+  editor.innerHTML = `
+    <div class="acc-edit-head"><strong>@${esc(acc.username)} details</strong><span class="muted">Stored on this PC only</span></div>
+    <div class="acc-edit-fields">
+      <label>Tags <input class="input input-sm" data-edit-field="tags" placeholder="gaming, tutorial" value="${esc((acc.tags || []).join(", "))}" /></label>
+      <label>Priority <input class="input input-sm" data-edit-field="priority" type="number" min="0" max="100" value="${Number(acc.priority || 0)}" /></label>
+      <label>Cookie profile <select class="input input-sm" data-edit-field="cookie_profile">${options}</select></label>
+    </div>
+    <label class="acc-edit-notes">Private note
+      <textarea class="input" data-edit-field="notes" rows="2" maxlength="2000" placeholder="Optional note about this creator">${esc(acc.notes || "")}</textarea>
+    </label>
+    <div class="acc-edit-actions">
+      <button class="btn btn-ghost btn-sm" type="button" data-edit-cancel>Cancel</button>
+      <button class="btn btn-primary btn-sm" type="button" data-edit-save>Save details</button>
+    </div>`;
+  row.insertAdjacentElement("afterend", editor);
+  const tagInput = editor.querySelector('[data-edit-field="tags"]');
+  const priorityInput = editor.querySelector('[data-edit-field="priority"]');
+  const cookieSel = editor.querySelector('[data-edit-field="cookie_profile"]');
+  const notesInput = editor.querySelector('[data-edit-field="notes"]');
+  const saveBtn = editor.querySelector("[data-edit-save]");
+  const cancel = () => editor.remove();
+  editor.querySelector("[data-edit-cancel]").addEventListener("click", cancel);
+  saveBtn.addEventListener("click", async () => {
+    if (saveBtn.disabled) return;
+    const tags = tagInput.value.split(",").map((t) => t.trim()).filter(Boolean);
+    const notes = notesInput.value || "";
+    const priority = Math.max(0, Math.min(100, Number(priorityInput.value) || 0));
+    const cookie_profile = Number(cookieSel.value) || 0;
+    saveBtn.disabled = true;
+    saveBtn.textContent = "Saving…";
+    try {
+      const res = await api(`/api/accounts/${encodeURIComponent(acc.username)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ tags, notes, priority, cookie_profile }),
+      });
+      const updated = res?.account || res || {};
+      Object.assign(acc, { tags, notes, priority, cookie_profile }, updated.username ? updated : {});
+      editor.remove();
+      toast("Account details saved", "success");
+      renderAccounts();
+      renderWatchlist();
+    } catch (e) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = "Save details";
+      toast(e.message, "error");
+    }
+  });
+  editor.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.stopPropagation(); cancel(); }
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); saveBtn.click(); }
+  });
+  tagInput.focus();
+  tagInput.select();
+}
+
 function renderAccountsHint() {
-  const anyAuto = state.accounts.some((a) => a.auto_record);
-  const master = !!state.settings.auto_record;
   const hint = $("#accountsHint");
   if (!hint) return;
-  hint.textContent =
-    anyAuto && !master
-      ? "Auto-record is on for some accounts. Turn on the master switch in Settings."
-      : "Choose which accounts should be recorded automatically";
-  hint.classList.toggle("warn-text", anyAuto && !master);
+  const anyAuto = state.accounts.some((a) => a.auto_record);
+  const master = !!state.settings.auto_record;
+  const live = state.accounts.filter((a) => a.live).length;
+  const auto = state.accounts.filter((a) => a.auto_record).length;
+  if (anyAuto && !master) {
+    hint.textContent = "Auto-record is on for some accounts, but the master switch is off in Settings";
+    hint.classList.add("warn-text");
+  } else {
+    hint.textContent = "Choose which accounts should be recorded automatically";
+    hint.classList.remove("warn-text");
+  }
 }
 
 function renderAccounts() {
@@ -2281,7 +2643,7 @@ function renderSessions() {
   );
   $("#sessionCount").textContent = `${active.length} active`;
   if (!active.length) {
-    wrap.innerHTML = '<div class="empty-mini">No active recordings.<br/>Pick a live account and hit record.</div>';
+    wrap.innerHTML = '<div class="empty-mini"><strong>No active recordings</strong><span>Start one from the hero or Accounts.</span></div>';
     return;
   }
   const rows = new Map();
@@ -2322,24 +2684,33 @@ function renderSessions() {
 /* --------------------------------------------------------------- watchlist */
 function renderWatchlist() {
   const wrap = $("#watchList");
+  if (!wrap) return;
+  const count = $("#watchCount");
+  if (count) count.textContent = String(state.accounts.length);
   wrap.innerHTML = "";
   if (!state.accounts.length) {
-    wrap.innerHTML = '<div class="empty-mini">Add an account to watch it here.</div>';
+    wrap.innerHTML = '<div class="empty-mini"><span>No accounts yet.</span></div>';
     return;
   }
-  state.accounts.forEach((acc) => {
+  const sorted = state.accounts.slice().sort((a, b) =>
+    (Number(b.live) - Number(a.live)) || ((b.priority || 0) - (a.priority || 0))
+  );
+  sorted.forEach((acc) => {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "watch-row" + (state.hero?.username === acc.username ? " active" : "");
-    row.setAttribute("aria-label", `${acc.username}, ${acc.live ? "live, play" : "offline"}`);
+    row.setAttribute("aria-label", `${acc.username}, ${acc.live ? "live, play" : "offline, open Accounts"}`);
+    const meta = acc.live
+      ? `${fmtNum(acc.viewers)} watching`
+      : (acc.last_checked ? fmtLastChecked(acc.last_checked) : "not checked");
     row.innerHTML = `
       <span class="watch-dot ${acc.live ? "live" : ""}" aria-hidden="true"></span>
       <span class="watch-name">@${esc(acc.username)}</span>
-      <span class="watch-viewers">${acc.live ? fmtNum(acc.viewers) : ""}</span>`;
+      ${acc.auto_record ? '<span class="watch-auto" aria-label="Auto-record on">AUTO</span>' : ""}
+      <span class="watch-meta">${esc(meta)}</span>`;
     row.addEventListener("click", () => {
-      go("studio");
-      if (acc.live) playHero(acc, 0);
-      else toast(`@${acc.username} is offline`, "warn");
+      if (acc.live) { go("studio"); playHero(acc, 0); }
+      else go("accounts");
     });
     wrap.appendChild(row);
   });
@@ -2360,7 +2731,15 @@ async function loadCookieProfiles() {
 function renderCookieProfiles(profiles) {
   const wrap = $("#cookieList");
   const list = Array.isArray(profiles) ? profiles : [];
-  $("#navCookies").textContent = String(list.length);
+  const badge = $("#navCookies");
+  if (badge) {
+    badge.textContent = list.length ? String(list.length) : "!";
+    badge.classList.toggle("is-warn", !list.length);
+    badge.title = list.length
+      ? `${list.length} cookie profile${list.length === 1 ? "" : "s"}`
+      : "No cookie profiles — live detection may fail";
+  }
+  renderTopbarContext();
   wrap.innerHTML = "";
   if (!list.length) {
     wrap.innerHTML = '<div class="empty-mini">No cookie profiles yet. Add one below to get started.</div>';
@@ -2453,6 +2832,7 @@ async function loadRecordings() {
       if (!paths.has(path)) state.selectedRecordings.delete(path);
     });
     renderRecordings();
+    updateNavBadges();
   } catch (e) {
     if (token === state.recordingsToken) toast(e.message, "error");
   }
@@ -2461,7 +2841,11 @@ async function loadRecordings() {
 function renderRecordings() {
   const q = ($("#recSearch").value || "").toLowerCase();
   const list = state.recordings
-    .filter((r) => r.name.toLowerCase().includes(q))
+    .filter((r) => {
+      if (!q) return true;
+      const m = r.metadata || {};
+      return [r.name, m.nickname, m.title].filter(Boolean).join(" ").toLowerCase().includes(q);
+    })
     .sort((a, b) => {
       const sort = $("#recSort").value;
       if (sort === "oldest") return (a.mtime || 0) - (b.mtime || 0);
@@ -2470,7 +2854,7 @@ function renderRecordings() {
       return (b.mtime || 0) - (a.mtime || 0);
     });
   const total = list.reduce((s, r) => s + (r.size || 0), 0);
-  $("#recMeta").textContent = `${list.length} files · ${fmtBytes(total)}`;
+  $("#recMeta").textContent = `${list.length} file${list.length === 1 ? "" : "s"} · ${fmtBytes(total)}`;
   // Bulk actions must never touch a recording hidden by the search filter.
   const visible = new Set(list.map((r) => r.path));
   [...state.selectedRecordings].forEach((path) => {
@@ -2481,13 +2865,33 @@ function renderRecordings() {
   const table = $("#recTable");
   table.innerHTML = "";
   if (!list.length) {
-    table.innerHTML = q
-      ? `<div class="empty-mini">No recordings match “${esc($("#recSearch").value)}”. <button class="mini-btn" id="recClearSearch">Clear search</button></div>`
-      : '<div class="empty-mini">No recordings yet.</div>';
-    $("#recClearSearch")?.addEventListener("click", () => {
-      $("#recSearch").value = "";
-      renderRecordings();
-    });
+    if (q) {
+      table.innerHTML = `<div class="state-block is-compact">
+        <div class="state-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></div>
+        <strong>No recordings match “${esc($("#recSearch").value)}”</strong>
+        <span>Search by filename, creator, or title.</span>
+        <div class="state-actions"><button class="btn btn-ghost btn-sm" id="recClearSearch">Clear search</button></div>
+      </div>`;
+      $("#recClearSearch")?.addEventListener("click", () => {
+        $("#recSearch").value = "";
+        renderRecordings();
+      });
+    } else {
+      table.innerHTML = `<div class="state-block">
+        <div class="state-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M7 4v16M17 4v16"/></svg></div>
+        <strong>No recordings yet</strong>
+        <span>Finished MP4s appear here. Start a recording in Studio.</span>
+        <div class="state-actions">
+          <button class="btn btn-primary btn-sm" id="recEmptyStudio">Go to Studio</button>
+          <button class="btn btn-ghost btn-sm" id="recEmptyFolder">Open folder</button>
+        </div>
+      </div>`;
+      $("#recEmptyStudio")?.addEventListener("click", () => go("studio"));
+      $("#recEmptyFolder")?.addEventListener("click", async () => {
+        try { await api("/api/open-folder", { method: "POST" }); }
+        catch (e) { toast(e.message, "error"); }
+      });
+    }
     return;
   }
   list.forEach((rec) => {
@@ -2505,22 +2909,38 @@ function renderRecordings() {
     const metaLine = [meta.nickname ? `@${meta.nickname}` : "", meta.title || ""]
       .filter(Boolean)
       .join(" · ");
+    const folder = rec.path.split("\\").slice(-2, -1)[0] || "";
+    const subParts = [when, metaLine, folder].filter(Boolean);
+    const seekable = rec.faststart !== false;
     row.innerHTML = `
-      <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""}/></label>
-      <div class="rec-thumb">${thumbnail ? `<img src="${esc(thumbnail)}" alt="" width="64" height="48" />` : '<span>▶</span>'}</div>
-      <div>
-        <div class="rec-name">${esc(rec.name)}</div>
-        <div class="rec-sub">${esc(when)}${metaLine ? ` · ${esc(metaLine)}` : ""}${rec.faststart === false ? ' · <b class="warn-text">not seekable</b>' : ""}</div>
+      <label class="rec-check"><input type="checkbox" data-select ${selected ? "checked" : ""} aria-label="Select ${esc(rec.name)}"/></label>
+      <button class="rec-thumb" type="button" data-thumb title="Open player" aria-label="Open ${esc(rec.name)} in player">
+        ${thumbnail ? `<img src="${esc(thumbnail)}" alt="" width="80" height="46" loading="lazy" />` : '<span aria-hidden="true">▶</span>'}
+      </button>
+      <div class="rec-id">
+        <button class="rec-name" type="button" data-open-title title="${esc(rec.path)}">${esc(rec.name)}</button>
+        <div class="rec-sub" title="${esc(subParts.join(" · "))}">${esc(subParts.join(" · "))}</div>
       </div>
-      <div class="num">${fmtBytes(rec.size)}</div>
-      <div class="rec-sub">${esc(rec.path.split("\\").slice(-2, -1)[0] || "")}</div>
+      <div class="rec-status">${seekable ? "" : `
+        <span class="status-chip warn"><span class="sdot"></span>Not seekable</span>
+        <button class="text-btn status-action" type="button" data-optimize title="Move the MP4 index to the front so seeking works">Optimize</button>`}
+      </div>
+      <div class="num rec-size">${fmtBytes(rec.size)}</div>
       <div class="rec-actions">
-        <button class="mini-btn" data-repair title="Re-encode to remove long frozen frames caused by timestamp jumps">Repair</button>
-        ${rec.faststart === false ? '<button class="mini-btn" data-optimize title="Remux without re-encoding so seeking works">Optimize</button>' : ""}
-        <button class="mini-btn edit-action" data-edit title="Trim and save a new clip">Edit</button>
-        <button class="mini-btn" data-play>Open</button>
-        <button class="mini-btn" data-reveal>Reveal</button>
-        <button class="mini-btn danger" data-del>Delete</button>
+        <button class="icon-btn rec-open" type="button" data-play title="Open player" aria-label="Open ${esc(rec.name)} in player">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.4 16.4 10 6 16.6z"/></svg>
+        </button>
+        <button class="mini-btn rec-trim" type="button" data-edit title="Trim and save a new clip">Trim</button>
+        <div class="menu-wrap">
+          <button class="icon-btn menu-trigger" type="button" data-menu="recording" aria-haspopup="menu" aria-expanded="false" title="More actions" aria-label="More actions for ${esc(rec.name)}">⋯</button>
+          <div class="menu" role="menu" hidden>
+            <button class="menu-item" type="button" data-repair role="menuitem">Repair<small>Re-encode frozen frames</small></button>
+            ${rec.faststart === false ? '<button class="menu-item" type="button" data-optimize-menu role="menuitem">Optimize for seeking</button>' : ""}
+            <button class="menu-item" type="button" data-reveal role="menuitem">Reveal in folder</button>
+            <div class="menu-sep" role="separator"></div>
+            <button class="menu-item danger" type="button" data-del role="menuitem">Delete</button>
+          </div>
+        </div>
       </div>`;
     row.querySelector("[data-select]").addEventListener("change", (e) => {
       if (e.target.checked) state.selectedRecordings.add(rec.path);
@@ -2547,12 +2967,15 @@ function renderRecordings() {
         loadRecordings();
       } catch (e) { toast(e.message, "error"); }
     });
+    row.querySelector("[data-optimize-menu]")?.addEventListener("click", () => optimize?.click());
     row.querySelector("[data-edit]").addEventListener("click", () =>
       openRecordingEditor(rec)
     );
     row.querySelector("[data-play]").addEventListener("click", () =>
       openRecordingPlayer(rec)
     );
+    row.querySelector("[data-thumb]").addEventListener("click", () => openRecordingPlayer(rec));
+    row.querySelector("[data-open-title]").addEventListener("click", () => openRecordingPlayer(rec));
     row.querySelector("[data-reveal]").addEventListener("click", async () => {
       try {
         await api("/api/recordings/reveal", { method: "POST", body: JSON.stringify({ path: rec.path }) });
@@ -2576,6 +2999,20 @@ function renderRecordings() {
         : "Deleted", data?.pending ? "info" : "success");
       loadRecordings();
     });
+    const menuTrigger = row.querySelector(".menu-trigger");
+    const menu = row.querySelector(".menu");
+    if (menuTrigger && menu) {
+      menuTrigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const open = menu.hidden;
+        closeRowMenus();
+        if (open) {
+          menu.hidden = false;
+          menuTrigger.setAttribute("aria-expanded", "true");
+        }
+      });
+    }
+    row.querySelectorAll(".menu-item").forEach((item) => item.addEventListener("click", () => closeRowMenus()));
     table.appendChild(row);
     // If the server-side (ffmpeg) thumbnail fails to load, fall back to the
     // in-browser generator so a preview still appears.
@@ -2690,10 +3127,30 @@ function releaseRecordingMedia(path) {
 
 function updateRecordingBulkActions() {
   const count = state.selectedRecordings.size;
-  $("#recBulkReveal").disabled = count === 0;
-  $("#recBulkDelete").disabled = count === 0;
-  $("#recBulkReveal").textContent = count ? `Reveal selected (${count})` : "Reveal selected";
-  $("#recBulkDelete").textContent = count ? `Delete selected (${count})` : "Delete selected";
+  const selectedBytes = state.recordings
+    .filter((r) => state.selectedRecordings.has(r.path))
+    .reduce((sum, r) => sum + (Number(r.size) || 0), 0);
+  const meta = $("#recMeta");
+  if (meta) meta.hidden = count > 0;
+  const summary = $("#recSelection");
+  if (summary) {
+    summary.hidden = count === 0;
+    summary.textContent = count ? `${count} selected · ${fmtBytes(selectedBytes)}` : "";
+  }
+  ["recClearSelection", "recBulkReveal", "recBulkDelete"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.hidden = count === 0;
+  });
+  const reveal = $("#recBulkReveal");
+  if (reveal) {
+    reveal.textContent = count ? `Reveal (${count})` : "Reveal selected";
+    reveal.disabled = count === 0;
+  }
+  const del = $("#recBulkDelete");
+  if (del) {
+    del.textContent = count ? `Delete (${count})` : "Delete selected";
+    del.disabled = count === 0;
+  }
 }
 
 function fmtClock(sec, precise = false) {
@@ -4218,6 +4675,7 @@ async function saveEdit() {
     };
     setEditBusy(false);
     $("#editOpenResult").hidden = false;
+    playCue("saved");
     $("#editSave").disabled = true;
     $("#editCancel").textContent = "Done";
     toast(`Saved ${state.editResult.name} · ${fmtClock(state.editResult.duration, true)}`, "success");
@@ -4597,6 +5055,7 @@ function renderLogs() {
   $("#logCount").textContent = logs.length > shown
     ? `${shown} of ${logs.length} events (newest)`
     : `${logs.length} event${logs.length === 1 ? "" : "s"}`;
+  renderTopbarContext();
   if (!logs.length) {
     wrap.innerHTML = '<div class="empty-mini">No activity yet. Checks, recordings and errors show up here.</div>';
     return;
@@ -4712,6 +5171,8 @@ function fillSettings() {
   const windowMaterial = materialFromSettings(s);
   $("#setWindowMaterial").value = windowMaterial;
   applyWindowMaterial(windowMaterial);
+  captureSettingsBaseline();
+  updateSettingsDirty();
 }
 
 function _numValue(id, fallback, lo, hi) {
@@ -4722,13 +5183,43 @@ function _numValue(id, fallback, lo, hi) {
 
 let saveSettingsSeq = 0;
 let saveSettingsAbort = null;
+let saveSettingsBusy = false;
+let settingsBaselineSnapshot = null;
+
+function settingsFormSnapshot() {
+  const out = {};
+  $$("#page-settings input, #page-settings select, #page-settings textarea").forEach((el) => {
+    if (!el.id || el.id === "settingsFilter") return;
+    if (el.closest(".settings-savebar")) return;
+    out[el.id] = el.type === "checkbox" ? (el.checked ? 1 : 0) : el.value;
+  });
+  return JSON.stringify(out);
+}
+function captureSettingsBaseline() {
+  settingsBaselineSnapshot = settingsFormSnapshot();
+}
+function settingsIsDirty() {
+  return settingsBaselineSnapshot !== null && settingsFormSnapshot() !== settingsBaselineSnapshot;
+}
+function updateSettingsDirty() {
+  const dirty = settingsIsDirty();
+  const status = $("#settingsDirty");
+  if (status) status.textContent = dirty ? "Unsaved changes" : "";
+  const discard = $("#discardSettings");
+  if (discard) discard.disabled = !dirty;
+  const save = $("#saveSettings");
+  if (save && !saveSettingsBusy) save.disabled = !dirty;
+  if (typeof renderTopbarContext === "function") renderTopbarContext();
+  return dirty;
+}
 
 async function saveSettings(savedMessage = "Settings saved") {
   // Guard against event objects leaking in from DOM handlers (click/change):
   // a PointerEvent/Event must never become the toast message or a setting value.
   if (typeof savedMessage !== "string") savedMessage = "Settings saved";
   const saveBtn = $("#saveSettings");
-  if (saveBtn.disabled) return;
+  if (saveSettingsBusy) return;
+  saveSettingsBusy = true;
   const token = ++saveSettingsSeq;
   // Invalidate + abort an earlier retry/save. Only the newest response may
   // update shared settings or reset shared button state.
@@ -4801,6 +5292,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     // Invalidate before releasing retry; abort the stale in-flight request so
     // a late response cannot overwrite a newer save.
     saveSettingsSeq += 1;
+    saveSettingsBusy = false;
     if (saveSettingsAbort) {
       try { saveSettingsAbort.abort(); } catch (_) {}
       saveSettingsAbort = null;
@@ -4834,10 +5326,11 @@ async function saveSettings(savedMessage = "Settings saved") {
     toast(e.message, "error");
   } finally {
     clearTimeout(guard);
+    saveSettingsBusy = false;
     if (token === saveSettingsSeq) {
       if (saveSettingsAbort === controller) saveSettingsAbort = null;
-      saveBtn.disabled = false;
       saveBtn.textContent = "Save changes";
+      updateSettingsDirty();
     }
   }
 }
@@ -4895,11 +5388,19 @@ function renderEngine() {
     const shaped = base * (engineBarShapes[i] ?? 1) + wave * (base / 100);
     bar.style.height = `${Math.round(Math.max(10, Math.min(100, shaped)))}%`;
   });
+  renderTopbarContext();
 }
 
 /* ------------------------------------------------------------------ render */
 function updateNavBadges() {
-  $("#navAccounts").textContent = String(state.accounts.length);
+  const n = state.accounts.length;
+  const live = state.accounts.filter((a) => a.live).length;
+  const badge = $("#navAccounts");
+  if (badge) {
+    badge.textContent = live ? `${live} live` : String(n);
+    badge.classList.toggle("is-live", live > 0);
+  }
+  renderTopbarContext();
 }
 
 function renderAll() {
@@ -4924,14 +5425,18 @@ function connectSSE() {
   es.onopen = () => {
     const conn = $("#conn");
     conn.classList.remove("off");
-    conn.title = "Live connection";
-    conn.setAttribute("aria-label", "Live connection");
+    conn.title = "Connected";
+    conn.setAttribute("aria-label", "Connected");
+    const label = $("#connLabel");
+    if (label) label.textContent = "Connected";
   };
   es.onerror = () => {
     const conn = $("#conn");
     conn.classList.add("off");
     conn.title = "Reconnecting…";
     conn.setAttribute("aria-label", "Reconnecting…");
+    const label = $("#connLabel");
+    if (label) label.textContent = "Reconnecting…";
     try { es.close(); } catch (_) {}
     clearTimeout(sseReconnectTimer);
     sseReconnectTimer = setTimeout(connectSSE, 2500);
@@ -4961,7 +5466,7 @@ function handleEvent(msg) {
     case "live_notification": {
       const title = msg.title || "TikTok LIVE";
       const body = msg.message || `@${msg.username || "creator"} is live.`;
-      playBeep("live");
+      playCue("live");
       if ("Notification" in window && Notification.permission === "granted") {
         new Notification(title, { body });
       } else {
@@ -4998,12 +5503,17 @@ function handleEvent(msg) {
       if (msg.job) state.jobs[name] = msg.job;
       const acc = state.accounts.find((a) => a.username.toLowerCase() === name);
       if (acc && msg.job) {
-        acc.job_status = msg.job.status;
+        const prevStatus = acc.job_status || "";
+        const nextStatus = msg.job.status || "";
+        acc.job_status = nextStatus;
         acc.elapsed = msg.job.elapsed;
         acc.bytes = msg.job.bytes_written;
-        acc.recording = ["starting", "recording"].includes(msg.job.status);
-        if (msg.job.status === "done") playBeep("info");
-        else if (msg.job.status === "error") playBeep("error");
+        acc.recording = ["starting", "recording"].includes(nextStatus);
+        if (nextStatus !== prevStatus) {
+          if (["starting", "recording"].includes(nextStatus) && !["starting", "recording"].includes(prevStatus)) playCue("record");
+          else if (nextStatus === "done") playCue("saved");
+          else if (nextStatus === "error") playCue("error");
+        }
       }
       renderStudioLive();
       syncUpdateRecordingWarning();
@@ -5287,7 +5797,7 @@ async function bootstrap() {
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
     state.telemetry = data.telemetry || null;
-    $("#version").textContent = data.version || "7.9.11";
+    $("#version").textContent = data.version || "9.0.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.discord = data.discord || {};
@@ -5339,6 +5849,36 @@ async function bootstrap() {
 $$(".nav-item").forEach((b) => b.addEventListener("click", () => go(b.dataset.page)));
 $$("#viewSeg .seg-btn").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
 $("#manageAccounts").addEventListener("click", () => go("accounts"));
+$("#addBtnCompact")?.addEventListener("click", () => {
+  go("accounts");
+  setTimeout(() => $("#quickAdd")?.focus(), 60);
+});
+$("#watchAdd")?.addEventListener("click", () => {
+  const q = $("#quickAdd");
+  if (q && q.offsetParent !== null) q.focus();
+  else { go("accounts"); setTimeout(() => $("#quickAdd")?.focus(), 60); }
+});
+$("#accountsEmptyAdd")?.addEventListener("click", () => $("#quickAdd")?.focus());
+$("#accountsEmptyCookies")?.addEventListener("click", () => go("cookies"));
+$("#recClearSelection")?.addEventListener("click", () => {
+  state.selectedRecordings.clear();
+  $$("#recTable [data-select]").forEach((cb) => { cb.checked = false; });
+  const all = $("#recSelectAll"); if (all) all.checked = false;
+  updateRecordingBulkActions();
+});
+document.addEventListener("click", () => closeRowMenus());
+$("#heroEmptyActions")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-hero-action]");
+  if (!btn) return;
+  const action = btn.dataset.heroAction;
+  if (action === "add") $("#quickAdd")?.focus();
+  else if (action === "cookies") go("cookies");
+  else if (action === "accounts") go("accounts");
+  else if (action === "checkall") { const b = $("#checkAllBtn"); if (b) checkAllAccounts(b); }
+  else if (action === "check") $("#heroCheck")?.click();
+  else if (action === "tiktok") $("#heroTiktok")?.click();
+  else if (action === "retry") { const a = currentHero(); if (a) playHero(a, state.quality, true); }
+});
 
 let addingAccount = false;
 async function addAccount() {
@@ -5924,10 +6464,121 @@ $("#recSearch").addEventListener("input", () => {
 });
 $("#saveSettings").addEventListener("click", () => saveSettings());
 const markSettingsDirty = (e) => {
-  if (e.target.matches("input, select, textarea")) $("#settingsDirty").textContent = "Unsaved changes";
+  if (e.target.matches("input, select, textarea") && e.target.id !== "settingsFilter") updateSettingsDirty();
 };
 $("#page-settings").addEventListener("input", markSettingsDirty);
 $("#page-settings").addEventListener("change", markSettingsDirty);
+$("#discardSettings")?.addEventListener("click", () => {
+  fillSettings();
+  toast("Changes discarded");
+});
+let settingsSection = "recording";
+function showSettingsSection(name) {
+  const changedSection = settingsSection !== name;
+  settingsSection = name;
+  if (changedSection) playCue("tick");
+  $$(".settings-tab").forEach((tab) => {
+    const on = tab.dataset.section === name;
+    tab.classList.toggle("active", on);
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+  });
+  $$(".settings-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
+}
+function applySettingsFilter() {
+  const input = $("#settingsFilter");
+  if (!input) return;
+  const q = input.value.trim().toLowerCase();
+  const noRes = $("#settingsNoResults");
+  if (!q) {
+    noRes.hidden = true;
+    $$(".settings-panel").forEach((panel) => {
+      panel.hidden = false;
+      panel.classList.toggle("active", panel.dataset.panel === settingsSection);
+    });
+    $$(".setting-row, .setting-details").forEach((el) => { el.hidden = false; });
+    $$(".setting-details").forEach((d) => {
+      if (d.dataset.wasOpen !== undefined) {
+        d.open = d.dataset.wasOpen === "1";
+        delete d.dataset.wasOpen;
+      }
+    });
+    return;
+  }
+  let matches = 0;
+  $$(".settings-panel").forEach((panel) => {
+    let panelMatches = 0;
+    panel.querySelectorAll(".setting-details").forEach((d) => {
+      const summaryMatch = d.querySelector("summary")?.textContent.toLowerCase().includes(q);
+      if (summaryMatch && d.dataset.wasOpen === undefined) d.dataset.wasOpen = d.open ? "1" : "0";
+    });
+    panel.querySelectorAll(".setting-row").forEach((row) => {
+      const match = row.textContent.toLowerCase().includes(q);
+      row.hidden = !match;
+      if (match) {
+        panelMatches++;
+        const d = row.closest(".setting-details");
+        if (d) {
+          if (d.dataset.wasOpen === undefined) d.dataset.wasOpen = d.open ? "1" : "0";
+          d.open = true;
+        }
+      }
+    });
+    panel.querySelectorAll(".setting-details").forEach((d) => {
+      const summaryMatch = d.querySelector("summary")?.textContent.toLowerCase().includes(q);
+      const hasVisibleRow = !!d.querySelector(".setting-row:not([hidden])");
+      d.hidden = !(summaryMatch || hasVisibleRow);
+      if (summaryMatch && !hasVisibleRow) {
+        // A summary match shows its matching content rows too.
+        d.querySelectorAll(".setting-row").forEach((row) => { row.hidden = false; });
+        panelMatches += 1;
+      } else if (hasVisibleRow) {
+        panelMatches += 1;
+      }
+    });
+    panel.hidden = panelMatches === 0;
+    panel.classList.toggle("active", panelMatches > 0);
+    matches += panelMatches;
+  });
+  noRes.hidden = matches > 0;
+}
+$$(".settings-tab").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    const f = $("#settingsFilter");
+    if (f && f.value) { f.value = ""; applySettingsFilter(); }
+    showSettingsSection(tab.dataset.section);
+  });
+  tab.addEventListener("keydown", (e) => {
+    const tabs = $$(".settings-tab");
+    const i = tabs.indexOf(tab);
+    let next = -1;
+    if (e.key === "ArrowDown") next = (i + 1) % tabs.length;
+    else if (e.key === "ArrowUp") next = (i - 1 + tabs.length) % tabs.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabs.length - 1;
+    if (next >= 0) { e.preventDefault(); tabs[next].focus(); tabs[next].click(); }
+  });
+});
+$("#settingsFilter")?.addEventListener("input", applySettingsFilter);
+$("#settingsFilterClear")?.addEventListener("click", () => {
+  const f = $("#settingsFilter");
+  if (f) { f.value = ""; applySettingsFilter(); f.focus(); }
+});
+$("#page-settings")?.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-sound-preview]");
+  if (!btn) return;
+  if (state.settings.notify_sound === false) {
+    toast("Turn on Play sound effects to hear cues during alerts", "warn");
+    return;
+  }
+  playCue(btn.dataset.soundPreview);
+});
+document.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s" && state.page === "settings") {
+    e.preventDefault();
+    if (settingsIsDirty()) saveSettings();
+  }
+});
 $("#healthBtn").addEventListener("click", async () => {
   try {
     const h = await api("/api/health");
@@ -6086,6 +6737,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     // In Multiview the top bar is hidden, so focus the inline add box — but
     // only while Studio is actually visible; state.view persists on other pages.
+    if (state.page !== "studio" && state.page !== "accounts") go("accounts");
     const target = (state.page === "studio" && state.view === "grid")
       ? $("#mvAddInput") : $("#quickAdd");
     if (target) target.focus();
@@ -6095,9 +6747,8 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.altKey && e.key >= "1" && e.key <= "8") {
     if ($("#cookieGate")?.classList.contains("open") || $("#cookieHelper")?.classList.contains("open")) return;
-    // Keep in sync with the nav order in index.html (Alt+3 = Cookies).
-    const pages = ["studio", "accounts", "cookies", "recordings", "stats", "activity", "settings", "feedback"];
-    go(pages[Number(e.key) - 1]);
+    const btn = document.querySelector(`.nav-item[data-hotkey="${Number(e.key)}"]`);
+    if (btn) go(btn.dataset.page);
   }
 });
 

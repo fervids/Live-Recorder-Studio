@@ -291,3 +291,29 @@ body[data-theme="light"] .status-chip.live { background: rgba(255,59,92,.12); }
 
 
 @media (prefers-reduced-motion: reduce) { body::before, body::after, .app { animation: none; } }
+
+/* Overhaul retune: warm graphite field, signal-cyan tint, calmer blooms */
+:root {
+  --glass-bg: rgba(23, 26, 24, 0.78);
+  --glass-bg-2: rgba(31, 35, 32, 0.68);
+  --glass-strong: rgba(23, 26, 24, 0.93);
+  --glass-border: rgba(255, 255, 255, 0.13);
+  --glass-border-2: rgba(255, 255, 255, 0.08);
+  --glass-tint: 102, 214, 236;
+  --glass-blur: 16px;
+}
+body[data-glass="on"] {
+  background:
+    radial-gradient(70% 55% at 10% 4%, rgba(102,214,236,.14), transparent 62%),
+    radial-gradient(55% 45% at 92% 14%, rgba(87,208,150,.08), transparent 60%),
+    radial-gradient(60% 50% at 82% 96%, rgba(102,214,236,.07), transparent 60%),
+    #0c0d0c;
+}
+body[data-glass="on"]::before, body[data-glass="on"]::after { animation: none; opacity: .35; filter: blur(90px); }
+body[data-theme="light"][data-glass="on"] {
+  background:
+    radial-gradient(70% 55% at 10% 4%, rgba(102,214,236,.18), transparent 62%),
+    radial-gradient(55% 45% at 92% 14%, rgba(87,208,150,.12), transparent 60%),
+    radial-gradient(60% 50% at 82% 96%, rgba(102,214,236,.10), transparent 60%),
+    #f2f4f0;
+}

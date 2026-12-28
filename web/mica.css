@@ -253,3 +253,22 @@ body[data-mica="on"][data-theme="light"] .nav-item:hover { background-color: var
 body[data-mica="on"][data-theme="light"] .nav-item.active { background-color: var(--mica-layer); }
 body[data-mica="on"][data-theme="light"] .live-pill.on,
 body[data-mica="on"][data-theme="light"] .status-chip.live { background-color: rgba(255, 59, 92, .12); }
+
+/* Overhaul retune: warm graphite field + cyan tint */
+body[data-mica="on"] {
+  --mica-layer: rgba(23, 26, 24, 0.72);
+  --mica-layer-2: rgba(31, 35, 32, 0.55);
+  --mica-strong: rgba(23, 26, 24, 0.97);
+  background:
+    radial-gradient(85% 65% at 12% 0%, rgba(102,214,236,.10), transparent 62%),
+    radial-gradient(60% 50% at 100% 18%, rgba(87,208,150,.06), transparent 58%),
+    linear-gradient(180deg, #151816, #0f1110);
+}
+body[data-mica="on"][data-theme="light"] {
+  --mica-layer: rgba(255, 255, 255, 0.82);
+  --mica-layer-2: rgba(255, 255, 255, 0.58);
+  background:
+    radial-gradient(85% 65% at 12% 0%, rgba(11,94,115,.08), transparent 62%),
+    radial-gradient(60% 50% at 100% 18%, rgba(29,111,73,.06), transparent 58%),
+    linear-gradient(180deg, #f4f6f2, #eaeee9);
+}

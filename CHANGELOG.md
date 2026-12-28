@@ -1,5 +1,16 @@
 # Changelog
 
+## 9.0.0
+
+- **A fresh look built around the broadcast stage.** The whole app now uses a warmer graphite palette with a signal-cyan accent, coral reserved for live and recording, larger type, borderless surfaces, and a clearer sidebar grouped into Workspace, Library and insights, and Setup and support. Alt+1–8 shortcuts still reach the same pages, and the sidebar now carries the proper app logo.
+- **Studio is cleaner at a glance.** The empty player is an idle monitor with a subtle viewfinder grid instead of text sitting on top of the banner art. Its message changes with what is actually happening: nobody live, an offline creator, connecting, or a lost signal. Idle accounts appear as compact chips under Live now, and the right rail shows Sessions and a live-first Tracked list with AUTO tags and an add button.
+- **Accounts is easier to scan and edit.** Viewer counts moved into the status column, actions are reduced to Check, Record and a more menu, and Edit details opens an inline editor for tags, priority, cookie profile and notes instead of three browser prompts.
+- **Recordings rows are much quieter.** Rows now lead with Open and Trim, with Repair, Optimize and Reveal tucked into a menu; the Not seekable warning carries its own Optimize action. Search, sort and utility buttons sit in one header row, and bulk actions only appear once something is selected.
+- **Settings is organized into sections.** A filterable rail swaps between Recording, Automation, Notifications, Integrations, Request shaping, Appearance and updates, and Privacy. A sticky footer tracks unsaved changes with Discard, Reset and Save (Ctrl+S), fields stop stretching across the whole window, and helper text is shorter.
+- **New sound effects.** Live alerts, recording starts, saved clips, failures and UI navigation now use a small synthesized sound kit instead of a single beep. Turn it on or off with Settings → Notifications → Play sound effects and audition each cue with the new Preview sounds buttons.
+- **Both themes and window materials were retuned.** Light theme, Liquid Glass and Mica follow the new palette, with calmer motion and stronger contrast on text and controls.
+- **Smaller fixes and polish.** Screenshots were refreshed, the trim editor keeps its exact layout with the new accent, and layouts were checked at the default 1480×940 window, 1784×961, and the 900×600 minimum.
+
 ## 8.3.1
 
 - **Frame-by-frame stepping is steady now.** The arrow keys, comma/period and the on-screen step buttons no longer flash to a different frame after stepping. The scrub preview now keeps the recording's exact frame timestamps, only appears once its target frame is ready, and each press moves exactly one frame, even on recordings with millisecond-rounded or variable frame timestamps.
