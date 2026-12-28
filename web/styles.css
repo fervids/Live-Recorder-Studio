@@ -2585,3 +2585,23 @@ body[data-theme="light"] .hero-empty .empty-icon { background: rgba(23, 26, 24, 
 @media (hover: none) {
   .tile.video .tile-actions { pointer-events: auto; }
 }
+
+/* Dense Multiview walls (25+ tiles): trim overlay padding/buttons so controls
+   stay inside narrow cells instead of overlapping the LIVE badge or name. */
+body.mv .strip.grid-mode.compact-tiles .tile.video .tile-actions {
+  top: 4px; right: 4px; gap: 3px;
+}
+body.mv .strip.grid-mode.compact-tiles .tile.video .tile-actions button {
+  min-height: 20px; padding: 2px 5px; font-size: 9.5px;
+}
+body.mv .strip.grid-mode.compact-tiles .tile.video .tile-badge {
+  top: 4px; left: 4px; padding: 1px 4px; font-size: 8px; gap: 3px;
+}
+body.mv .strip.grid-mode.compact-tiles .tile.video .tile-body {
+  left: 5px; right: 5px; bottom: 4px;
+}
+body.mv .strip.grid-mode.compact-tiles .tile.video .tile-name { font-size: 10px; }
+body.mv .strip.grid-mode.compact-tiles .tile.video .tile-meta { font-size: 9px; }
+body.mv .strip.grid-mode.compact-tiles .tile.video.is-paused .tile-pause-btn {
+  padding: 4px 8px; font-size: 10px;
+}

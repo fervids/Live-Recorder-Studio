@@ -24,8 +24,8 @@ import (
 
 	"github.com/egoist/mygo"
 
-	_ "github.com/fervids/Live-Recorder-Studio/internal/platforms/tiktok"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
+	_ "github.com/fervids/Live-Recorder-Studio/internal/platforms/tiktok"
 	"github.com/fervids/Live-Recorder-Studio/internal/server"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/store"
@@ -47,6 +47,12 @@ var changelogMD string
 var releaseNotesFS embed.FS
 
 var versionFileRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+
+// previewOriginCount is the number of extra loopback listeners dedicated to
+// preview media. Chromium allows 6 concurrent HTTP/1.1 connections per
+// origin; 12 auxiliary origins yield 72 stream slots (36 tiles fit even with
+// HLS playlist/segment bursts) without touching the main page/SSE origin.
+const previewOriginCount = 12
 
 func loadReleaseNotes(version string) string {
 	version = strings.TrimPrefix(strings.TrimSpace(version), "v")
@@ -240,6 +246,40 @@ func main() {
 			log.Printf("http serve: %v", err)
 		}
 	}()
+	// Dedicated loopback origins for preview streams so many tiles are not
+	// capped by Chromium's 6-connections-per-origin limit (one connection is
+	// held by the main origin's SSE stream).
+	previewHandler := srv.PreviewOriginHandler()
+	auxServers := make([]*http.Server, 0, previewOriginCount)
+	auxOrigins := make([]string, 0, previewOriginCount)
+	for i := 0; i < previewOriginCount; i++ {
+		pln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			for _, ps := range auxServers {
+				_ = ps.Close()
+			}
+			_ = ln.Close()
+			log.Fatalf("listen preview origin: %v", err)
+		}
+		ps := &http.Server{
+			Handler:           previewHandler,
+			ReadHeaderTimeout: 12 * time.Second,
+		}
+		auxOrigins = append(auxOrigins, "http://"+pln.Addr().String())
+		auxServers = append(auxServers, ps)
+		go func(s *http.Server, l net.Listener) {
+			if err := s.Serve(l); err != nil && err != http.ErrServerClosed {
+				log.Printf("preview http serve: %v", err)
+			}
+		}(ps, pln)
+	}
+	srv.SetPreviewOrigins("http://"+ln.Addr().String(), auxOrigins)
+	shutdownHTTP := func() {
+		for _, ps := range auxServers {
+			_ = ps.Close()
+		}
+		_ = httpServer.Shutdown(context.Background())
+	}
 	log.Printf("TikTok Live Recorder UI running at %s", url)
 	appState.Start()
 	// Show release notes once after a version change (an update was applied).
@@ -266,7 +306,7 @@ func main() {
 		appState.Shutdown()
 		stream.SignalShutdown()
 		stream.CloseSessions()
-		_ = httpServer.Shutdown(context.Background())
+		shutdownHTTP()
 		return
 	}
 
@@ -326,7 +366,7 @@ func main() {
 			appState.Shutdown()
 			stream.SignalShutdown()
 			stream.CloseSessions()
-			_ = httpServer.Shutdown(context.Background())
+			shutdownHTTP()
 		})
 	})
 	if err := mygo.App.Run(); err != nil {

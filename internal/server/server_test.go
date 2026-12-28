@@ -141,6 +141,31 @@ func TestSettingsPutRules(t *testing.T) {
 	}
 }
 
+func TestGridMaxTilesClamp(t *testing.T) {
+	ts := newTestServer(t)
+	cases := []struct {
+		body string
+		want float64
+	}{
+		{`{}`, 4},
+		{`{"grid_max_tiles":1}`, 1},
+		{`{"grid_max_tiles":9}`, 9},
+		{`{"grid_max_tiles":36}`, 36},
+		{`{"grid_max_tiles":37}`, 36},
+		{`{"grid_max_tiles":0}`, 1},
+	}
+	for _, tc := range cases {
+		code, out, _ := call(t, ts, "PUT", "/api/settings", tc.body)
+		if code != 200 {
+			t.Fatalf("PUT %s = %d %v, want 200", tc.body, code, out)
+		}
+		settings, _ := out["settings"].(map[string]any)
+		if settings["grid_max_tiles"] != tc.want {
+			t.Errorf("PUT %s grid_max_tiles = %v, want %v", tc.body, settings["grid_max_tiles"], tc.want)
+		}
+	}
+}
+
 func TestAccountsCRUD(t *testing.T) {
 	ts := newTestServer(t)
 	code, out, _ := call(t, ts, "POST", "/api/accounts", `{"username":"@Alice_1"}`)

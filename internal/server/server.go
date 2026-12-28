@@ -63,6 +63,10 @@ type Server struct {
 	uiLast    time.Time
 	uiLastSet bool
 
+	// Auxiliary loopback origins for preview media, configured by main.go.
+	originMu       sync.Mutex
+	previewOrigins *previewOriginPool
+
 	qaMu      sync.Mutex
 	qaCancels map[string]chan struct{}
 
@@ -326,7 +330,7 @@ func (s *Server) writeBytes(w http.ResponseWriter, r *http.Request, code int, bo
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	h.Set("Cache-Control", "no-store")
 	if origin := r.Header.Get("Origin"); origin != "" {
-		h.Add("Vary", "Origin")
+		addVaryOrigin(h)
 		if s.originAllowed(r, origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
 		}
@@ -391,6 +395,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.scrubProxyGetHandler(w, r)
 			return
 		}
+		if isPreviewRoute(r.URL.Path) && !s.previewPoolActive() {
+			s.dispatchPreview(w, r)
+			return
+		}
 		s.writeError(w, r, "Not found", 404)
 	case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 		ctx, gerr := s.guard(r)
@@ -410,9 +418,14 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case http.MethodOptions:
 		// Python do_OPTIONS: host check, then an explicit 405 (never a
-		// CORS preflight advertisement to other origins).
+		// CORS preflight advertisement to other origins). The only exception
+		// is a preview-route preflight when auxiliary stream origins exist.
 		if herr := s.checkHost(r); herr != nil {
 			s.fail(w, r, herr)
+			return
+		}
+		if s.previewPoolActive() && isPreviewRoute(r.URL.Path) {
+			s.handlePreviewPreflight(w, r)
 			return
 		}
 		w.Header().Set("Allow", "GET, HEAD, POST, PUT, PATCH, DELETE")
@@ -668,11 +681,14 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/api/preview/"):
 		name, _ := url.PathUnescape(strings.TrimPrefix(p, "/api/preview/"))
 		s.previewHandler(w, r, name)
-	case strings.HasPrefix(p, "/stream/"):
-		name, _ := url.PathUnescape(strings.TrimPrefix(p, "/stream/"))
-		s.streamHandler(w, r, name)
-	case strings.HasPrefix(p, "/hls/"):
-		s.hlsHandler(w, r, p)
+	case strings.HasPrefix(p, "/stream/"), strings.HasPrefix(p, "/hls/"):
+		// Once auxiliary preview origins exist, the main origin serves no
+		// media: clients must use the absolute URL from /api/preview.
+		if s.previewPoolActive() {
+			s.writeError(w, r, "Not found", 404)
+			return
+		}
+		s.dispatchPreview(w, r)
 	default:
 		s.writeError(w, r, "Not found", 404)
 	}
@@ -829,7 +845,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "no-store")
 	h.Set("Connection", "keep-alive")
 	if origin := r.Header.Get("Origin"); origin != "" {
-		h.Add("Vary", "Origin")
+		addVaryOrigin(h)
 		if s.originAllowed(r, origin) {
 			h.Set("Access-Control-Allow-Origin", origin)
 		}

@@ -76,7 +76,7 @@ func clampIdx(idx, n int) int {
 
 func (s *Server) applyOriginHeaders(w http.ResponseWriter, r *http.Request) {
 	if origin := r.Header.Get("Origin"); origin != "" {
-		w.Header().Add("Vary", "Origin")
+		addVaryOrigin(w.Header())
 		if s.originAllowed(r, origin) {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 		}
@@ -129,6 +129,7 @@ func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name str
 		mode = "flv"
 		localURL = fmt.Sprintf("/stream/%s?q=%d", quoted, idx)
 	}
+	localURL = s.previewStreamURL(localURL)
 	qualities := make([]map[string]any, len(streams))
 	for i, st := range streams {
 		qualities[i] = map[string]any{"label": st.Label, "format": st.Format}

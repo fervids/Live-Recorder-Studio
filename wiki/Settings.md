@@ -39,5 +39,5 @@ The app warns you on first launch and shows a banner until every tracked account
 
 ## Other
 
-- Grid max tiles (`grid_max_tiles`, default 4, clamped 1–9) caps multiview autoplay.
+- Grid max tiles (`grid_max_tiles`, default 4, clamped 1–36) caps multiview autoplay; high counts need a capable GPU and bandwidth, and extra feeds stay paused until clicked.
 - First-run cookie warning and a plain-language tutorial for manual cookie addition.

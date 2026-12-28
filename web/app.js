@@ -1180,6 +1180,8 @@ function destroyPlayer() {
 // One preview config per transport, shared by the hero and every Multiview
 // tile. Keeping latency chasing on the FLV loader and the low-latency HLS
 // tuning in one place avoids drifting behaviour between the two views.
+// Grid tiles can opt into tighter HLS buffers: up to 36 concurrent decoders
+// would otherwise multiply the hero's buffer budget into hundreds of MB.
 const PREVIEW_RETRY_MAX = 6;
 const previewRetryDelay = (retries) => Math.min(8000, 400 * Math.pow(1.6, retries));
 
@@ -1198,8 +1200,8 @@ function flvPreviewConfig() {
   };
 }
 
-function hlsPreviewConfig() {
-  return {
+function hlsPreviewConfig({ compact = false } = {}) {
+  const cfg = {
     lowLatencyMode: true,
     backBufferLength: 30,
     liveBackBufferLength: 15,
@@ -1211,6 +1213,16 @@ function hlsPreviewConfig() {
     fragLoadingMaxRetry: 4,
     manifestLoadingMaxRetry: 3,
   };
+  if (compact) {
+    // Multiview tiles only: shorter forward/back buffers and a hard byte cap
+    // bound memory across many simultaneous live decoders. Retry policy and
+    // low-latency chasing stay identical to the hero.
+    cfg.backBufferLength = 8;
+    cfg.liveBackBufferLength = 6;
+    cfg.maxBufferLength = 4;
+    cfg.maxBufferSize = 12 * 1000 * 1000;
+  }
+  return cfg;
 }
 
 function startFlv(url, retries = 0) {
@@ -1580,10 +1592,12 @@ function destroyGridPlayers() {
 // specific count the Chromium renderer itself can die — and with it the whole
 // window, since the app shuts its API down when the UI closes. Live accounts
 // past this cap still render as click-to-play placeholders, so the cap is
-// about concurrent decoders, not about how many feeds you can see.
+// about concurrent decoders, not about how many feeds you can see. Preview
+// streams are spread over extra loopback origins to lift the HTTP/1.1
+// per-host connection ceiling that used to stall everything past ~5 tiles.
 function gridPlayerLimit() {
   const raw = Number(state.settings && state.settings.grid_max_tiles) || 4;
-  return Math.max(1, Math.min(9, raw));
+  return Math.max(1, Math.min(36, raw));
 }
 
 function isGridPlaying(name) {
@@ -1611,6 +1625,10 @@ function applyGridLayout() {
   const strip = $("#strip");
   if (!strip || !strip.classList.contains("grid-mode")) return;
   const count = strip.querySelectorAll(".tile.video").length;
+  // At 25+ tiles the cells get narrow (~110–155px at 1480x940); compact
+  // overlays keep hover actions from colliding with the LIVE badge.
+  // 4-tile grids stay untouched.
+  strip.classList.toggle("compact-tiles", count >= 25);
   if (!count) {
     strip.style.setProperty("--cols", 1);
     strip.style.setProperty("--rows", 1);
@@ -1653,7 +1671,8 @@ function renderStrip() {
 
   if (state.view === "grid") return renderGrid(allLive);
   // The hero-view strip never holds players (each tile click swaps the single
-  // hero feed), so it stays at the old decorative display cap of 9.
+  // hero feed), so it keeps its decorative display cap of 9 — unrelated to the
+  // Multiview autoplay cap (36). Use Multiview to see all 36 live feeds.
   const live = allLive.slice(0, 9);
 
   const sig = live.length
@@ -2129,7 +2148,7 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
     if (res.error) throw new Error(res.error);
     if (res.mode === "hls") {
       if (window.Hls && Hls.isSupported()) {
-        const hls = new Hls(hlsPreviewConfig());
+        const hls = new Hls(hlsPreviewConfig({ compact: true }));
         hls.loadSource(res.url);
         hls.attachMedia(video);
         hls.on(Hls.Events.MANIFEST_PARSED, () => video.play().catch(() => {}));
@@ -5260,7 +5279,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     poll_interval: Math.max(65, Number($("#setPoll").value) || 90),
     max_concurrent: Math.max(1, Math.min(16, Number($("#setMax").value) || 9)),
     check_concurrency: Math.max(1, Math.min(8, Number($("#setCheckConc").value) || 3)),
-    grid_max_tiles: Math.max(1, Math.min(9, Number($("#setGridMax").value) || 4)),
+    grid_max_tiles: Math.max(1, Math.min(36, Number($("#setGridMax").value) || 4)),
     rate_saver: $("#setRateSaver").checked,
     offline_backoff_max: Math.max(65, Math.min(7200, Number($("#setOfflineBackoff").value) || 900)),
     use_tikrec: $("#setUseTikrec").checked,
