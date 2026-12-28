@@ -4389,9 +4389,6 @@ function playerStepBase() {
 
 function stepFrames(delta) {
   const v = $("#recordingPlayer");
-  // Preview generation yields immediately to frame stepping; it restarts once
-  // the user stops and the player has been quiet for a moment.
-  abortFilmstrip();
   v.pause();
   const fps = state.playerMeta?.fps || 30;
   const dir = delta > 0 ? 1 : -1;
@@ -4427,7 +4424,6 @@ function stepFrames(delta) {
 
 function stepSeconds(delta) {
   const v = $("#recordingPlayer");
-  abortFilmstrip();
   v.pause();
   state.stepGoal = null;
   const target = playerStepBase() + delta;
@@ -4730,13 +4726,6 @@ function drawFrame(ctx, video, dx, dy, dw, dh) {
 
 const FILMSTRIP_FRAMES = 12;  // matches internal/recordings FilmstripFrames
 const FILMSTRIP_CACHE_LIMIT = 40;
-const FILMSTRIP_DELAY_MS = 120;
-const FILMSTRIP_IDLE_MS = 250;
-
-function playerSeekIdle() {
-  return !state.pendingSeek && state.seekInFlight == null
-    && performance.now() - state.lastSeekAt >= FILMSTRIP_IDLE_MS;
-}
 
 function filmstripKey(rec) {
   return `${rec.path}|${rec.mtime || 0}|${rec.size || 0}`;
@@ -4872,11 +4861,6 @@ async function fetchFilmstripData(rec) {
   return request;
 }
 
-function prefetchFilmstrip(rec) {
-  if (!rec || state.filmstripCache.has(filmstripKey(rec))) return;
-  fetchFilmstripData(rec);
-}
-
 function waitVideoMetadata(v, timeoutMs = 4000) {
   if (v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0) {
     return Promise.resolve(true);
@@ -4933,9 +4917,6 @@ function abortFilmstrip() {
   state.filmstripBuilding = false;
   clearTimeout(state.filmstripTimer);
   state.filmstripTimer = 0;
-  // Drop any seek that was queued for the abandoned strip so the next pause
-  // does not wait for its 4 s timeout before starting a fresh build.
-  state.seekQueue = Promise.resolve();
   unloadScrubVideo();
 }
 
@@ -4943,26 +4924,14 @@ function scheduleFilmstrip() {
   clearTimeout(state.filmstripTimer);
   state.filmstripTimer = 0;
   if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
-  // The strip is only drawn while the main player is paused and the user is
-  // not dragging; prefetching may already have cached it during playback.
-  if (!$("#recordingPlayer").paused || state.scrubbing) return;
   const cached = state.filmstripCache.get(filmstripKey(state.playerRec));
   if (cached) {
     paintFilmstrip($("#filmstrip"), cached);
     return;
   }
-  state.filmstripTimer = setTimeout(() => {
-    state.filmstripTimer = 0;
-    if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
-    if (!$("#recordingPlayer").paused || state.scrubbing) return;
-    if (!playerSeekIdle()) {
-      // Wait for held arrow keys / an in-flight seek to settle before
-      // requesting the strip.
-      scheduleFilmstrip();
-      return;
-    }
-    buildFilmstrip(state.scrubToken, state.filmstripEpoch, state.playerRec);
-  }, FILMSTRIP_DELAY_MS);
+  // The strip is a cached server image; fetch and paint it immediately even
+  // while playback is running.
+  buildFilmstrip(state.scrubToken, state.filmstripEpoch, state.playerRec);
 }
 
 async function buildFilmstrip(token, epoch, rec) {
@@ -5020,9 +4989,8 @@ async function openRecordingPlayer(rec) {
   state.scrubRAF = 0;
   ensureScrubLoop();
   player.play().catch(() => {});
-  // Autoplay may be blocked; the strip still builds once the player pauses.
+  // Load the timeline strip right away; it paints as soon as it arrives.
   scheduleFilmstrip();
-  prefetchFilmstrip(rec);
   // Build the all-intra scrub proxy in the background, after initial playback
   // has settled, so first-frame playback is not competing with the encoder.
   prepareScrubProxy(rec, token, 700);
@@ -7328,9 +7296,8 @@ $("#recordingPlayer").addEventListener("seeked", () => {
 });
 $("#scrubPreview").addEventListener("seeked", () => finishProxySeek());
 $("#recordingPlayer").addEventListener("play", () => {
-  // Playback always wins: abandon filmstrip seeks and release the hidden
-  // decoder so it cannot steal CPU or bandwidth from the visible video.
-  abortFilmstrip();
+  // Playback drops the paused-frame proxy overlay; the cached timeline strip
+  // stays independent and keeps loading while the video plays.
   clearScrubPreview();
   updatePlayToggle();
 });
@@ -7347,8 +7314,6 @@ scrubTrack.addEventListener("pointerdown", (ev) => {
   if (ev.pointerType === "mouse" && ev.button !== 0) return;
   state.scrubbing = true;
   state.stepGoal = null;
-  // A drag outranks preview generation; restart the strip when the drag ends.
-  abortFilmstrip();
   try { scrubTrack.setPointerCapture(ev.pointerId); } catch (_) {}
   $("#recordingPlayer").pause();
   updatePlayToggle();
