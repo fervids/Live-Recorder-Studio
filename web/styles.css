@@ -2489,3 +2489,27 @@ body[data-theme="light"] .hero-empty .empty-icon { background: rgba(23, 26, 24, 
 .sound-preview-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .sound-preview-row .mini-btn { background: var(--panel-2); border: 1px solid var(--border-soft); color: var(--text-2); }
 .sound-preview-row .mini-btn:hover { background: var(--panel-3); color: var(--text); border-color: var(--border); }
+/* Keep account row actions on fixed tracks so Record/Stop/Stopping widths
+   never shift the Check button or overflow trigger between rows. */
+.accounts-head, .acc-row {
+  grid-template-columns: 18px minmax(200px, 1.55fr) 138px 96px minmax(160px, 1fr) 70px 172px;
+}
+.acc-actions {
+  display: grid; grid-template-columns: 54px 76px 32px; gap: 4px;
+  justify-content: end; align-items: center;
+}
+.acc-actions .mini-btn {
+  width: 100%; min-height: 28px; padding: 4px 6px;
+  display: inline-flex; align-items: center; justify-content: center; white-space: nowrap;
+}
+.acc-actions .menu-wrap { width: 32px; }
+.acc-actions .menu-trigger { width: 32px; }
+@media (max-width: 1100px) {
+  .acc-row { grid-template-columns: 18px minmax(0, 1fr) 132px 64px 172px; }
+}
+@media (max-width: 900px) {
+  .acc-row { grid-template-columns: 18px minmax(0, 1fr) auto 64px 172px; }
+}
+@media (max-width: 760px) {
+  .acc-row { grid-template-columns: 18px minmax(0, 1fr) 56px 172px; }
+}
