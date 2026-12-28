@@ -2513,3 +2513,75 @@ body[data-theme="light"] .hero-empty .empty-icon { background: rgba(23, 26, 24, 
 @media (max-width: 760px) {
   .acc-row { grid-template-columns: 18px minmax(0, 1fr) 56px 172px; }
 }
+/* ---------------------------------------------------------------------
+   Multiview tile polish: no active/hover outline around tiles, no heavy
+   backdrop filters on live-video controls, and instant press feedback.
+   --------------------------------------------------------------------- */
+.tile,
+.tile:hover,
+.tile.active,
+.tile.video,
+.tile.video:hover,
+.tile.video.active {
+  border-color: transparent;
+  box-shadow: none;
+  outline: none;
+}
+.tile.video .expand-hint:focus,
+.tile.video:focus,
+.tile.video:focus-visible { outline: none; }
+.tile.video .tile-actions {
+  transition: opacity .06s linear;
+  gap: 5px;
+}
+.tile.video .tile-actions button {
+  background: rgba(10, 12, 11, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #eef1ec;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  transition: background .07s linear, color .07s linear, transform .05s ease, border-color .07s linear;
+  cursor: pointer;
+  min-height: 26px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  touch-action: manipulation;
+}
+.tile.video .tile-actions button:hover {
+  background: rgba(31, 35, 32, 0.97);
+  border-color: rgba(102, 214, 236, 0.36);
+}
+.tile.video .tile-actions button:active {
+  background: rgba(102, 214, 236, 0.26);
+  border-color: rgba(102, 214, 236, 0.55);
+  transform: scale(0.94);
+  transition-duration: 0s;
+}
+.tile.video .tile-actions button:focus-visible {
+  outline: 2px solid #66d6ec;
+  outline-offset: 2px;
+}
+.tile.video .tile-actions button.rec,
+.tile.video .tile-actions button.rec:hover { color: #ff869a; }
+.tile.video .tile-badge {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(8, 10, 9, 0.84);
+}
+.tile.video .tile-badge.rec { background: var(--rec-fill, #d32e4b); }
+.tile.video .tile-pause-btn {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(8, 10, 9, 0.86);
+}
+.tile.video .tile-actions { pointer-events: none; }
+.tile.video:hover .tile-actions,
+.tile.video:focus-within .tile-actions,
+.tile.video.is-paused .tile-actions,
+.tile.video.is-pending .tile-actions,
+.tile.video.is-queued .tile-actions { pointer-events: auto; }
+@media (hover: none) {
+  .tile.video .tile-actions { pointer-events: auto; }
+}

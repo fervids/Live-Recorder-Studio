@@ -1527,7 +1527,7 @@ let gridSignature = "";
 let stripSig = "";
 let stripOrderSig = "";
 
-function setView(view) {
+function setView(view, opts = {}) {
   const changedView = state.view !== view;
   state.view = view;
   try { localStorage.setItem("tk.view", view); } catch (_) {}
@@ -1545,10 +1545,12 @@ function setView(view) {
     destroyPlayer();
   } else {
     destroyGridPlayers();
-    if (state.heroNeedsResume) {
-      resumeHero();
-    } else if (state.hero) {
-      try { $("#hero").play().catch(() => {}); } catch (_) {}
+    if (!opts.skipResume) {
+      if (state.heroNeedsResume) {
+        resumeHero();
+      } else if (state.hero) {
+        try { $("#hero").play().catch(() => {}); } catch (_) {}
+      }
     }
   }
   gridSignature = "";
@@ -1831,12 +1833,21 @@ function buildPausedTile(acc) {
     playGridTile(acc);
   });
   el.querySelectorAll("[data-expand]").forEach((n) =>
-    n.addEventListener("click", () => {
-      setView("hero");
-      playHero(acc, 0, true);
-    })
+    n.addEventListener("click", () => expandTile(acc))
   );
   return el;
+}
+
+// Jump from a Multiview tile straight into the hero player. Setting state.hero
+// and skipping setView's resume path avoids firing a wasted preview request
+// for whatever was selected before, so the switch starts immediately.
+function expandTile(acc) {
+  if (!acc) return;
+  state.hero = acc;
+  state.heroNeedsResume = false;
+  state.heroStreamFailed = false;
+  setView("hero", { skipResume: true });
+  playHero(acc, 0, true);
 }
 
 function playGridTile(acc) {
@@ -2055,10 +2066,7 @@ function renderGrid(live) {
     strip.appendChild(el);
 
     el.querySelectorAll("[data-expand]").forEach((n) =>
-      n.addEventListener("click", () => {
-        setView("hero");
-        playHero(acc, 0, true);
-      })
+      n.addEventListener("click", () => expandTile(acc))
     );
     el.querySelector("[data-rec]").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2574,11 +2582,12 @@ async function toggleRecord(acc) {
     return;
   }
   const recording = isRecording(acc);
-  let previous = null;
+  // Snapshot before optimistic updates so a rejected request can roll back
+  // both start and stop without leaving a stuck button.
+  const previous = { recording: acc.recording, job_status: acc.job_status };
   try {
     if (recording) {
       // optimistic: never leave the button saying "Stop" after a stop click
-      previous = { recording: acc.recording, job_status: acc.job_status };
       acc.recording = false;
       acc.job_status = "stopping";
       renderAll();
@@ -2586,6 +2595,11 @@ async function toggleRecord(acc) {
       if (res && res.account) Object.assign(acc, res.account);
       toast(`Stopping @${acc.username}…`);
     } else {
+      // optimistic: flip to Stop on the same frame as the click instead of
+      // waiting for the round trip and SSE broadcast
+      acc.recording = true;
+      acc.job_status = "starting";
+      renderAll();
       const res = await api(`/api/accounts/${encodeURIComponent(acc.username)}/record`, { method: "POST" });
       if (res && res.account) Object.assign(acc, res.account);
       if (res && res.account && res.account.job_status === "converting") {
@@ -2595,7 +2609,7 @@ async function toggleRecord(acc) {
       }
     }
   } catch (e) {
-    if (previous) Object.assign(acc, previous);  // the server never stopped it
+    Object.assign(acc, previous);  // the server refused the change
     toast(e.message, "error");
   } finally {
     renderAll();
