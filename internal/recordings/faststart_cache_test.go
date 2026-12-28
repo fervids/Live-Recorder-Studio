@@ -32,8 +32,13 @@ func TestFaststartCacheReusedAndUpdated(t *testing.T) {
 		t.Fatalf("cache not populated: %+v %v", e, ok)
 	}
 
-	// Replace the file with non-faststart content.
+	// Replace the file with non-faststart content and force a distinct mtime
+	// so the cache key cannot collide with the first write on coarse clocks.
 	writeFile(t, rec, "\x00\x00\x00\x08mdat\x00\x00\x00\x08moov")
+	newMod := st.ModTime().Add(2 * time.Second)
+	if err := os.Chtimes(rec, newMod, newMod); err != nil {
+		t.Fatal(err)
+	}
 	newSt, err := os.Stat(rec)
 	if err != nil {
 		t.Fatal(err)
