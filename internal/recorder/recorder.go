@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +108,14 @@ type Job struct {
 	apiMu        sync.Mutex
 	currentAPI   API
 	startTime    float64
+	// Single-flight guards and stop-scoped context for long-session
+	// re-resolution/reconnect loops.
+	resolveMu       sync.Mutex
+	refreshMu       sync.Mutex
+	lifecycleCtx    context.Context
+	cancelLifecycle context.CancelFunc
+	// waitFn overrides jittered backoff waits in tests (nil = real time).
+	waitFn func(seconds, spread, low float64) bool
 }
 
 func NewJob(j *Job) *Job {
@@ -127,6 +136,7 @@ func NewJob(j *Job) *Job {
 	}
 	j.stopCh = make(chan struct{})
 	j.doneCh = make(chan struct{})
+	j.lifecycleCtx, j.cancelLifecycle = context.WithCancel(context.Background())
 	j.stats = Stats{Username: j.Username, RoomID: j.RoomID}
 	return j
 }
@@ -218,7 +228,12 @@ func (j *Job) IsRunning() bool {
 func (j *Job) Done() <-chan struct{} { return j.doneCh }
 
 func (j *Job) closeStop() {
-	j.stopOnce.Do(func() { close(j.stopCh) })
+	j.stopOnce.Do(func() {
+		close(j.stopCh)
+		if j.cancelLifecycle != nil {
+			j.cancelLifecycle()
+		}
+	})
 }
 
 // RequestStop mirrors request_stop (returns True when a stop was requested
@@ -309,7 +324,9 @@ func (j *Job) waitJittered(seconds, spread, low float64) bool {
 }
 
 func randFloat() float64 {
-	return float64(time.Now().UnixNano()&0xffffffff) / float64(1<<32)
+	// Auto-seeded per-process entropy avoids lockstep jitter across several
+	// concurrent recordings that start at the same instant.
+	return rand.Float64()
 }
 
 // --- stream URL helpers (mirror _is_usable_stream_url/_usable_stream_urls) --
@@ -518,7 +535,7 @@ func (j *Job) runOnce() error {
 	user := j.Username
 	roomID := j.RoomID
 	url := j.LiveURL
-	ctx := context.Background()
+	ctx := j.stopContext()
 
 	if url != "" && user == "" && roomID == "" {
 		u, r, err := api.GetRoomAndUserFromURL(ctx, url)
@@ -580,7 +597,26 @@ func (j *Job) runOnce() error {
 		if j.isStopped() {
 			return nil
 		}
-		alive, _, streams, err := api.ResolveStream(ctx, roomID, user)
+		// Initial resolution can itself hit a transient WAF/rate-limit;
+		// retry a bounded number of times with jittered backoff rather than
+		// failing a multi-hour watch-mode session on one throttle blip.
+		var alive bool
+		var streams []tiktok.Stream
+		var err error
+		for attempt := 1; attempt <= maxInitialResolveAttempts; attempt++ {
+			alive, _, streams, err = api.ResolveStream(ctx, roomID, user)
+			if err == nil || j.isStopped() {
+				break
+			}
+			if isPermanentResolveError(err) || attempt == maxInitialResolveAttempts {
+				return err
+			}
+			j.emit("log", fmt.Sprintf("Room check throttled (%s) — retrying… (%d/%d)",
+				truncateStr(err.Error(), 80), attempt, maxInitialResolveAttempts))
+			if j.waitBackoff(refreshBackoff(attempt, true, retryAfterOf(err)), 0.25, 0.75) {
+				return nil
+			}
+		}
 		if err != nil {
 			return err
 		}
@@ -643,7 +679,7 @@ func (j *Job) recordURLs(ctx context.Context, api API, user, roomID string, live
 		return &tiktok.LiveNotFoundError{Msg: "Unable to retrieve live stream URL."}
 	}
 	if isHLSURL(liveURLs[0]) {
-		return j.recordHLS(ctx, liveURLs[0], output)
+		return j.recordHLS(ctx, api, user, roomID, liveURLs, output)
 	}
 	return j.recordStream(api, user, roomID, liveURLs, output)
 }

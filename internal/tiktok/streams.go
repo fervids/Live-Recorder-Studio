@@ -707,6 +707,6 @@ func (a *API) sleepDownloadRetry(attempt int) {
 	if delay > downloadRetryMaxS {
 		delay = downloadRetryMaxS
 	}
-	delay += a.rng.Float64() * downloadRetryBaseS
+	delay += a.randomFloat() * downloadRetryBaseS
 	a.sleep(delay)
 }

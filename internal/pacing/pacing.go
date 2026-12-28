@@ -6,6 +6,7 @@ package pacing
 import (
 	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"math/rand"
 	"net/http"
@@ -178,6 +179,7 @@ type Pacer struct {
 	cooldownUntil  float64
 	wallAnchor     float64
 	monoAnchor     float64
+	guard          *Guard
 	onOutcome      func(kind string, status int, latencyMs float64)
 }
 
@@ -192,6 +194,7 @@ func NewPacer(policy Policy) *Pacer {
 		adaptive:     1.0,
 		wallAnchor:   float64(start.Unix()),
 		monoAnchor:   0,
+		guard:        GlobalGuard(),
 	}
 	p.clock = func() float64 { return time.Since(start).Seconds() }
 	p.sleep = func(s float64) { time.Sleep(time.Duration(s * float64(time.Second))) }
@@ -214,6 +217,31 @@ func (p *Pacer) SetRNGForTest(r *rand.Rand) {
 	p.mu.Lock()
 	p.rng = r
 	p.mu.Unlock()
+}
+
+// Guard returns the shared throttle guard consulted by outbound callers.
+func (p *Pacer) Guard() *Guard {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.guard == nil {
+		return GlobalGuard()
+	}
+	return p.guard
+}
+
+// SetGuardForTest injects an isolated shared guard (nil restores the process
+// global guard). This lets tests exercise cross-pacer throttling deterministically.
+func (p *Pacer) SetGuardForTest(g *Guard) {
+	p.mu.Lock()
+	p.guard = g
+	p.mu.Unlock()
+}
+
+// ClaimGuardDelay returns the staggered wait required by the shared guard,
+// in seconds. Client.Pause takes the max of this and the local slot delay so
+// overlapping local and shared cooldowns never double-sleep.
+func (p *Pacer) ClaimGuardDelay() float64 {
+	return p.Guard().ClaimDelay().Seconds()
 }
 
 func (p *Pacer) nowEpochLocked() float64 {
@@ -508,7 +536,13 @@ func (p *Pacer) RetryDelay(status int, headers http.Header, attempt int) float64
 			delay := math.Min(math.Max(0, parsed), capS)
 			p.mu.Lock()
 			p.setCooldownLocked(delay)
+			guard := p.guard
+			adaptive := p.adaptive
 			p.mu.Unlock()
+			if guard == nil {
+				guard = GlobalGuard()
+			}
+			guard.ReportThrottle(code, headers, true, capS, adaptive)
 			return delay
 		}
 	}
@@ -529,11 +563,20 @@ func (p *Pacer) RetryDelay(status int, headers http.Header, attempt int) float64
 	ceiling = math.Max(ceiling, floor)
 	p.mu.Lock()
 	delay := (floor + p.rng.Float64()*(ceiling-floor)) * p.adaptive
+	guard := p.guard
+	adaptive := p.adaptive
+	respectRetryAfter := p.Policy.RespectRetryAfter
 	p.mu.Unlock()
 	delay = math.Min(delay, capS)
 	p.mu.Lock()
 	p.setCooldownLocked(delay)
 	p.mu.Unlock()
+	if guard == nil {
+		guard = GlobalGuard()
+	}
+	// Share the throttle with all other pacers so concurrent checks, resolves
+	// and preview refreshes back off together instead of stampeding.
+	guard.ReportThrottle(code, headers, respectRetryAfter, capS, adaptive)
 	return math.Max(0, delay)
 }
 
@@ -556,7 +599,7 @@ func (p *Pacer) RecordOutcome(kind string, status int, latencyMs float64, retryA
 	if latency > p95SlowMs {
 		p.slowLatencyCnt++
 	}
-	throttled := code == 429 || code == 403
+	throttled := IsThrottleStatus(code)
 	var slow bool
 	if p.Policy.PenaltyPerResponse {
 		slow = !throttled && latency > p95SlowMs
@@ -583,7 +626,7 @@ func (p *Pacer) RecordOutcome(kind string, status int, latencyMs float64, retryA
 	} else if !slow {
 		p.slowP95 = false
 	}
-	if retryAfter != nil {
+	if retryAfter != nil && p.Policy.RespectRetryAfter {
 		if parsed, ok := RetryAfterSeconds(retryAfter, p.nowEpochLocked()); ok {
 			capS := math.Max(0, finite(p.Policy.RetryAfterCapS, 1800.0))
 			until := p.clock() + math.Min(math.Max(0, parsed), capS)
@@ -593,10 +636,57 @@ func (p *Pacer) RecordOutcome(kind string, status int, latencyMs float64, retryA
 		}
 	}
 	hook := p.onOutcome
+	guard := p.guard
+	adaptive := p.adaptive
+	respectRetryAfter := p.Policy.RespectRetryAfter
+	capS := math.Max(0, finite(p.Policy.RetryAfterCapS, 1800.0))
 	p.mu.Unlock()
+
+	if guard == nil {
+		guard = GlobalGuard()
+	}
+	if throttled || (respectRetryAfter && retryAfter != nil) {
+		var hdr http.Header
+		if retryAfter != nil {
+			hdr = http.Header{}
+			switch v := retryAfter.(type) {
+			case string:
+				hdr.Set("Retry-After", v)
+			case []byte:
+				hdr.Set("Retry-After", string(v))
+			default:
+				hdr.Set("Retry-After", fmt.Sprint(v))
+			}
+		}
+		guard.ReportThrottle(code, hdr, respectRetryAfter, capS, adaptive)
+	} else {
+		guard.ReportClean()
+	}
 
 	if hook != nil {
 		defer func() { _ = recover() }()
 		hook(kind, code, latency)
 	}
+}
+
+// ObserveResponse records a full response (including body) for both local
+// AIMD adaptation and the process-wide throttle guard. WAF/captcha/challenge
+// HTML and HTML returned for XHR calls are treated as 403-like throttles so a
+// redirect to a challenge page cools down all outbound callers. It returns the
+// throttle backoff delay (0 for clean responses).
+func (p *Pacer) ObserveResponse(kind string, status int, latencyMs float64, headers http.Header, body []byte) float64 {
+	effective := status
+	challenge := IsChallengeBody(body)
+	if challenge && status < 400 {
+		effective = http.StatusForbidden
+	}
+	var retryAfter any
+	if headers != nil {
+		retryAfter = retryAfterHeader(headers)
+	}
+	p.RecordOutcome(kind, effective, latencyMs, retryAfter)
+	if !IsThrottleStatus(effective) && !challenge && retryAfter == nil {
+		return 0
+	}
+	return p.RetryDelay(effective, headers, 0)
 }

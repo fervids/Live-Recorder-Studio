@@ -315,6 +315,12 @@ type Client struct {
 	plain     *http.Client
 	third     *http.Client
 	closed    bool
+
+	// Session invalidation is single-flighted and debounced so a wave of
+	// transient errors cannot rebuild every transport concurrently.
+	refreshMu   sync.Mutex
+	refreshing  chan struct{}
+	lastRefresh time.Time
 }
 
 // NewClient mirrors HttpClient.__init__ (probes the proxy eagerly).
@@ -387,6 +393,11 @@ func (c *Client) effectiveProxyURL(reprobe bool) *url.URL {
 func (c *Client) configureSession(reprobe bool) {
 	c.browserMu.Lock()
 	defer c.browserMu.Unlock()
+	c.configureSessionLocked(reprobe)
+}
+
+// configureSessionLocked requires browserMu to be held.
+func (c *Client) configureSessionLocked(reprobe bool) {
 	c.closed = false
 	c.proxyURL = c.effectiveProxyURL(reprobe)
 	d := &dialer{proxy: c.proxyURL}
@@ -464,16 +475,49 @@ func (c *Client) ThirdParty() *http.Client {
 	return c.third
 }
 
+const sessionRefreshDebounce = 2 * time.Second
+
 // InvalidateSessions rebuilds transports keeping identity/cookies/proxy
 // decision (mirror invalidate_sessions; no re-probe, no pacing slot spent).
+// Concurrent callers share one rebuild and closely spaced calls are debounced
+// so a wave of transient errors cannot trigger a RefreshSessions storm.
 func (c *Client) InvalidateSessions() {
+	c.refreshMu.Lock()
+	if c.refreshing != nil {
+		done := c.refreshing
+		c.refreshMu.Unlock()
+		<-done
+		return
+	}
+	if !c.lastRefresh.IsZero() && time.Since(c.lastRefresh) < sessionRefreshDebounce {
+		c.refreshMu.Unlock()
+		return
+	}
+	done := make(chan struct{})
+	c.refreshing = done
+	c.refreshMu.Unlock()
+
 	c.browserMu.Lock()
+	if c.closed {
+		c.browserMu.Unlock()
+		c.refreshMu.Lock()
+		c.refreshing = nil
+		c.refreshMu.Unlock()
+		close(done)
+		return
+	}
 	oldBrowser, oldPlain, oldThird := c.browser, c.plain, c.third
+	c.configureSessionLocked(false)
 	c.browserMu.Unlock()
-	c.configureSession(false)
 	closeIdle(oldBrowser)
 	closeIdle(oldPlain)
 	closeIdle(oldThird)
+
+	c.refreshMu.Lock()
+	c.lastRefresh = time.Now()
+	c.refreshing = nil
+	c.refreshMu.Unlock()
+	close(done)
 }
 
 func closeIdle(cl *http.Client) {
@@ -527,12 +571,33 @@ func (c *Client) ApplyCookies(req *http.Request) {
 	req.Header.Set("Cookie", strings.Join(parts, "; "))
 }
 
-// Pause claims the next pacing slot (mirror pause()).
+// Pause claims the next pacing slot (mirror pause()) and layers in the
+// process-wide throttle guard. Taking the max (rather than summing) avoids
+// double-sleeping when both the local pacer and the shared guard were tripped
+// by the same 429/403/503/challenge response; staggered guard delays prevent
+// concurrent callers from waking in lockstep.
 func (c *Client) Pause(context string) float64 {
 	if c.Pacer == nil {
 		return 0
 	}
 	d := c.Pacer.Reserve(context)
+	if guardDelay := c.Pacer.ClaimGuardDelay(); guardDelay > d {
+		d = guardDelay
+	}
+	if d < 0 {
+		return 0
+	}
+	return d
+}
+
+// ThrottleRemaining returns the staggered wait still required by the shared
+// throttle guard (0 when no cooldown is active). Callers that sleep Pause's
+// delay can re-check this to catch cooldowns extended while they were sleeping.
+func (c *Client) ThrottleRemaining() float64 {
+	if c.Pacer == nil {
+		return 0
+	}
+	d := c.Pacer.ClaimGuardDelay()
 	if d < 0 {
 		return 0
 	}

@@ -141,6 +141,7 @@ type API struct {
 
 	shutdownCh   chan struct{}
 	shutdownOnce sync.Once
+	sleepFn      func(float64) // test seam; nil uses real interruptible sleep
 
 	mu     sync.Mutex
 	odinID string
@@ -239,6 +240,10 @@ func (a *API) sleep(seconds float64) {
 	if seconds <= 0 {
 		return
 	}
+	if a.sleepFn != nil {
+		a.sleepFn(seconds)
+		return
+	}
 	select {
 	case <-a.shutdownCh:
 	case <-time.After(time.Duration(seconds * float64(time.Second))):
@@ -261,7 +266,55 @@ func (a *API) waitForGap(context string) {
 	if delay > 0 {
 		a.sleep(delay)
 	}
+	// If another caller observed a throttle while we slept, wait out the
+	// extension (bounded so a long cooldown never turns into a multi-minute
+	// stall) before issuing the request.
+	a.waitOutSharedGuard()
 	a.client.Commit(context)
+}
+
+// waitOutSharedGuard keeps a caller from firing inside a process-wide
+// cooldown that was extended or started while it was sleeping. The wait is
+// bounded (two <=15s extensions) so a long cooldown never becomes a
+// multi-minute stall; false means the caller must not send yet.
+func (a *API) waitOutSharedGuard() bool {
+	for i := 0; i < 2 && !a.isShutdown(); i++ {
+		extra := a.client.ThrottleRemaining()
+		if extra <= 0 {
+			return true
+		}
+		if extra > 15 {
+			extra = 15
+		}
+		a.sleep(extra)
+	}
+	if a.isShutdown() {
+		return false
+	}
+	return a.client.ThrottleRemaining() <= 0
+}
+
+func (a *API) randomFloat() float64 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.rng == nil {
+		return 0.5
+	}
+	return a.rng.Float64()
+}
+
+// reportGate cools down all outbound callers when a redirect lands on a
+// login/challenge/captcha/region gate instead of a live room.
+func (a *API) reportGate() {
+	adaptive := 1.0
+	capS := 1800.0
+	guard := pacing.GlobalGuard()
+	if a.pacer != nil {
+		adaptive = a.pacer.AdaptiveFactor()
+		capS = a.pacer.Policy.RetryAfterCapS
+		guard = a.pacer.Guard()
+	}
+	guard.ReportThrottle(http.StatusForbidden, nil, false, capS, adaptive)
 }
 
 func (a *API) recordOutcome(kind string, status int, latencySec float64, headers http.Header) {
@@ -318,6 +371,42 @@ func (a *API) newBrowserClient(allowRedirects bool) *http.Client {
 	return &cp
 }
 
+const challengeInspectLimit = 256 * 1024
+
+// isChallengeResponse detects WAF/captcha/challenge bodies, including HTML
+// served with HTTP 200 in place of the expected XHR JSON payload.
+func isChallengeResponse(status int, kind string, body []byte) bool {
+	if pacing.IsChallengeBody(body) {
+		return true
+	}
+	if status >= 200 && status < 300 && kind != fingerprint.KindNav && pacing.LooksLikeHTML(body) {
+		return true
+	}
+	return false
+}
+
+// observeResponse feeds AIMD and the process-wide throttle guard in one pass
+// and returns the backoff delay for throttled responses (0 when clean).
+func (a *API) observeResponse(kind string, status int, latency float64, headers http.Header, body []byte, challenge bool) float64 {
+	effective := status
+	if challenge && status < 400 {
+		effective = http.StatusForbidden
+	}
+	var retryAfter any
+	if headers != nil {
+		if v := headers.Get("Retry-After"); v != "" {
+			retryAfter = v
+		}
+	}
+	if a.pacer != nil {
+		a.pacer.RecordOutcome(kind, effective, latency*1000, retryAfter)
+	}
+	if !pacing.IsThrottleStatus(effective) && !challenge && retryAfter == nil {
+		return 0
+	}
+	return a.retryDelay(effective, headers, 0)
+}
+
 // getBrowser mirrors _get_browser (paced, measured, one bounded retry).
 func (a *API) getBrowser(ctx context.Context, rawURL, kind, referer string, params url.Values, allowRedirects, retry bool) (*Response, error) {
 	if params != nil && len(params) > 0 {
@@ -366,44 +455,59 @@ func (a *API) getBrowser(ctx context.Context, rawURL, kind, referer string, para
 			return nil, err
 		}
 		status := resp.StatusCode
-		a.recordOutcome(kind, status, latency, resp.Header)
-		if status >= 400 {
-			log.Printf("[!] %s request returned HTTP %d: %s", kind, status, truncate(rawURL, 120))
+		// Bound reads on throttle statuses while still capturing enough body
+		// to recognise a WAF/captcha/challenge page.
+		var body []byte
+		if retryStatuses[status] {
+			body, err = io.ReadAll(io.LimitReader(resp.Body, challengeInspectLimit))
+		} else {
+			body, err = io.ReadAll(resp.Body)
 		}
-		if retryStatuses[status] && retry && attempt == 0 {
-			delay := a.retryDelay(status, resp.Header, attempt)
-			log.Printf("[!] retrying after HTTP %d in %.1fs (Retry-After: %q)", status, delay, resp.Header.Get("Retry-After"))
-			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			if cancel != nil {
-				cancel()
-			}
-			if delay > 0 {
-				a.sleep(delay)
-			}
-			attempt++
-			continue
-		}
-		if retry && retryStatuses[status] && attempt > 0 {
-			ra := resp.Header.Get("Retry-After")
-			_, _ = io.Copy(io.Discard, resp.Body)
-			resp.Body.Close()
-			if cancel != nil {
-				cancel()
-			}
-			return nil, &RateLimitedError{
-				Msg:        fmt.Sprintf("TikTok refused the request (HTTP %d).", status),
-				Status:     status,
-				RetryAfter: ra,
-			}
-		}
-		body, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if cancel != nil {
 			cancel()
 		}
+		challenge := isChallengeResponse(status, kind, body)
+		delay := a.observeResponse(kind, status, latency, resp.Header, body, challenge)
 		if err != nil {
 			return nil, err
+		}
+		if status >= 400 {
+			log.Printf("[!] %s request returned HTTP %d: %s", kind, status, truncate(rawURL, 120))
+		}
+		throttled := retryStatuses[status] || challenge
+		if throttled && retry {
+			effective := status
+			if challenge && status < 400 {
+				effective = http.StatusForbidden
+			}
+			// 403/WAF/challenge is a deliberate block: never retry it blindly
+			// (that feeds the challenge and amplifies the cooldown). Only
+			// transient 429/503 get one bounded retry after the shared cooldown.
+			if (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable) && attempt == 0 {
+				log.Printf("[!] retrying after HTTP %d in %.1fs (Retry-After: %q)", status, delay, resp.Header.Get("Retry-After"))
+				if delay > 0 {
+					a.sleep(delay)
+				}
+				// Escalated shared-guard cooldowns (or a second caller's
+				// throttle) can outlast our local delay; do not undercut them.
+				// If the cooldown is still too long after bounded waiting,
+				// surface RateLimitedError instead of joining a stampede.
+				if !a.waitOutSharedGuard() {
+					return nil, &RateLimitedError{
+						Msg:        fmt.Sprintf("TikTok refused the request (HTTP %d).", status),
+						Status:     status,
+						RetryAfter: resp.Header.Get("Retry-After"),
+					}
+				}
+				attempt++
+				continue
+			}
+			return nil, &RateLimitedError{
+				Msg:        fmt.Sprintf("TikTok refused the request (HTTP %d).", effective),
+				Status:     effective,
+				RetryAfter: resp.Header.Get("Retry-After"),
+			}
 		}
 		return &Response{Status: status, Header: resp.Header, Body: body}, nil
 	}
@@ -417,10 +521,15 @@ func (a *API) retryDelay(status int, headers http.Header, attempt int) float64 {
 	if d <= 0 {
 		return 0
 	}
-	// Jitter retry waits by +/-20% so a wave of accounts does not retry in
-	// lockstep (anti-detection hardening, Phase 1b).
-	factor := 0.8 + 0.4*a.rng.Float64()
-	return d * factor
+	if headers != nil && headers.Get("Retry-After") != "" {
+		if _, ok := pacing.RetryAfterSeconds(headers.Get("Retry-After"), float64(time.Now().Unix())); ok {
+			// Never shorten an explicit Retry-After with jitter.
+			return d
+		}
+	}
+	// Upward-only jitter so concurrent callers spread out without ever
+	// undercutting the cooldown claimed in the pacer/guard.
+	return d * (1.0 + 0.25*a.randomFloat())
 }
 
 // getThirdParty mirrors _get_third_party (cookie-free paced GET).
@@ -469,11 +578,17 @@ func (a *API) getThirdParty(ctx context.Context, rawURL string, extraHeaders map
 		return nil, err
 	}
 	defer resp.Body.Close()
-	a.recordOutcome(fingerprint.KindAPI, resp.StatusCode, latency, resp.Header)
-	body, err := io.ReadAll(resp.Body)
+	var body []byte
+	if retryStatuses[resp.StatusCode] {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, challengeInspectLimit))
+	} else {
+		body, err = io.ReadAll(resp.Body)
+	}
 	if err != nil {
 		return nil, err
 	}
+	a.observeResponse(fingerprint.KindAPI, resp.StatusCode, latency, resp.Header, body,
+		isChallengeResponse(resp.StatusCode, fingerprint.KindAPI, body))
 	return &Response{Status: resp.StatusCode, Header: resp.Header, Body: body}, nil
 }
 

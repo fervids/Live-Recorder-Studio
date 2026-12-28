@@ -1,7 +1,9 @@
 package server
 
 import (
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -9,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
+	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/stream"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
@@ -107,13 +111,52 @@ func (s *Server) chunkStart(w http.ResponseWriter, r *http.Request, ctype string
 	return write, flusher
 }
 
+func setRetryAfter(w http.ResponseWriter, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	secs := int(math.Ceil(d.Seconds()))
+	if secs < 1 {
+		secs = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+}
+
+// notePreviewFailure records an upstream CDN error and returns the cooldown
+// other tiles should observe before reconnecting.
+func (s *Server) notePreviewFailure(name string, err error) time.Duration {
+	var ue *stream.UpstreamError
+	if !errors.As(err, &ue) {
+		return 0
+	}
+	return s.State.NotePreviewUpstreamFailure(name, ue.StatusCode, ue.RetryAfter, ue.StatusCode == 200)
+}
+
 func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name string) {
-	streams, username, _, found := s.State.PreviewAccount(name)
+	streams, username, _, _, found := s.State.PreviewAccountState(name)
 	if !found {
 		s.writeError(w, r, "Unknown account", 404)
 		return
 	}
+	q := r.URL.Query()
+	force := q.Get("refresh") == "1" || strings.EqualFold(q.Get("force"), "true")
+	if s.State.PreviewNeedsRefresh(name, force) {
+		res := s.State.RefreshPreviewStreams(r.Context(), name, force)
+		if res.Refreshed && len(res.Streams) > 0 {
+			streams = res.Streams
+		} else if res.Err != nil &&
+			!errors.Is(res.Err, state.ErrPreviewRefreshCooldown) &&
+			!errors.Is(res.Err, state.ErrPreviewRefreshThrottled) &&
+			!errors.Is(res.Err, state.ErrPreviewRefreshCancelled) {
+			s.State.Log("info", "Preview URL refresh skipped for "+username+": "+s.scrubText(res.Err.Error()))
+		}
+	}
 	if len(streams) == 0 {
+		if cooldown := s.State.PreviewMediaCooldownRemaining(name); cooldown > 0 {
+			setRetryAfter(w, cooldown)
+			s.writeError(w, r, "No stream available — check the account first", 503)
+			return
+		}
 		s.writeError(w, r, "No stream available — check the account first", 409)
 		return
 	}
@@ -153,6 +196,11 @@ func (s *Server) streamHandler(w http.ResponseWriter, r *http.Request, name stri
 		s.writeError(w, r, "No stream", 409)
 		return
 	}
+	if cooldown := s.State.PreviewMediaCooldownRemaining(name); cooldown > 0 {
+		setRetryAfter(w, cooldown)
+		s.writeError(w, r, "Preview temporarily rate-limited", 503)
+		return
+	}
 	idx := clampIdx(parseQ(r), len(streams))
 	rawURL := streams[idx].URL
 	if rawURL == "" {
@@ -176,6 +224,7 @@ func (s *Server) streamHandler(w http.ResponseWriter, r *http.Request, name stri
 		},
 		true)
 	if err != nil && !gone.Load() {
+		s.notePreviewFailure(name, err)
 		s.State.Log("error", "Live preview stream failed: "+s.scrubText(err.Error()))
 	}
 }
@@ -210,10 +259,17 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 			s.writeError(w, r, "No stream", 409)
 			return
 		}
+		if cooldown := s.State.PreviewMediaCooldownRemaining(name); cooldown > 0 {
+			setRetryAfter(w, cooldown)
+			s.writeError(w, r, "Playlist unavailable", 503)
+			return
+		}
 		rawURL := streams[idx].URL
 		text, err := fetcher.FetchPlaylist(r.Context(), rawURL, username, idx)
 		if err != nil {
 			s.State.Log("error", "Playlist fetch failed for "+name+": "+s.scrubText(fmt.Sprintf("%T: %s", err, err.Error())))
+			cooldown := s.notePreviewFailure(name, err)
+			setRetryAfter(w, cooldown)
 			s.writeError(w, r, "Playlist unavailable", 502)
 			return
 		}
@@ -224,6 +280,11 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 			s.writeError(w, r, "Missing url", 400)
 			return
 		}
+		if cooldown := s.State.PreviewMediaCooldownRemaining(name); cooldown > 0 {
+			setRetryAfter(w, cooldown)
+			s.writeError(w, r, "Preview temporarily rate-limited", 503)
+			return
+		}
 		if isM3U8Target(target) {
 			if !stream.Allowed(target) {
 				s.writeError(w, r, "Playlist unavailable", 502)
@@ -232,6 +293,7 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 			text, err := fetcher.FetchPlaylist(r.Context(), target, username, idx)
 			if err != nil {
 				s.State.Log("error", "Variant playlist fetch failed for "+name+": "+s.scrubText(fmt.Sprintf("%T: %s", err, err.Error())))
+				s.notePreviewFailure(name, err)
 				s.writeError(w, r, "Playlist unavailable", 502)
 				return
 			}
@@ -249,6 +311,7 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 		}
 		err := fetcher.PipeAsset(r.Context(), target, writeChunk, func() bool { return gone.Load() })
 		if err != nil && !gone.Load() {
+			s.notePreviewFailure(name, err)
 			s.State.Log("error", "HLS asset stream failed: "+s.scrubText(err.Error()))
 		}
 	default:

@@ -27,6 +27,9 @@ const state = {
   heroToken: 0,
   heroNeedsResume: false,
   heroStreamFailed: false,
+  heroRetries: 0,
+  heroRetryTimer: 0,
+  heroStableTimer: 0,
   modalReturnFocus: null,
   quality: 0,
   player: null,
@@ -105,6 +108,10 @@ const state = {
   seekQueue: Promise.resolve(),
   heroController: null,
   tileControllers: {},
+  // Per-tile retry / stable-playback timers, keyed by lowercased username.
+  // Cleared on teardown, pause, view change, logout/navigation and app hide.
+  tileRetryTimers: {},
+  tileStableTimers: {},
   toastHistory: [],
   cookieToken: 0,
   cookieProfiles: [],
@@ -211,6 +218,7 @@ async function api(path, opts = {}) {
   try { data = await res.json(); } catch (_) {}
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
     err.data = data; // structured errors (e.g. recordings_active)
     throw err;
   }
@@ -1147,11 +1155,30 @@ function studioVisible() {
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden || state.page !== "studio") return;
+  if (document.hidden) {
+    // Long sessions / app sleep: stop every Multiview decoder rather than
+    // keeping 16–36 background streams open, and cancel scheduled hero/grid
+    // retries so a hidden window never generates reconnect traffic. The hero
+    // player itself stays attached so its audio is not cut off unexpectedly.
+    clearHeroTimers();
+    destroyGridPlayers();
+    $$("#strip .tile.video video").forEach((v) => {
+      try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) {}
+    });
+    gridSignature = "";
+    return;
+  }
+  if (state.page !== "studio") return;
   if (state.view === "grid") {
     gridSignature = "";
     renderStrip();
   } else {
+    // Hidden retries were cancelled; clear any lingering spinner if the hero
+    // account went offline or was removed while the window was asleep.
+    if (state.hero && !currentHero()?.live) {
+      destroyPlayer();
+      state.heroNeedsResume = true;
+    }
     renderHero();
     renderStrip();
     if (state.hero && (state.heroNeedsResume || (!heroStreamActive() && currentHero()?.live))) {
@@ -1161,7 +1188,13 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ------------------------------------------------------------------ player */
+function clearHeroTimers() {
+  if (state.heroRetryTimer) { clearTimeout(state.heroRetryTimer); state.heroRetryTimer = 0; }
+  if (state.heroStableTimer) { clearTimeout(state.heroStableTimer); state.heroStableTimer = 0; }
+}
+
 function destroyPlayer() {
+  clearHeroTimers();
   state.heroToken++;  // invalidate any preview request still in flight
   if (state.heroController) {
     try { state.heroController.abort(); } catch (_) {}
@@ -1173,7 +1206,8 @@ function destroyPlayer() {
   state.hls = null;
   const v = $("#hero");
   try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) {}
-  $("#heroStage").classList.remove("playing", "portrait", "connecting");
+  $("#heroStage").classList.remove("playing", "portrait", "connecting", "retry-pending");
+  $("#heroHint").removeAttribute("title");
   $("#heroSpinner").classList.remove("on");
 }
 
@@ -1182,8 +1216,74 @@ function destroyPlayer() {
 // tuning in one place avoids drifting behaviour between the two views.
 // Grid tiles can opt into tighter HLS buffers: up to 36 concurrent decoders
 // would otherwise multiply the hero's buffer budget into hundreds of MB.
-const PREVIEW_RETRY_MAX = 6;
-const previewRetryDelay = (retries) => Math.min(8000, 400 * Math.pow(1.6, retries));
+// Long-session preview recovery. There is no give-up cap while the account is
+// live and the Studio is visible: exponential backoff with full jitter plus a
+// deterministic per-account phase spreads up to 36 tiles across the retry
+// window so a CDN/network hiccup cannot trigger a synchronized stampede.
+const PREVIEW_RETRY_BASE_MS = 800;
+const PREVIEW_RETRY_MAX_MS = 28000;
+const PREVIEW_STABLE_MS = 30000; // uninterrupted playback resets the backoff
+
+function accountHash(name, salt = 0) {
+  const key = `${userKey(name)}:${salt}`;
+  let h = 2166136261;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+// Deterministic phase + jitter: ~0.4–1.3s on the first retry, growing 1.55x
+// per failure and capped at 28s (or 30s SSE). The phase depends on the account
+// name, not on attempt order, so distinct tiles never fire in lockstep.
+function previewRetryDelay(retries, name = "", salt = 0) {
+  const exp = Math.min(PREVIEW_RETRY_MAX_MS, PREVIEW_RETRY_BASE_MS * Math.pow(1.55, Math.min(retries, 12)));
+  const phase = 0.75 + 0.5 * accountHash(name, salt);
+  const jitter = 0.7 + 0.6 * accountHash(name, salt * 31 + retries + 17);
+  return Math.round(Math.min(PREVIEW_RETRY_MAX_MS, exp * phase * jitter));
+}
+
+function isThrottleError(e) {
+  if (e?.status === 429 || e?.response?.code === 429) return true;
+  return /(rate.?limit|too many|throttl|429)/i.test(
+    String(e?.message || e?.details || e?.data?.error || "")
+  );
+}
+
+// A shared retry scheduler for hero + tiles: keeps the "reconnecting" state
+// visible and guarantees at most one pending retry per player.
+function scheduleHeroRetry(gen, retries, hint) {
+  clearHeroTimers();
+  if (gen !== state.heroToken) return;
+  const acc = currentHero();
+  if (!acc || !acc.live || !studioVisible() || state.view !== "hero") {
+    $("#heroSpinner").classList.remove("on");
+    $("#heroStage").classList.remove("connecting", "retry-pending");
+    $("#heroHint").removeAttribute("title");
+    return;
+  }
+  state.heroStreamFailed = false;  // stay in reconnecting, never "NO SIGNAL"
+  if (hint) $("#heroHint").textContent = hint;
+  $("#heroHint").title = "Click the preview to retry now";
+  $("#heroStage").classList.add("connecting", "retry-pending");
+  $("#heroSpinner").classList.add("on");
+  renderHero();
+  const delay = previewRetryDelay(retries, acc.username, 1);
+  state.heroRetryTimer = setTimeout(() => {
+    state.heroRetryTimer = 0;
+    if (gen !== state.heroToken || !studioVisible() || state.view !== "hero") return;
+    const latest = currentHero();
+    if (!latest || !latest.live) {
+      $("#heroSpinner").classList.remove("on");
+      $("#heroStage").classList.remove("connecting", "retry-pending");
+      $("#heroHint").removeAttribute("title");
+      return;
+    }
+    destroyPlayer();
+    playHero(latest, state.quality, true, retries + 1);
+  }, delay);
+}
 
 function flvPreviewConfig() {
   return {
@@ -1225,7 +1325,7 @@ function hlsPreviewConfig({ compact = false } = {}) {
   return cfg;
 }
 
-function startFlv(url, retries = 0) {
+function startFlv(url, gen) {
   const v = $("#hero");
   v.muted = !state.audioEnabled;
   v.volume = state.audioVolume;
@@ -1239,28 +1339,15 @@ function startFlv(url, retries = 0) {
   const p = player.play();
   if (p && p.catch) p.catch(() => {});
   player.on(mpegts.Events.ERROR, (type, detail) => {
-    if (type !== mpegts.ErrorTypes.NETWORK_ERROR || state.player !== player) return;
-    $("#heroHint").textContent = "Stream error · reconnecting…";
-    setTimeout(() => {
-      if (state.player !== player || !studioVisible() || state.view !== "hero") return;
-      destroyPlayer();  // detach the old loader before creating a new one
-      const acc = currentHero();
-      if (!acc || !acc.live || retries >= PREVIEW_RETRY_MAX) {
-        $("#heroSpinner").classList.remove("on");
-        $("#heroStage").classList.remove("connecting");
-        state.heroStreamFailed = true;
-        $("#heroHint").textContent = "No playable stream. Check again";
-        renderHero();
-        return;
-      }
-      // Re-fetch /api/preview instead of replaying the same CDN URL: a stream
-      // that ended needs fresh URLs, and the old loader is already gone.
-      playHero(acc, state.quality, true, retries + 1);
-    }, previewRetryDelay(retries));
+    if (type !== mpegts.ErrorTypes.NETWORK_ERROR || state.player !== player || gen !== state.heroToken) return;
+    // Re-fetch /api/preview on the next attempt instead of replaying the same
+    // CDN URL: a stream that ended needs fresh URLs, and the old loader is
+    // destroyed by playHero() before the new one is created.
+    scheduleHeroRetry(gen, state.heroRetries, "Stream error · reconnecting…");
   });
 }
 
-function startHls(url, retries = 0) {
+function startHls(url, gen) {
   const v = $("#hero");
   v.muted = !state.audioEnabled;
   v.volume = state.audioVolume;
@@ -1274,22 +1361,9 @@ function startHls(url, retries = 0) {
       if (p && p.catch) p.catch(() => {});
     });
     hls.on(Hls.Events.ERROR, (_e, data) => {
-      if (!data.fatal || state.hls !== hls) return;
-      $("#heroHint").textContent = "HLS error · retrying…";
-      setTimeout(() => {
-        if (state.hls !== hls || !studioVisible() || state.view !== "hero") return;
-        destroyPlayer();  // detach the old loader before creating a new one
-        const acc = currentHero();
-        if (!acc || !acc.live || retries >= PREVIEW_RETRY_MAX) {
-          $("#heroSpinner").classList.remove("on");
-          $("#heroStage").classList.remove("connecting");
-          state.heroStreamFailed = true;
-          $("#heroHint").textContent = "No playable stream. Check again";
-          renderHero();
-          return;
-        }
-        playHero(acc, state.quality, true, retries + 1);
-      }, previewRetryDelay(retries));
+      if (!data.fatal || state.hls !== hls || gen !== state.heroToken) return;
+      scheduleHeroRetry(gen, state.heroRetries,
+        isThrottleError(data) ? "Rate limited · retrying…" : "HLS error · retrying…");
     });
   } else {
     v.src = url;
@@ -1310,6 +1384,7 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
   if (!force && state.hero && state.hero.username === acc.username && heroStreamActive()) return;
   state.hero = acc;
   state.quality = quality;
+  state.heroRetries = retries;
   destroyPlayer();  // bumps heroToken, invalidating earlier requests
   const gen = state.heroToken;
   // An explicit abort also kills the in-flight fetch; the token alone cannot
@@ -1331,24 +1406,18 @@ async function playHero(acc, quality = 0, force = false, retries = 0) {
     if (!res || typeof res.mode !== "string" || typeof res.url !== "string" || !res.url) {
       throw new Error("Invalid preview response");
     }
-    if (res.mode === "flv") startFlv(res.url, retries);
-    else if (res.mode === "hls") startHls(res.url, retries);
+    if (res.mode === "flv") startFlv(res.url, gen);
+    else if (res.mode === "hls") startHls(res.url, gen);
     else throw new Error("Unsupported preview mode");
     $("#heroHint").textContent = `${res.quality || "Auto"} · ${res.mode.toUpperCase()} · ${state.audioEnabled ? "audio on" : "muted"}`;
     if (res.qualities) renderQualities(res.qualities, quality);
   } catch (e) {
     if (e?.name === "AbortError" || gen !== state.heroToken || state.heroController !== controller) return;
     // A synchronous failure after startFlv/startHls may have created a partial
-    // stream; always tear it down before presenting no playable stream.
-    if (gen === state.heroToken && state.heroController === controller) {
-      destroyPlayer();
-    }
-    $("#heroSpinner").classList.remove("on");
-    $("#heroStage").classList.remove("connecting");
-    state.heroStreamFailed = true;
-    $("#heroHint").textContent = "No playable stream. Check again";
-    renderHero();
-    toast(`Preview: ${e?.message || "playback failed"}`, "warn");
+    // stream; tear it down before scheduling the next backoff attempt.
+    destroyPlayer();
+    scheduleHeroRetry(state.heroToken, state.heroRetries,
+      isThrottleError(e) ? "Rate limited · retrying…" : "Preview unavailable · retrying…");
   } finally {
     if (state.heroController === controller) state.heroController = null;
   }
@@ -1384,12 +1453,26 @@ function fitHeroStage() {
 $("#hero").addEventListener("loadedmetadata", () => fitHeroStage());
 $("#hero").addEventListener("playing", () => {
   state.heroStreamFailed = false;
+  clearHeroTimers();
+  // A sustained healthy stream earns a fresh backoff budget on the next blip.
+  const gen = state.heroToken;
+  state.heroStableTimer = setTimeout(() => {
+    if (gen === state.heroToken) state.heroRetries = 0;
+  }, PREVIEW_STABLE_MS);
   $("#heroPill").textContent = "LIVE";
   $("#heroPill").classList.add("on");
   $("#heroStage").classList.add("playing");
-  $("#heroStage").classList.remove("connecting");
+  $("#heroStage").classList.remove("connecting", "retry-pending");
+  $("#heroHint").removeAttribute("title");
   $("#heroSpinner").classList.remove("on");
   fitHeroStage();
+});
+// Clicking the reconnecting hero forces an immediate attempt instead of
+// waiting out the remaining backoff.
+$("#heroStage").addEventListener("click", () => {
+  if (!state.heroRetryTimer) return;
+  const acc = currentHero();
+  if (acc && acc.live) playHero(acc, state.quality, true, 0);
 });
 $("#hero").addEventListener("waiting", () => $("#heroSpinner").classList.add("on"));
 $("#hero").addEventListener("error", () => $("#heroSpinner").classList.remove("on"));
@@ -1575,16 +1658,30 @@ function setView(view, opts = {}) {
   }
 }
 
+function clearTileTimers(username) {
+  const key = userKey(username);
+  if (state.tileRetryTimers[key]) {
+    clearTimeout(state.tileRetryTimers[key]);
+    delete state.tileRetryTimers[key];
+  }
+  if (state.tileStableTimers[key]) {
+    clearTimeout(state.tileStableTimers[key]);
+    delete state.tileStableTimers[key];
+  }
+}
+
 function destroyGridPlayers() {
   Object.values(state.gridPlayers || {}).forEach((p) => {
     try { p.pause(); p.unload(); p.detachMediaElement(); p.destroy(); } catch (_) {}
   });
   state.gridPlayers = {};
-  // Cancel preview fetches that were still in flight for tiles being torn down.
+  // Cancel preview fetches and scheduled retries for tiles being torn down.
   Object.values(state.tileControllers || {}).forEach((c) => {
     try { c.abort(); } catch (_) {}
   });
   state.tileControllers = {};
+  Object.keys(state.tileRetryTimers || {}).forEach(clearTileTimers);
+  Object.keys(state.tileStableTimers || {}).forEach(clearTileTimers);
 }
 
 // The number of Multiview tiles allowed to *autoplay* at once. Every player
@@ -1908,7 +2005,14 @@ function computeGridSlots(live, cap, playing, paused) {
 
 async function pauseGridTile(acc) {
   // Tear the tile's decoder down for real (data acquisition and memory stop),
-  // then free the slot so the next render draws it as a paused placeholder.
+  // cancel any pending retry/fetch, then free the slot so the next render
+  // draws it as a paused placeholder.
+  clearTileTimers(acc.username);
+  const controller = state.tileControllers[acc.username];
+  if (controller) {
+    try { controller.abort(); } catch (_) {}
+    delete state.tileControllers[acc.username];
+  }
   const entry = state.gridPlayers[acc.username];
   if (entry) {
     try { entry.pause(); entry.destroy(); } catch (_) {}
@@ -2085,7 +2189,7 @@ function renderGrid(live) {
     strip.appendChild(el);
 
     el.querySelectorAll("[data-expand]").forEach((n) =>
-      n.addEventListener("click", () => expandTile(acc))
+      n.addEventListener("click", (e) => { e.stopPropagation(); expandTile(acc); })
     );
     el.querySelector("[data-rec]").addEventListener("click", (e) => {
       e.stopPropagation();
@@ -2096,7 +2200,13 @@ function renderGrid(live) {
       pauseGridTile(acc);
     });
     // Only live members reach this branch; placeholders have no video element.
-    startTilePlayer(acc, el.querySelector("video"), el);
+    const video = el.querySelector("video");
+    el.addEventListener("click", () => {
+      if (el.classList.contains("is-reconnecting") || el.classList.contains("is-error")) {
+        forceRetryGridTile(acc, video, el);
+      }
+    });
+    startTilePlayer(acc, video, el);
   });
   applyGridLayout();
   requestAnimationFrame(applyGridLayout);
@@ -2134,17 +2244,100 @@ function updateGridMeta(live) {
   });
 }
 
+// User-click retry on a reconnecting/error tile: cancel the backoff timer,
+// drop the failed loader and attempt immediately with a fresh backoff budget.
+function forceRetryGridTile(acc, video, tile) {
+  if (!studioVisible() || state.view !== "grid") return;
+  const key = userKey(acc.username);
+  clearTileTimers(key);
+  const c = state.tileControllers[acc.username];
+  if (c) { try { c.abort(); } catch (_) {} delete state.tileControllers[acc.username]; }
+  const entry = state.gridPlayers[acc.username];
+  if (entry) {
+    try { entry.pause(); entry.unload(); entry.detachMediaElement(); entry.destroy(); } catch (_) {}
+    delete state.gridPlayers[acc.username];
+  }
+  try { video.pause(); video.removeAttribute("src"); video.load(); } catch (_) {}
+  tileStatus(tile, "reconnecting…");
+  startTilePlayer(acc, video, tile, 0);
+}
+
 async function startTilePlayer(acc, video, tile, retries = 0) {
   if (!studioVisible()) return;
+  const key = userKey(acc.username);
   const gen = gridSignature;
+  // At most one pending retry (and one preview fetch) per tile at any time.
+  clearTileTimers(key);
   const controller = new AbortController();
   state.tileControllers[acc.username] = controller;
-  const current = () => state.tileControllers[acc.username] === controller;
+  const current = () => state.tileControllers[acc.username] === controller && gen === gridSignature;
+  const live = () => {
+    const a = findAccount(acc.username);
+    return !!(a && a.live);
+  };
+
+  // Retry listener set is replaced on each attempt so long sessions don't
+  // accumulate video listeners on the same <video> element.
+  if (video.__previewHandlers) {
+    video.__previewHandlers.forEach(([ev, fn]) => video.removeEventListener(ev, fn));
+  }
+  const handlers = [];
+  const on = (ev, fn) => { video.addEventListener(ev, fn); handlers.push([ev, fn]); };
+  video.__previewHandlers = handlers;
+
+  // Called on fetch failure, FLV network error or fatal HLS error. Keeps the
+  // tile in "reconnecting…" indefinitely while the account is live and the
+  // Studio is visible; gives up only when offline/hidden/paused/destroyed.
+  const scheduleRetry = (throttled, hint) => {
+    const previous = state.tileRetryTimers[key];
+    if (previous) { clearTimeout(previous); delete state.tileRetryTimers[key]; }
+    if (state.tileStableTimers[key]) { clearTimeout(state.tileStableTimers[key]); delete state.tileStableTimers[key]; }
+    if (!current() || !tile.isConnected || !studioVisible() || !live()) {
+      tile.classList.remove("is-reconnecting", "is-error");
+      const badge = tile.querySelector(".tile-badge");
+      if (badge) { badge.classList.remove("rec"); badge.innerHTML = "<i></i>LIVE"; }
+      return;
+    }
+    tileStatus(tile, hint || "reconnecting…");
+    const n = throttled ? retries + 2 : retries;
+    const delay = previewRetryDelay(n, acc.username, 2);
+    state.tileRetryTimers[key] = setTimeout(() => {
+      delete state.tileRetryTimers[key];
+      if (!current() || !tile.isConnected || !studioVisible() || !live()) return;
+      const entry = state.gridPlayers[acc.username];
+      if (entry) {
+        try { entry.pause(); entry.unload(); entry.detachMediaElement(); entry.destroy(); } catch (_) {}
+        delete state.gridPlayers[acc.username];
+      }
+      startTilePlayer(acc, video, tile, retries + 1);
+    }, delay);
+  };
+
+  on("loadedmetadata", () => {
+    if (video.videoWidth && video.videoHeight) {
+      tile.classList.toggle("portrait", video.videoHeight > video.videoWidth * 1.05);
+    }
+  });
+  on("playing", () => {
+    if (!current()) return;
+    if (state.tileStableTimers[key]) clearTimeout(state.tileStableTimers[key]);
+    const stableGen = state.tileControllers[acc.username];
+    // A sustained healthy stream restores the fast-retry budget.
+    state.tileStableTimers[key] = setTimeout(() => {
+      if (state.tileControllers[acc.username] === stableGen) retries = 0;
+    }, PREVIEW_STABLE_MS);
+    const fb = tile.querySelector(".tile-fallback");
+    if (fb) fb.style.display = "none";
+    tile.classList.remove("is-reconnecting", "is-error");
+    const badge = tile.querySelector(".tile-badge");
+    if (badge) { badge.classList.remove("rec"); badge.innerHTML = "<i></i>LIVE"; }
+  });
+
   try {
     const res = await api(`/api/preview/${encodeURIComponent(acc.username)}?q=0`,
       { signal: controller.signal });
     // The strip may have been rebuilt while the preview request was in flight.
-    if (gen !== gridSignature || !tile.isConnected || !current()) return;
+    if (!current() || !tile.isConnected) return;
     if (res.error) throw new Error(res.error);
     if (res.mode === "hls") {
       if (window.Hls && Hls.isSupported()) {
@@ -2156,19 +2349,16 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
         state.gridPlayers[acc.username] = entry;
         hls.on(Hls.Events.ERROR, (_e, data) => {
           if (!data.fatal || state.gridPlayers[acc.username] !== entry || !tile.isConnected || !current()) return;
-          tileStatus(tile, "reconnecting…");
-          setTimeout(() => {
-            if (state.gridPlayers[acc.username] !== entry || !tile.isConnected || !current()) return;
-            try { hls.destroy(); } catch (_) {}
-            delete state.gridPlayers[acc.username];
-            if (retries >= 5) { tileStatus(tile, "no signal", true); return; }
-            startTilePlayer(acc, video, tile, retries + 1);
-          }, previewRetryDelay(retries));
+          scheduleRetry(isThrottleError(data));
         });
       } else {
         video.src = res.url;
         video.play().catch(() => {});
         state.gridPlayers[acc.username] = { destroy: () => {}, pause: () => video.pause(), unload: () => {}, detachMediaElement: () => {} };
+        on("error", () => {
+          if (!current()) return;
+          scheduleRetry(false);
+        });
       }
     } else {
       const player = mpegts.createPlayer(
@@ -2179,42 +2369,20 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
       player.load();
       player.play()?.catch?.(() => {});
       state.gridPlayers[acc.username] = player;
-      // The proxy reconnects upstream itself, but a dead CDN URL or a client
-      // that gave up still needs a fresh preview URL rather than a frozen tile.
+      // The proxy reconnects upstream itself, but a dead CDN URL or a throttled
+      // client still needs a fresh preview URL rather than a frozen tile.
       player.on(mpegts.Events.ERROR, (type) => {
         if (type !== mpegts.ErrorTypes.NETWORK_ERROR) return;
         if (state.gridPlayers[acc.username] !== player || !tile.isConnected || !current()) return;
-        tileStatus(tile, "reconnecting…");
-        setTimeout(() => {
-          if (state.gridPlayers[acc.username] !== player || !tile.isConnected || !current()) return;
-          try { player.pause(); player.unload(); player.detachMediaElement(); player.destroy(); } catch (_) {}
-          delete state.gridPlayers[acc.username];
-          if (retries >= 5) {
-            tileStatus(tile, "no signal", true);
-            return;
-          }
-          startTilePlayer(acc, video, tile, retries + 1);
-        }, previewRetryDelay(retries));
+        scheduleRetry(false);
       });
     }
-    video.addEventListener("loadedmetadata", () => {
-      if (video.videoWidth && video.videoHeight) {
-        tile.classList.toggle("portrait", video.videoHeight > video.videoWidth * 1.05);
-      }
-    });
-    video.addEventListener("playing", () => {
-      const fb = tile.querySelector(".tile-fallback");
-      if (fb) fb.style.display = "none";
-      tile.classList.remove("is-reconnecting", "is-error");
-      const badge = tile.querySelector(".tile-badge");
-      if (badge) { badge.classList.remove("rec"); badge.innerHTML = "<i></i>LIVE"; }
-    });
   } catch (e) {
-    if (e?.name === "AbortError" || gen !== gridSignature || !tile.isConnected || !current()) return;
-    tileStatus(tile, "no signal", true);
-    // Keep the controller alive on success: the error handlers below use it to
-    // ignore events from a player that has since been superseded.
-    if (current()) delete state.tileControllers[acc.username];
+    if (e?.name === "AbortError" || !current() || !tile.isConnected) return;
+    // Keep the controller alive so scheduleRetry's current() guard accepts
+    // this attempt; the next startTilePlayer (or teardown) replaces it.
+    if (!live() || !studioVisible()) return;
+    scheduleRetry(isThrottleError(e), isThrottleError(e) ? "rate limited…" : "reconnecting…");
   }
 }
 
@@ -5448,33 +5616,105 @@ function renderAll() {
 }
 
 /* -------------------------------------------------------------------- SSE */
+const SSE_RETRY_BASE_MS = 1000;
+const SSE_RETRY_MAX_MS = 30000;
 let es = null;
 let sseReconnectTimer = 0;
-function connectSSE() {
+let sseFailures = 0;
+let sseConnectedOnce = false;
+let sseGeneration = 0;
+let sseResyncToken = 0;
+
+function sseRetryDelay(n) {
+  const exp = Math.min(SSE_RETRY_MAX_MS, SSE_RETRY_BASE_MS * Math.pow(1.7, Math.min(n, 10)));
+  // Fast initial reconnect (~0.65–1s), then bounded full-ish jitter up to 30s.
+  return Math.round(exp * (0.65 + 0.35 * Math.random()));
+}
+
+function setConnStatus(text, off) {
+  const conn = $("#conn");
+  if (conn) {
+    conn.classList.toggle("off", off);
+    conn.title = text;
+    conn.setAttribute("aria-label", text);
+  }
+  const label = $("#connLabel");
+  if (label) label.textContent = text;
+}
+
+// SSE is fire-and-forget: after a sleep, network blip or server restart, pull
+// authoritative state so live/recording flags and settings cannot stay stale.
+async function resyncState() {
+  const token = ++sseResyncToken;
+  const [accounts, settings] = await Promise.all([
+    api("/api/accounts").catch(() => null),
+    api("/api/settings").catch(() => null),
+  ]);
+  if (token !== sseResyncToken) return;
+  if (accounts?.accounts) {
+    handleEvent({ type: "accounts", accounts: accounts.accounts });
+    // Rebuild the job map from account fields so a recording that ended or
+    // started while disconnected is reflected in active sessions.
+    const jobs = {};
+    state.accounts.forEach((a) => {
+      const status = a.job_status || (a.recording ? "recording" : "idle");
+      if (status !== "idle") {
+        jobs[userKey(a.username)] = {
+          status, elapsed: a.elapsed, bytes_written: a.bytes,
+        };
+      }
+    });
+    state.jobs = jobs;
+    renderSessions();
+    syncUpdateRecordingWarning();
+  }
+  if (settings?.settings) {
+    state.settings = settings.settings;
+    // Never clobber a form the user is actively editing.
+    if (!($("#settingsDirty")?.textContent) || state.page !== "settings") fillSettings();
+    renderTopbarContext();
+  }
+  loadRecordings();
+  // If the hero was pruned while the connection was down, bring it back on
+  // the visible hero view; an active retry loop keeps its own schedule.
+  if (studioVisible() && state.view === "hero" && state.heroNeedsResume) resumeHero();
+}
+
+function connectSSE(initial = true) {
   clearTimeout(sseReconnectTimer);
   sseReconnectTimer = 0;
-  if (es) try { es.close(); } catch (_) {}
-  es = new EventSource("/api/events");
-  es.onopen = () => {
-    const conn = $("#conn");
-    conn.classList.remove("off");
-    conn.title = "Connected";
-    conn.setAttribute("aria-label", "Connected");
-    const label = $("#connLabel");
-    if (label) label.textContent = "Connected";
-  };
-  es.onerror = () => {
-    const conn = $("#conn");
-    conn.classList.add("off");
-    conn.title = "Reconnecting…";
-    conn.setAttribute("aria-label", "Reconnecting…");
-    const label = $("#connLabel");
-    if (label) label.textContent = "Reconnecting…";
+  const gen = ++sseGeneration;
+  if (es) {
+    // Detach handlers before closing so a late error cannot schedule another
+    // reconnect while a new EventSource is already active.
+    es.onopen = es.onerror = es.onmessage = null;
     try { es.close(); } catch (_) {}
-    clearTimeout(sseReconnectTimer);
-    sseReconnectTimer = setTimeout(connectSSE, 2500);
+    es = null;
+  }
+  const source = new EventSource("/api/events");
+  es = source;
+  source.onopen = () => {
+    if (gen !== sseGeneration || es !== source) return;
+    const wasReconnect = !initial && sseConnectedOnce && sseFailures > 0;
+    sseFailures = 0;
+    sseConnectedOnce = true;
+    setConnStatus("Connected", false);
+    if (wasReconnect) resyncState();
   };
-  es.onmessage = (ev) => {
+  source.onerror = () => {
+    if (gen !== sseGeneration || es !== source) return;
+    setConnStatus("Reconnecting…", true);
+    source.onopen = source.onerror = source.onmessage = null;
+    try { source.close(); } catch (_) {}
+    es = null;
+    sseFailures += 1;
+    const delay = sseRetryDelay(sseFailures - 1);
+    sseReconnectTimer = setTimeout(() => {
+      sseReconnectTimer = 0;
+      if (gen === sseGeneration) connectSSE(false);
+    }, delay);
+  };
+  source.onmessage = (ev) => {
     let msg;
     try { msg = JSON.parse(ev.data); } catch (_) { return; }
     handleEvent(msg);
@@ -5527,7 +5767,7 @@ function handleEvent(msg) {
       updateNavBadges();
       renderStudioLive();
       if (state.hero?.username === acc.username && acc.live && !heroStreamActive()
-          && state.view === "hero" && state.page === "studio") playHero(acc, 0);
+          && !state.heroRetryTimer && studioVisible() && state.view === "hero") playHero(acc, 0);
       syncUpdateRecordingWarning();
       break;
     }

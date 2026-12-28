@@ -347,6 +347,10 @@ func (a *API) getRoomAndUserFromURL(ctx context.Context, liveURL string, depth i
 			return "", "", &InvalidRedirectError{Msg: MsgInvalidLiveURL}
 		}
 		target := resolveAgainst(liveURL, location)
+		if redirectIsGate(target) {
+			a.reportGate()
+			return "", "", &InvalidRedirectError{Msg: MsgInvalidLiveURL}
+		}
 		if !validTikTokURL(target) || depth >= 5 || strings.TrimSuffix(target, "/") == strings.TrimSuffix(liveURL, "/") {
 			return "", "", &InvalidRedirectError{Msg: MsgInvalidLiveURL}
 		}

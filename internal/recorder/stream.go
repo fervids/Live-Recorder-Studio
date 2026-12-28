@@ -17,7 +17,7 @@ import (
 
 // recordStream mirrors RecordingJob._record_stream.
 func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, output string) error {
-	liveURLs = usableFromStrings(liveURLs)
+	session := newCaptureSession(j, api, user, roomID, usableFromStrings(liveURLs))
 	minStreamBytes := int64(4096)
 	sessionStart := time.Now()
 	j.startTime = float64(sessionStart.UnixMilli()) / 1000
@@ -41,11 +41,12 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 	exhausted := true // for-else equivalent
 	fatalHandled := false
 
-	// Index-based, not range: roomStillLive may append freshly signed
-	// candidate URLs mid-session and those must be visited (Python parity;
-	// a Go range loop would never see them).
-	for idx0 := 0; idx0 < len(liveURLs); idx0++ {
-		liveURL := liveURLs[idx0]
+	// Index-based, not range: roomStillLive / refreshOnExhaustion may append
+	// freshly signed candidate URLs mid-session and those must be visited
+	// (Python parity; a Go range loop would never see them).
+	for idx0 := 0; idx0 < len(session.liveURLs); idx0++ {
+		liveURL := session.liveURLs[idx0]
+		session.noteAttempt(liveURL)
 		index := idx0 + 1
 		if j.isStopped() {
 			exhausted = false
@@ -68,6 +69,9 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		eofReconnects := 0
 		lastLiveCheck := candidateStart
 		endedLiveChecks := 0
+		session.lastStatus = 0
+		session.lastRetryAfter = ""
+		httpFailure := false // candidate ended on an HTTP status, not a clean EOF
 		var ioErr error
 		var streamErr error
 
@@ -97,30 +101,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		}
 
 		roomStillLive := func(appendFresh bool) (alive bool, known bool) {
-			aliveRes, _, streams, err := api.ResolveStream(context.Background(), roomID, user)
-			if err != nil {
-				return false, false
-			}
-			if appendFresh && aliveRes && len(streams) > 0 {
-				fresh := usableFromStreams(streams)
-				tried := map[string]bool{}
-				for _, u := range liveURLs[:index] {
-					tried[u] = true
-				}
-				filtered := []string{}
-				for _, u := range fresh {
-					if !tried[u] {
-						filtered = append(filtered, u)
-					}
-				}
-				if len(filtered) > 0 {
-					next := append([]string{}, liveURLs[:index]...)
-					next = append(next, filtered...)
-					liveURLs = next
-					j.setStats(func(s *Stats) { s.LiveURLTotal = len(liveURLs) })
-				}
-			}
-			return aliveRes, true
+			return session.checkLive(appendFresh)
 		}
 
 		markStalled := func() bool {
@@ -150,19 +131,33 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 
 		handleHTTPStatus := func(err error) bool {
 			status := httpStatusOf(err)
+			session.lastStatus = status
 			if status == 404 || status == 410 {
-				if sessionBytesWritten < minStreamBytes && index < len(liveURLs) {
+				session.noteFailure(time.Now())
+				httpFailure = true
+				if sessionBytesWritten < minStreamBytes && index < len(session.liveURLs) {
 					j.emit("log", fmt.Sprintf("Stream returned HTTP %d — trying next stream…", status))
 					rotateToNext = true
 					stopThis = true
 					return true
 				}
-				streamDead = true
+				// A 404/410 can also mean an expired signed CDN URL while
+				// the creator is still live. When no candidate is queued,
+				// refreshOnExhaustion verifies room state before ending.
+				j.emit("log", fmt.Sprintf("Stream returned HTTP %d — trying next stream…", status))
+				rotateToNext = true
 				stopThis = true
-				j.emit("log", fmt.Sprintf("Live stream ended (HTTP %d) — saving the recording…", status))
 				return true
 			}
-			if status == 403 || status == 429 || (status >= 500 && status <= 599) {
+			// 401/403 (expired token / WAF), 429 and 5xx are transient for a
+			// live creator: rotate now if another candidate is queued, else
+			// fall through to jittered backoff + URL refresh.
+			if isThrottleStatus(status) {
+				session.noteFailure(time.Now())
+				httpFailure = true
+				if (status == 401 || status == 403) && api != nil {
+					api.RefreshSessions()
+				}
 				j.emit("log", fmt.Sprintf("Stream returned HTTP %d — trying next stream…", status))
 				rotateToNext = true
 				stopThis = true
@@ -172,6 +167,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		}
 
 		handleNetworkError := func(err error) {
+			session.noteFailure(time.Now())
 			networkRetries++
 			label := "Network hiccup"
 			if isSSLError(err) {
@@ -181,6 +177,13 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			j.emit("debug", fmt.Sprintf("%T: %s", err, truncateStr(err.Error(), 160)))
 			if networkRetries >= maxNetworkRetries {
 				j.emit("log", fmt.Sprintf("%s %d times — trying next stream…", label, networkRetries))
+				retryCapHit = true
+				stopThis = true
+				return
+			}
+			if exceeded, reason := session.budget.exceeded(time.Now()); exceeded {
+				j.emit("log", fmt.Sprintf("%s — %s; saving the recording…", label, reason))
+				j.setStats(func(s *Stats) { s.Status = "stopped"; s.Message = "Stopped: " + reason })
 				retryCapHit = true
 				stopThis = true
 				return
@@ -257,6 +260,11 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					} else if len(chunk) > 0 {
 						stallReconnects = 0
 						eofReconnects = 0
+						if session.budget.noteBytes(time.Now(), int64(len(chunk)), minStreamBytes) {
+							session.lastStatus = 0
+							session.lastRetryAfter = ""
+							j.emit("log", "Stream healthy — reconnect budget reset.")
+						}
 						// Chunks flowing proves only that the CDN is
 						// sending, not that the creator is still live
 						// (ended rooms can keep delivering a slate at
@@ -317,7 +325,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						stopThis = true
 						break
 					}
-					dctx, cancel := context.WithCancel(context.Background())
+					dctx, cancel := context.WithCancel(j.stopContext())
 					doneWatch := make(chan struct{})
 					var stallFired atomic.Bool
 					go func() {
@@ -520,14 +528,34 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			exhausted = false
 			break
 		}
-		if retryCapHit || rotateToNext {
-			continue
+		if retryCapHit || rotateToNext || httpFailure {
+			if index < len(session.liveURLs) {
+				continue
+			}
+			if cont, reason := session.refreshOnExhaustion(liveURL, streamErr); cont {
+				continue
+			} else if strings.HasPrefix(reason, "Live stream ended") {
+				streamDead = true
+				j.emit("log", reason)
+			}
+			exhausted = false
+			break
 		}
 		if cdnBytesWritten >= minStreamBytes {
 			exhausted = false
 			break
 		}
 		j.emit("log", fmt.Sprintf("Stream %d returned only %d bytes — trying next…", index, cdnBytesWritten))
+		session.noteFailure(time.Now())
+		if index < len(session.liveURLs) {
+			continue
+		}
+		if cont, reason := session.refreshOnExhaustion(liveURL, streamErr); cont {
+			continue
+		} else if strings.HasPrefix(reason, "Live stream ended") {
+			streamDead = true
+			j.emit("log", reason)
+		}
 	}
 
 	if exhausted {

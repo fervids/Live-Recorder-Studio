@@ -46,7 +46,9 @@ func (a *API) ProbeCookies(ctx context.Context) (string, error) {
 	}
 	a.client.ApplyCookies(req)
 	client := a.newBrowserClient(true) // follow redirects to see the final URL
+	started := time.Now()
 	resp, err := client.Do(req)
+	latency := time.Since(started).Seconds()
 	if err != nil {
 		if httpclient.IsTransientTransportError(err) {
 			a.RefreshSessions()
@@ -54,12 +56,15 @@ func (a *API) ProbeCookies(ctx context.Context) (string, error) {
 		return "unknown", err
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, resp.Body)
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, challengeInspectLimit))
 	finalURL := ""
 	if resp.Request != nil && resp.Request.URL != nil {
 		finalURL = strings.ToLower(resp.Request.URL.String())
 	}
-	if strings.Contains(finalURL, "/login") || strings.Contains(finalURL, "passport") {
+	gate := strings.Contains(finalURL, "/login") || strings.Contains(finalURL, "passport")
+	a.observeResponse(fingerprint.KindNav, resp.StatusCode, latency, resp.Header, body,
+		isChallengeResponse(resp.StatusCode, fingerprint.KindNav, body))
+	if gate {
 		return "expired", nil
 	}
 	switch resp.StatusCode {

@@ -1648,7 +1648,16 @@ body[data-theme="light"] .engine-bars i { background: var(--border); }
 @media (hover: none) { .tile.video .tile-actions { opacity: 1; } }
 .tile.video.is-reconnecting .tile-fallback,
 .tile.video.is-error .tile-fallback { color: #c9ced8; font-size: 12px; }
+.tile.video.is-reconnecting, .tile.video.is-error { cursor: pointer; }
+.tile.video.is-reconnecting .tile-badge i { animation: pulse 1.4s ease-in-out infinite; }
 .tile.video.is-error { border-color: rgba(235,87,87,.55); }
+/* Click the hero while a backoff retry is pending to force an attempt now. */
+.hero-stage.retry-pending { cursor: pointer; }
+.hero-stage.retry-pending + .hero-foot #heroHint {
+  cursor: pointer;
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+}
 .tile.video .tile-badge.rec { background: rgba(255,59,92,.92); color: #fff; }
 .tile.video .tile-badge.rec i { background: #fff; animation: pulse 1.4s infinite; }
 .tile.video.is-pending:hover, .tile.video.is-queued:hover {

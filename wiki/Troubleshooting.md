@@ -50,3 +50,5 @@ Before deciding either way, verify the file is the real release: compare the zip
 ## Rate limit warnings or no stream info
 
 Raise the poll interval, keep the rate-limit saver on, and lower concurrent checks. Try not to spam **Check all**, it has a 65 s cooldown on purpose. A persistent 403 is reported as a block instead of silently presenting a creator as "not live". A blocked live check is no longer reported as offline.
+
+TikTok throttling and captcha/WAF pages now trip one shared backoff across checks, recordings and previews, and `Retry-After` is honored. Previews refresh expired stream URLs on their own and keep reconnecting while the creator is live; a tile stuck on "reconnecting" or "rate limited" can be clicked to retry immediately. If throttling persists, pause previews/checks for a few minutes and raise the poll interval.

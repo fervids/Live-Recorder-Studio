@@ -7,22 +7,31 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
-// PreviewAccount returns the account's current streams for preview routing
-// (mirror of the acc["streams"] reads in server._preview/_stream/_hls).
-func (s *State) PreviewAccount(name string) (streams []tiktok.Stream, username string, cookieIdx *int64, found bool) {
+// PreviewAccountState returns the account's current streams and the timestamp
+// of its last live check (mirror of the acc["streams"] reads in
+// server._preview/_stream/_hls). The extra timestamp lets preview handlers
+// tell fresh cached URLs from stale ones without a second lock acquisition.
+func (s *State) PreviewAccountState(name string) (streams []tiktok.Stream, username string, cookieIdx *int64, lastChecked int64, found bool) {
 	key := strings.ToLower(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	acc, ok := s.accounts[key]
 	if !ok {
-		return nil, "", nil, false
+		return nil, "", nil, 0, false
 	}
 	streams = append([]tiktok.Stream(nil), acc.Streams...)
 	if acc.CookieProfile != nil {
 		v := *acc.CookieProfile
 		cookieIdx = &v
 	}
-	return streams, acc.Username, cookieIdx, true
+	return streams, acc.Username, cookieIdx, acc.LastChecked, true
+}
+
+// PreviewAccount returns the account's current streams for preview routing
+// (mirror of the acc["streams"] reads in server._preview/_stream/_hls).
+func (s *State) PreviewAccount(name string) (streams []tiktok.Stream, username string, cookieIdx *int64, found bool) {
+	streams, username, cookieIdx, _, found = s.PreviewAccountState(name)
+	return streams, username, cookieIdx, found
 }
 
 // StreamFetcherFor returns the cached media Fetcher for a cookie profile

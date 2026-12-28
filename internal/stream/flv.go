@@ -70,8 +70,11 @@ func (c *flvTagCounter) observe(out []byte) {
 //     reconnect is set, keeping the same normalizer;
 //   - TLS transport failures are retried with bounded exponential backoff
 //     even when reconnect is false, and invalidate the media sessions;
-//     consecutive empty attempts (no new FLV tag) are capped at
+//   - consecutive empty attempts (no new FLV tag) are capped at
 //     defaultMaxFailures so an offline account cannot loop forever;
+//   - 403/429/5xx and WAF/challenge 200 bodies use bounded retries with
+//     Retry-After and jittered backoff, then return an UpstreamError so
+//     the server can refresh the stream URL instead of hammering the CDN;
 //   - shouldStop is honoured between chunks, during backoff, and (via
 //     request cancellation) while a read is blocked;
 //   - a transport failure through a configured proxy is retried once
@@ -110,6 +113,9 @@ func (f *Fetcher) PipeFLV(ctx context.Context, url string, write func([]byte) er
 
 	failures := 0
 	tlsFailures := 0
+	statusAttempts := 0
+	statusRetries := 0
+	statusBudget := 0
 	var lastErr error
 	for {
 		if isStopped(ctx, shouldStop) {
@@ -117,14 +123,22 @@ func (f *Fetcher) PipeFLV(ctx context.Context, url string, write func([]byte) er
 		}
 		tagsBefore := counter.total
 		tlsError := false
+		statusErr := false
+		challenge := false
 
 		attemptCtx, cancel := context.WithCancel(ctx)
 		stopWatcher := startStopWatcher(ctx, cancel, shouldStop)
 		resp, _, err := f.safeGet(attemptCtx, url, false, f.requestHeaders(url))
 		if err == nil {
-			if serr := statusError(resp.StatusCode, url); serr != nil {
-				err = serr // mirror raise_for_status()
+			if resp.StatusCode >= 400 {
+				// Drain a small prefix for connection reuse; never stream an
+				// upstream error page into the live FLV pipe.
+				collectBodyForProbe(resp.Header, resp.Body)
+				err = upstreamErrorFor(resp.StatusCode, resp.Header, url, 0)
+				resp = nil
+				statusErr = true
 			} else {
+				probe := &challengeProbe{contentType: resp.Header.Get("Content-Type")}
 				buf := make([]byte, flvChunkSize)
 				var readErr error
 				stoppedMid := false
@@ -135,7 +149,12 @@ func (f *Fetcher) PipeFLV(ctx context.Context, url string, write func([]byte) er
 					}
 					n, rerr := resp.Body.Read(buf)
 					if n > 0 {
-						fixed := normalizer.Feed(buf[:n])
+						toEmit, isChallenge := probe.feed(buf[:n])
+						if isChallenge {
+							challenge = true
+							break
+						}
+						fixed := normalizer.Feed(toEmit)
 						notifySplices()
 						counter.observe(fixed)
 						if len(fixed) > 0 {
@@ -155,29 +174,42 @@ func (f *Fetcher) PipeFLV(ctx context.Context, url string, write func([]byte) er
 						break
 					}
 				}
-				if stoppedMid || isStopped(ctx, shouldStop) {
-					resp.Body.Close()
-					stopWatcher()
-					cancel()
-					return nil
-				}
-				if readErr != nil {
-					// A TLS alert mid-stream is an upstream blip, not a
-					// clean EOF: retry on the same normalizer below.
-					if isTLSError(readErr) {
-						tlsError = true
-					}
-					lastErr = readErr
-				}
-				tail := normalizer.Finish()
-				notifySplices()
-				counter.observe(tail)
-				if len(tail) > 0 {
-					if werr := emit(tail); werr != nil {
+				if challenge {
+					statusErr = true
+					ra, _ := parseRetryAfter(resp.Header, time.Now())
+					err = &UpstreamError{StatusCode: 200, RetryAfter: ra, Retryable: true}
+				} else {
+					if stoppedMid || isStopped(ctx, shouldStop) {
 						resp.Body.Close()
 						stopWatcher()
 						cancel()
-						return werr
+						return nil
+					}
+					if readErr != nil {
+						// A TLS alert mid-stream is an upstream blip, not a
+						// clean EOF: retry on the same normalizer below.
+						if isTLSError(readErr) {
+							tlsError = true
+						}
+						lastErr = readErr
+					}
+					tailBytes, isChallenge := probe.finish()
+					if isChallenge {
+						statusErr = true
+						ra, _ := parseRetryAfter(resp.Header, time.Now())
+						err = &UpstreamError{StatusCode: 200, RetryAfter: ra, Retryable: true}
+					} else {
+						tail := normalizer.Feed(tailBytes)
+						notifySplices()
+						counter.observe(tail)
+						if len(tail) > 0 {
+							if werr := emit(tail); werr != nil {
+								resp.Body.Close()
+								stopWatcher()
+								cancel()
+								return werr
+							}
+						}
 					}
 				}
 			}
@@ -188,6 +220,24 @@ func (f *Fetcher) PipeFLV(ctx context.Context, url string, write func([]byte) er
 		stopWatcher()
 		cancel()
 
+		var uerr *UpstreamError
+		if statusErr && errors.As(err, &uerr) {
+			if statusAttempts == 0 {
+				statusBudget = statusRetryBudget(uerr.StatusCode, uerr.RetryAfter)
+			}
+			statusAttempts++
+			uerr.Attempts = statusAttempts
+			lastErr = uerr
+			if statusRetries < statusBudget {
+				statusRetries++
+				delay := statusBackoff(uerr.StatusCode, uerr.RetryAfter, statusRetries)
+				if !waitForRetry(ctx, shouldStop, delay) {
+					return nil
+				}
+				continue
+			}
+			return uerr
+		}
 		if err != nil {
 			if isStopped(ctx, shouldStop) {
 				return nil
@@ -210,19 +260,23 @@ func (f *Fetcher) PipeFLV(ctx context.Context, url string, write func([]byte) er
 			if tlsFailures >= defaultMaxFailures {
 				return lastErr
 			}
-			delay = retryDelayFor(tlsFailures)
+			delay = jitterDelay(retryDelayFor(tlsFailures))
 		} else if progressed {
 			failures = 0
 			tlsFailures = 0
 			lastErr = nil
-			delay = flvRetryDelay
+			// A new streaming episode starts with a fresh status retry budget.
+			statusAttempts = 0
+			statusRetries = 0
+			statusBudget = 0
+			delay = jitterDelay(flvRetryDelay)
 		} else {
 			failures++
 			tlsFailures = 0
 			if failures >= defaultMaxFailures {
 				return lastErr
 			}
-			delay = cappedBackoff(flvRetryDelay, failures)
+			delay = jitterDelay(cappedBackoff(flvRetryDelay, failures))
 		}
 
 		// TLS blips are retried even without reconnect; ordinary clean

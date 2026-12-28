@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // pythonQuote mirrors urllib.parse.quote: unreserved bytes
@@ -115,14 +116,19 @@ func itoa(v int) string {
 // FetchPlaylist fetches one HLS playlist and rewrites every reference
 // through the proxy (mirror of fetch_playlist, stream.py:749-829).
 // TLS transport failures are retried a bounded number of times with
-// cancellable backoff; other failures (including HTTP status) return
-// immediately. The returned error is generic for repeated TLS failures -
-// raw TLS detail never reaches the browser - matching Python.
+// cancellable backoff. Collision statuses (403/429/5xx) and WAF/challenge
+// bodies get bounded, Retry-After-aware jittered retries and surface an
+// UpstreamError so the handler can refresh the stream URL. Other failures
+// return immediately. The returned error is generic for repeated TLS
+// failures - raw TLS detail never reaches the browser - matching Python.
 func (f *Fetcher) FetchPlaylist(ctx context.Context, url, username string, q int) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	failures := 0
+	statusAttempts := 0
+	statusRetries := 0
+	statusBudget := 0
 	for {
 		if isStopped(ctx, nil) {
 			return "", errCancelled
@@ -131,10 +137,14 @@ func (f *Fetcher) FetchPlaylist(ctx context.Context, url, username string, q int
 		stopWatcher := startStopWatcher(ctx, cancel, nil)
 		resp, finalURL, err := f.safeGet(attemptCtx, url, false, f.requestHeaders(url))
 		if err == nil {
-			if serr := statusError(resp.StatusCode, url); serr != nil {
-				err = serr
+			if resp.StatusCode >= 400 {
+				collectBodyForProbe(resp.Header, resp.Body)
+				err = upstreamErrorFor(resp.StatusCode, resp.Header, url, 0)
+				resp = nil
 			} else {
 				body, rerr := io.ReadAll(resp.Body)
+				ct := resp.Header.Get("Content-Type")
+				ra, _ := parseRetryAfter(resp.Header, time.Now())
 				resp.Body.Close()
 				stopWatcher()
 				cancel()
@@ -144,9 +154,13 @@ func (f *Fetcher) FetchPlaylist(ctx context.Context, url, username string, q int
 					}
 					return "", rerr
 				}
-				// Relative references resolve against the final
-				// retrieval URI after redirects (stream.py:802-804).
-				return rewritePlaylist(string(body), finalURL, username, q), nil
+				if isChallengeBody(ct, body) {
+					err = &UpstreamError{StatusCode: 200, RetryAfter: ra, Retryable: true}
+				} else {
+					// Relative references resolve against the final
+					// retrieval URI after redirects (stream.py:802-804).
+					return rewritePlaylist(string(body), finalURL, username, q), nil
+				}
 			}
 		}
 		if resp != nil {
@@ -157,6 +171,22 @@ func (f *Fetcher) FetchPlaylist(ctx context.Context, url, username string, q int
 		if isStopped(ctx, nil) {
 			return "", errCancelled
 		}
+		var uerr *UpstreamError
+		if errors.As(err, &uerr) {
+			if statusAttempts == 0 {
+				statusBudget = statusRetryBudget(uerr.StatusCode, uerr.RetryAfter)
+			}
+			statusAttempts++
+			uerr.Attempts = statusAttempts
+			if statusRetries < statusBudget {
+				statusRetries++
+				if !waitForRetry(ctx, nil, statusBackoff(uerr.StatusCode, uerr.RetryAfter, statusRetries)) {
+					return "", errCancelled
+				}
+				continue
+			}
+			return "", uerr
+		}
 		if !isTLSError(err) {
 			return "", err
 		}
@@ -165,7 +195,7 @@ func (f *Fetcher) FetchPlaylist(ctx context.Context, url, username string, q int
 		if failures >= defaultMaxFailures {
 			return "", errors.New("stream: playlist unavailable after repeated TLS failures")
 		}
-		if !waitForRetry(ctx, nil, cappedBackoff(playlistRetryDelay, failures)) {
+		if !waitForRetry(ctx, nil, jitterDelay(cappedBackoff(playlistRetryDelay, failures))) {
 			return "", errCancelled
 		}
 	}
@@ -200,6 +230,9 @@ func (f *Fetcher) PipeAsset(ctx context.Context, target string, write func([]byt
 	}
 
 	failures := 0
+	statusAttempts := 0
+	statusRetries := 0
+	statusBudget := 0
 	var resp *http.Response
 	var cancel context.CancelFunc
 	var stopWatcher func()
@@ -212,14 +245,14 @@ func (f *Fetcher) PipeAsset(ctx context.Context, target string, write func([]byt
 		stopWatcher = startStopWatcher(ctx, cancel, shouldStop)
 		r, _, err := f.safeGet(attemptCtx, target, true, f.requestHeaders(target))
 		if err == nil {
-			if serr := statusError(r.StatusCode, target); serr != nil {
-				r.Body.Close()
-				stopWatcher()
-				cancel()
-				return serr
+			if r.StatusCode >= 400 {
+				collectBodyForProbe(r.Header, r.Body)
+				err = upstreamErrorFor(r.StatusCode, r.Header, target, 0)
+				r = nil
+			} else {
+				resp = r
+				break
 			}
-			resp = r
-			break
 		}
 		if r != nil {
 			r.Body.Close()
@@ -229,6 +262,22 @@ func (f *Fetcher) PipeAsset(ctx context.Context, target string, write func([]byt
 		if isStopped(ctx, shouldStop) {
 			return nil
 		}
+		var uerr *UpstreamError
+		if errors.As(err, &uerr) {
+			if statusAttempts == 0 {
+				statusBudget = statusRetryBudget(uerr.StatusCode, uerr.RetryAfter)
+			}
+			statusAttempts++
+			uerr.Attempts = statusAttempts
+			if statusRetries < statusBudget {
+				statusRetries++
+				if !waitForRetry(ctx, shouldStop, statusBackoff(uerr.StatusCode, uerr.RetryAfter, statusRetries)) {
+					return nil
+				}
+				continue
+			}
+			return uerr
+		}
 		if !isTLSError(err) {
 			return err
 		}
@@ -237,11 +286,30 @@ func (f *Fetcher) PipeAsset(ctx context.Context, target string, write func([]byt
 		if failures >= defaultMaxFailures {
 			return err
 		}
-		if !waitForRetry(ctx, shouldStop, retryDelayFor(failures)) {
+		if !waitForRetry(ctx, shouldStop, jitterDelay(retryDelayFor(failures))) {
 			return nil
 		}
 	}
 
+	// HLS segments are normally binary, but a WAF/captcha challenge can come
+	// back as HTTP 200 text/html. Buffer the first small prefix until it is
+	// clearly media (or an EOF-delimited key/init file) so a challenge page is
+	// never forwarded to hls.js as if it were a segment, and surface a typed
+	// UpstreamError so the handler records the cooldown/refresh signal.
+	probe := &challengeProbe{contentType: resp.Header.Get("Content-Type")}
+	challengeErr := func() *UpstreamError {
+		ra, _ := parseRetryAfter(resp.Header, time.Now())
+		return &UpstreamError{StatusCode: 200, RetryAfter: ra, Retryable: true, Attempts: 1, URL: target}
+	}
+	closeAttempt := func() {
+		resp.Body.Close()
+		if stopWatcher != nil {
+			stopWatcher()
+		}
+		if cancel != nil {
+			cancel()
+		}
+	}
 	upstreamDropped := false
 	shouldStopMid := false
 	buf := make([]byte, assetChunkSize)
@@ -252,18 +320,48 @@ func (f *Fetcher) PipeAsset(ctx context.Context, target string, write func([]byt
 		}
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			toWrite, isChallenge := probe.feed(buf[:n])
+			if isChallenge {
+				closeAttempt()
+				return challengeErr()
+			}
 			// Outside every upstream try block: write failures propagate.
-			if werr := write(buf[:n]); werr != nil {
-				resp.Body.Close()
-				stopWatcher()
-				cancel()
-				return werr
+			if len(toWrite) > 0 {
+				if werr := write(toWrite); werr != nil {
+					closeAttempt()
+					return werr
+				}
 			}
 		}
 		if rerr == io.EOF {
+			tail, isChallenge := probe.finish()
+			if isChallenge {
+				closeAttempt()
+				return challengeErr()
+			}
+			if len(tail) > 0 {
+				if werr := write(tail); werr != nil {
+					closeAttempt()
+					return werr
+				}
+			}
 			break
 		}
 		if rerr != nil {
+			// Flush any prefix held by the challenge probe before treating
+			// this as a mid-stream drop; small bodies with no Content-Type
+			// must maintain the old "deliver prefix, swallow drop" behavior.
+			tail, isChallenge := probe.finish()
+			if isChallenge {
+				closeAttempt()
+				return challengeErr()
+			}
+			if len(tail) > 0 {
+				if werr := write(tail); werr != nil {
+					closeAttempt()
+					return werr
+				}
+			}
 			if isStopped(ctx, shouldStop) {
 				shouldStopMid = true
 			} else {

@@ -20,7 +20,10 @@ From Studio: preview a live, then hit **Record**. The Activity page shows what's
 
 - Handles reconnects, timestamp jumps, and ~250 ms network blips while recording.
 - Dead time from a disconnect is cut, so the video can be shorter than the real stream.
-- When a creator ends their live abruptly, the CDN drops the stream URL (HTTP 404 on reconnect) — those recordings now finish and convert to MP4 instead of being stranded as unlisted `.flv` files.
+- When a creator ends their live abruptly, the CDN drops the stream URL (HTTP 404 on reconnect) — those recordings finish and convert to MP4 instead of being stranded as unlisted `.flv` files.
+- Long lives survive signed CDN URL expiry and URL/room rotations: 401/403/404/410/429/5xx invalidate stale sessions, re-check whether the creator is still live, resolve fresh URLs (following a moved room ID), and resume into the same timestamp-continued file. HLS captures retry the same way by folding each ffmpeg attempt into one continuous FLV before conversion.
+- Reconnects use jittered, rate-limit-aware backoff that honors `Retry-After`. Failure budgets stop truly dead streams: 24 consecutive failed attempts without 20 seconds of healthy media, or 180 failed attempts in a rolling hour.
+- A process-wide throttle guard shares 429/403/503 and captcha/challenge-page cooldowns across live checks, recorder refreshes and preview URL refreshes, so one lane backing off slows the others instead of stampeding.
 - HTTP 403/429/5xx rotate CDNs and still convert whatever was captured if every candidate fails.
 - Recording status is pushed when capture actually starts.
 

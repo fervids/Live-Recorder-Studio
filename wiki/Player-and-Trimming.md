@@ -6,6 +6,8 @@ The player has a filmstrip timeline with hover previews and steps frame by frame
 
 Preview plays the CDN rendition directly in WebView2 using HLS/mpegts.js. HLS previews rewrite master and variant playlists through the local proxy, so streams that return a nested `.m3u8` play instead of exposing raw relative URLs. Relative segment URLs resolve against the final redirected playlist URL. Preview media requests retry without the configured proxy when it fails at the transport layer.
 
+Long preview sessions recover instead of giving up. The proxy honors `Retry-After` and backs off on 403/429/5xx and captcha/challenge pages (never piping WAF HTML as video), and `/api/preview` refreshes expired signed URLs through one coalesced per-account resolve with a 60 s cooldown and a small global concurrency cap. Hero and Multiview players keep retrying with jittered exponential backoff capped at 28 s while the account is live (resetting after 30 s of healthy playback), spread per account so 36 tiles do not reconnect together. Click a reconnecting tile or the hero preview to retry immediately. When the window is hidden, Multiview decoders and retry timers stop; the SSE connection reconnects with jittered backoff up to 30 s and resyncs accounts, settings and recordings afterwards.
+
 ## Trimming
 
 To cut a clip, go to **Recordings** and hit **Edit**. Drag the in/out handles, or use **Mark in** / **Mark out** while playing. The range has to be at least 0.1 s.
