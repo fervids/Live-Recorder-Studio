@@ -38,4 +38,4 @@ The result is saved as `<name>_trim.mp4` next to the original, which is never mo
 
 ## Multiview
 
-Multiview autoplay is bounded by `grid_max_tiles` (default 4, clamped 1–36) to limit concurrent live decoders; extra live feeds stay click-to-play. High autoplay counts need a capable GPU and bandwidth. Multiview grid supports HLS playlist rewriting through the local proxy.
+Multiview autoplay is bounded by `grid_max_tiles` (default 16, clamped 1–36) to limit concurrent live decoders; extra live feeds stay click-to-play. High autoplay counts need a capable GPU and bandwidth. Multiview grid supports HLS playlist rewriting through the local proxy.

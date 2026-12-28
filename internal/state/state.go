@@ -223,7 +223,7 @@ func DefaultSettings() map[string]any {
 		"telegram":              false,
 		"preview_quality":       "best",
 		"strip_limit":           9,
-		"grid_max_tiles":        4,
+		"grid_max_tiles":        16,
 		"min_free_gb":           5,
 		"retention_days":        0,
 		"max_recording_seconds": 0,
@@ -670,6 +670,12 @@ func (s *State) mergeLoad(p store.Payload) {
 			if _, known := s.Settings[k]; known {
 				s.Settings[k] = v
 			}
+		}
+		// 4 was the old factory default for Multiview autoplay. Lift installs
+		// that still carry that default to the new 16-tile default; any other
+		// saved value (including explicit lower/higher choices) is kept.
+		if rawGrid, ok := p.Settings["grid_max_tiles"]; ok && toIntLoose(rawGrid, 4) == 4 {
+			s.Settings["grid_max_tiles"] = 16
 		}
 		if _, explicit := p.Settings["window_material"]; !explicit {
 			delete(s.Settings, "window_material")

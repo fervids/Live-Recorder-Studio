@@ -1596,7 +1596,7 @@ function destroyGridPlayers() {
 // streams are spread over extra loopback origins to lift the HTTP/1.1
 // per-host connection ceiling that used to stall everything past ~5 tiles.
 function gridPlayerLimit() {
-  const raw = Number(state.settings && state.settings.grid_max_tiles) || 4;
+  const raw = Number(state.settings && state.settings.grid_max_tiles) || 16;
   return Math.max(1, Math.min(36, raw));
 }
 
@@ -5162,7 +5162,7 @@ function fillSettings() {
   $("#setPoll").value = s.poll_interval ?? 90;
   $("#setMax").value = s.max_concurrent ?? 9;
   $("#setCheckConc").value = s.check_concurrency ?? 3;
-  $("#setGridMax").value = s.grid_max_tiles ?? 4;
+  $("#setGridMax").value = s.grid_max_tiles ?? 16;
   $("#setRateSaver").checked = s.rate_saver !== false;
   $("#setOfflineBackoff").value = s.offline_backoff_max ?? 900;
   $("#setUseTikrec").checked = s.use_tikrec !== false;
@@ -5279,7 +5279,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     poll_interval: Math.max(65, Number($("#setPoll").value) || 90),
     max_concurrent: Math.max(1, Math.min(16, Number($("#setMax").value) || 9)),
     check_concurrency: Math.max(1, Math.min(8, Number($("#setCheckConc").value) || 3)),
-    grid_max_tiles: Math.max(1, Math.min(36, Number($("#setGridMax").value) || 4)),
+    grid_max_tiles: Math.max(1, Math.min(36, Number($("#setGridMax").value) || 16)),
     rate_saver: $("#setRateSaver").checked,
     offline_backoff_max: Math.max(65, Math.min(7200, Number($("#setOfflineBackoff").value) || 900)),
     use_tikrec: $("#setUseTikrec").checked,
@@ -6641,7 +6641,7 @@ $("#resetSettings").addEventListener("click", async () => {
   $("#setPoll").value = 90;
   $("#setMax").value = 9;
   $("#setCheckConc").value = 3;
-  $("#setGridMax").value = 4;
+  $("#setGridMax").value = 16;
   $("#setRateSaver").checked = true;
   $("#setOfflineBackoff").value = 900;
   $("#setUseTikrec").checked = true;

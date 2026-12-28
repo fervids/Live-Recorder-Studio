@@ -194,7 +194,7 @@ func (s *State) telemetrySnapshot() telemetry.Snapshot {
 		PollIntervalSec:            int(toIntLoose(settings["poll_interval"], 90)),
 		MaxConcurrentSetting:       int(toIntLoose(settings["max_concurrent"], 9)),
 		CheckConcurrencySetting:    int(toIntLoose(settings["check_concurrency"], 3)),
-		GridMaxTilesSetting:        int(toIntLoose(settings["grid_max_tiles"], 4)),
+		GridMaxTilesSetting:        int(toIntLoose(settings["grid_max_tiles"], 16)),
 		RetentionDaysSetting:       int(toIntLoose(settings["retention_days"], 0)),
 		MinFreeGBSetting:           toFloatLoose(settings["min_free_gb"], 5),
 		AutoRecordEnabled:          boolToInt(settingBool(settings, "auto_record", false)),

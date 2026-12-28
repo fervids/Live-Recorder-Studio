@@ -461,7 +461,7 @@ type numericSpec struct {
 var numericSpecs = []numericSpec{
 	{"poll_interval", 90, 65, 0, false, true},
 	{"check_concurrency", 3, 1, 8, true, true},
-	{"grid_max_tiles", 4, 1, 36, true, true},
+	{"grid_max_tiles", 16, 1, 36, true, true},
 	{"offline_backoff_max", 900, 65, 7200, true, true},
 	{"min_free_gb", 0, 0, 0, false, false},
 	{"retention_days", 0, 0, 0, false, true},

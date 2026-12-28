@@ -147,7 +147,7 @@ func TestGridMaxTilesClamp(t *testing.T) {
 		body string
 		want float64
 	}{
-		{`{}`, 4},
+		{`{}`, 16},
 		{`{"grid_max_tiles":1}`, 1},
 		{`{"grid_max_tiles":9}`, 9},
 		{`{"grid_max_tiles":36}`, 36},
