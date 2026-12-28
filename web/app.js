@@ -56,6 +56,8 @@ const state = {
   audioEnabled: false,
   audioVolume: 1,
   selectedRecordings: new Set(),
+  selectedAccounts: new Set(),
+  accountBulkBusy: null,
   recordingsToken: 0,
   thumbnailCache: new Map(),
   thumbnailPending: new Set(),
@@ -2437,10 +2439,266 @@ function cookieBadge(acc) {
   return `<span class="cookie-chip dim" title="Cookie status could not be determined">cookie ?</span>`;
 }
 
+let accountSelectAnchorKey = "";
+let pendingAccountDeleteKeys = [];
+
+function selectedAccountObjects() {
+  if (!(state.selectedAccounts instanceof Set)) state.selectedAccounts = new Set();
+  return state.accounts.filter((a) => state.selectedAccounts.has(userKey(a.username)));
+}
+
+function pruneAccountSelection() {
+  if (!(state.selectedAccounts instanceof Set)) state.selectedAccounts = new Set();
+  const valid = new Set(state.accounts.map((a) => userKey(a.username)));
+  for (const key of [...state.selectedAccounts]) {
+    if (!valid.has(key)) state.selectedAccounts.delete(key);
+  }
+  if (accountSelectAnchorKey && !valid.has(accountSelectAnchorKey)) accountSelectAnchorKey = "";
+}
+
+function updateAccountsSelectionUI() {
+  const list = $("#accountsList");
+  if (!list) return;
+  const selected = selectedAccountObjects();
+  const selectedKeys = new Set(selected.map((a) => userKey(a.username)));
+  const count = selected.length;
+  const total = state.accounts.length;
+  const busy = state.accountBulkBusy;
+  const selectAll = $("#accSelectAll");
+  if (selectAll) {
+    selectAll.disabled = total === 0 || !!busy;
+    selectAll.checked = total > 0 && count === total;
+    selectAll.indeterminate = count > 0 && count < total;
+  }
+  list.querySelectorAll(".acc-row").forEach((row) => {
+    const key = userKey(row.dataset.username);
+    const on = selectedKeys.has(key);
+    row.classList.toggle("is-selected", on);
+    row.draggable = !busy;
+    const cb = row.querySelector("[data-acc-select]");
+    if (cb) {
+      cb.checked = on;
+      cb.disabled = !!busy;
+    }
+  });
+  const bar = $("#accountsBulkBar");
+  if (!bar) return;
+  bar.hidden = count === 0 && !busy;
+  bar.classList.toggle("is-busy", !!busy);
+  const countEl = $("#accountsSelectionCount");
+  const detailEl = $("#accountsSelectionDetail");
+  const liveCount = selected.filter((a) => a.live).length;
+  const recCount = selected.filter((a) => isRecording(a) || isBusy(a)).length;
+  if (countEl) {
+    if (busy) {
+      const verb = busy.kind === "delete" ? "Removing" : "Updating";
+      countEl.textContent = `${verb} ${busy.total} account${busy.total === 1 ? "" : "s"}…`;
+    } else {
+      countEl.textContent = `${count} selected`;
+    }
+  }
+  if (detailEl) {
+    if (busy) {
+      detailEl.textContent = "";
+      detailEl.classList.remove("is-warn");
+    } else {
+      const parts = [];
+      if (liveCount) parts.push(`${liveCount} live`);
+      if (recCount) parts.push(`${recCount} recording`);
+      detailEl.textContent = parts.length ? parts.join(" · ") : "Shift-click selects a range";
+      detailEl.classList.toggle("is-warn", recCount > 0);
+    }
+  }
+  const autoOn = $("#accBulkAutoOn");
+  const autoOff = $("#accBulkAutoOff");
+  const noSel = count === 0 || !!busy;
+  if (autoOn) {
+    autoOn.disabled = noSel || !selected.some((a) => !a.auto_record);
+    autoOn.title = autoOn.disabled && !noSel
+      ? "All selected accounts already have auto-record on"
+      : "Turn auto-record on for selected accounts";
+  }
+  if (autoOff) {
+    autoOff.disabled = noSel || !selected.some((a) => a.auto_record);
+    autoOff.title = autoOff.disabled && !noSel
+      ? "All selected accounts already have auto-record off"
+      : "Turn auto-record off for selected accounts";
+  }
+  const clearBtn = $("#accClearSelection");
+  if (clearBtn) clearBtn.disabled = noSel;
+  const delBtn = $("#accBulkDelete");
+  if (delBtn) delBtn.disabled = noSel;
+  const delLabel = $("#accBulkDeleteLabel");
+  if (delLabel) {
+    delLabel.textContent = busy && busy.kind === "delete" ? "Removing…" : `Remove (${count})`;
+  }
+}
+
+function setAccountBulkBusy(busy) {
+  state.accountBulkBusy = busy;
+  const status = $("#accountsBulkStatus");
+  if (status) {
+    status.textContent = busy
+      ? (busy.kind === "delete"
+        ? `Removing ${busy.total} account${busy.total === 1 ? "" : "s"}…`
+        : `Updating auto-record for ${busy.total} account${busy.total === 1 ? "" : "s"}…`)
+      : "";
+  }
+  updateAccountsSelectionUI();
+}
+
+function removeAccountsLocally(keys) {
+  const removed = new Set(keys.map(userKey));
+  if (!removed.size) return;
+  state.accounts = state.accounts.filter((a) => !removed.has(userKey(a.username)));
+  for (const key of removed) {
+    state.selectedAccounts.delete(key);
+    if (state.jobs) delete state.jobs[key];
+    if (state.gridPlaying) state.gridPlaying.delete(key);
+    if (state.gridPaused) state.gridPaused.delete(key);
+  }
+  if (accountSelectAnchorKey && removed.has(accountSelectAnchorKey)) accountSelectAnchorKey = "";
+}
+
+function openAccountsDeleteModal() {
+  if (state.accountBulkBusy) return;
+  const accounts = selectedAccountObjects();
+  if (!accounts.length) return;
+  pendingAccountDeleteKeys = accounts.map((a) => userKey(a.username));
+  const count = accounts.length;
+  const modal = $("#accountsDeleteModal");
+  if (!modal) return;
+  $("#accDeleteTitle").textContent = count === 1 ? `Remove @${accounts[0].username}?` : `Remove ${count} accounts?`;
+  $("#accDeleteDesc").innerHTML = count === 1
+    ? "This account will be removed from tracking and stop being checked for live streams."
+    : `These <b>${count} accounts</b> will be removed from tracking and stop being checked for live streams.`;
+  const active = accounts.filter((a) => isRecording(a) || isBusy(a));
+  const warning = $("#accDeleteWarning");
+  if (warning) {
+    warning.hidden = active.length === 0;
+    if (active.length) {
+      $("#accDeleteWarningText").textContent = active.length === 1
+        ? "1 selected account is recording or finishing a recording. Removing it stops that active recording."
+        : `${active.length} selected accounts are recording or finishing a recording. Removing them stops those active recordings.`;
+    }
+  }
+  const list = $("#accDeleteList");
+  if (list) {
+    const maxChips = 16;
+    list.innerHTML = accounts.slice(0, maxChips).map((a) => `<span>@${esc(a.username)}</span>`).join("")
+      + (count > maxChips ? `<span class="more">+${count - maxChips} more</span>` : "");
+  }
+  const confirmBtn = $("#accDeleteConfirm");
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = count === 1 ? "Remove account" : `Remove ${count} accounts`;
+  }
+  state.modalReturnFocus = document.activeElement;
+  modal.classList.add("open");
+  modal.setAttribute("aria-hidden", "false");
+  $("#accDeleteCancel")?.focus();
+}
+
+function closeAccountsDeleteModal() {
+  const modal = $("#accountsDeleteModal");
+  if (!modal) return;
+  pendingAccountDeleteKeys = [];
+  modal.classList.remove("open");
+  modal.setAttribute("aria-hidden", "true");
+  if (state.modalReturnFocus?.isConnected) state.modalReturnFocus.focus();
+  state.modalReturnFocus = null;
+}
+
+async function bulkRemoveAccounts(names) {
+  if (state.accountBulkBusy || !names.length) return;
+  const total = names.length;
+  setAccountBulkBusy({ kind: "delete", total });
+  try {
+    const res = await api("/api/accounts/bulk-delete", {
+      method: "POST",
+      body: JSON.stringify({ names }),
+    });
+    const removedRaw = Array.isArray(res?.removed) ? res.removed : names;
+    const removedKeys = removedRaw.map((k) => userKey(String(k)));
+    const heroKey = state.hero ? userKey(state.hero.username) : "";
+    removeAccountsLocally(removedKeys);
+    if (heroKey && removedKeys.includes(heroKey)) {
+      destroyPlayer();
+      state.hero = null;
+      state.heroNeedsResume = false;
+    }
+    setAccountBulkBusy(null);
+    renderAll();
+    const removedCount = removedKeys.length;
+    if (removedCount === total) {
+      toast(`Removed ${removedCount} account${removedCount === 1 ? "" : "s"}`, "success");
+    } else if (removedCount === 0) {
+      toast("Those accounts were already gone", "info");
+    } else {
+      toast(`Removed ${removedCount} of ${total} accounts`, "success");
+    }
+  } catch (e) {
+    setAccountBulkBusy(null);
+    updateAccountsSelectionUI();
+    toast(`Could not remove accounts: ${e.message}. Nothing was removed`, "error");
+  }
+}
+
+function confirmAccountsDelete() {
+  if (state.accountBulkBusy) return;
+  const modal = $("#accountsDeleteModal");
+  if (!modal?.classList.contains("open")) return;
+  const keys = pendingAccountDeleteKeys.slice();
+  closeAccountsDeleteModal();
+  const valid = new Set(state.accounts.map((a) => userKey(a.username)));
+  const names = state.accounts
+    .filter((a) => keys.includes(userKey(a.username)) && valid.has(userKey(a.username)))
+    .map((a) => a.username);
+  if (names.length) bulkRemoveAccounts(names);
+}
+
+async function bulkSetAutoRecord(desired) {
+  if (state.accountBulkBusy) return;
+  const selected = selectedAccountObjects();
+  const targets = selected.filter((a) => !!a.auto_record !== desired);
+  if (!targets.length) {
+    toast(`Auto-record is already ${desired ? "on" : "off"} for the selected account${selected.length === 1 ? "" : "s"}`, "info");
+    return;
+  }
+  const names = targets.map((a) => a.username);
+  setAccountBulkBusy({ kind: "auto", total: names.length });
+  try {
+    const res = await api("/api/accounts/bulk-auto-record", {
+      method: "POST",
+      body: JSON.stringify({ names, enabled: desired }),
+    });
+    const updatedRaw = Array.isArray(res?.updated) ? res.updated : names;
+    const updated = new Set(updatedRaw.map((k) => userKey(String(k))));
+    let changed = 0;
+    state.accounts.forEach((acc) => {
+      if (!updated.has(userKey(acc.username))) return;
+      acc.auto_record = desired;
+      changed += 1;
+    });
+    setAccountBulkBusy(null);
+    if (state.page === "accounts") renderAccounts();
+    renderAccountsHint();
+    renderWatchlist();
+    toast(`Auto-record ${desired ? "on" : "off"} for ${changed} account${changed === 1 ? "" : "s"}`, "success");
+  } catch (e) {
+    setAccountBulkBusy(null);
+    updateAccountsSelectionUI();
+    toast(`Could not update auto-record: ${e.message}`, "error");
+  }
+}
+
 function buildAccountRow(acc, idx) {
+  const key = userKey(acc.username);
+  const selected = state.selectedAccounts.has(key);
+  const bulkBusy = !!state.accountBulkBusy;
   const row = document.createElement("div");
-  row.className = "acc-row";
-  row.draggable = true;
+  row.className = `acc-row${selected ? " is-selected" : ""}`;
+  row.draggable = !bulkBusy;
   row.dataset.username = acc.username;
   row.dataset.idx = String(idx);
   const recording = isRecording(acc);
@@ -2450,6 +2708,9 @@ function buildAccountRow(acc, idx) {
   const tagChips = tags.slice(0, 2).map((t) => `<span class="tag-chip">${esc(t)}</span>`).join("")
     + (tags.length > 2 ? `<span class="tag-chip muted">+${tags.length - 2}</span>` : "");
   row.innerHTML = `
+      <label class="acc-check" title="Select @${esc(acc.username)}">
+        <input type="checkbox" data-acc-select ${selected ? "checked" : ""} ${bulkBusy ? "disabled" : ""} aria-label="Select @${esc(acc.username)}" />
+      </label>
       <div class="acc-grip" title="Drag to reorder">
         <svg viewBox="0 0 16 16"><path d="M6 4h.01M6 8h.01M6 12h.01M10 4h.01M10 8h.01M10 12h.01" stroke-width="2"/></svg>
       </div>
@@ -2493,6 +2754,32 @@ function buildAccountRow(acc, idx) {
           </div>
         </div>
       </div>`;
+
+    const selectBox = row.querySelector("[data-acc-select]");
+    selectBox?.addEventListener("click", (e) => {
+      if (state.accountBulkBusy) {
+        updateAccountsSelectionUI();
+        return;
+      }
+      const on = selectBox.checked;
+      const anchor = accountSelectAnchorKey;
+      if (e.shiftKey && anchor && anchor !== key) {
+        const keys = state.accounts.map((a) => userKey(a.username));
+        const from = keys.indexOf(anchor);
+        const to = keys.indexOf(key);
+        if (from >= 0 && to >= 0) {
+          const lo = Math.min(from, to), hi = Math.max(from, to);
+          for (let i = lo; i <= hi; i++) {
+            if (on) state.selectedAccounts.add(keys[i]);
+            else state.selectedAccounts.delete(keys[i]);
+          }
+        } else if (on) state.selectedAccounts.add(key);
+        else state.selectedAccounts.delete(key);
+      } else if (on) state.selectedAccounts.add(key);
+      else state.selectedAccounts.delete(key);
+      accountSelectAnchorKey = key;
+      updateAccountsSelectionUI();
+    });
 
     const cookieChip = row.querySelector('[data-act="cookies"]');
     if (cookieChip) {
@@ -2547,6 +2834,9 @@ function buildAccountRow(acc, idx) {
       try {
         await api(`/api/accounts/${encodeURIComponent(acc.username)}`, { method: "DELETE" });
       } catch (e) { toast(e.message, "error"); return; }
+      state.selectedAccounts.delete(userKey(acc.username));
+      if (accountSelectAnchorKey === userKey(acc.username)) accountSelectAnchorKey = "";
+      updateAccountsSelectionUI();
       if (state.hero?.username === acc.username) { destroyPlayer(); state.hero = null; renderHero(); }
       toast(`Removed @${acc.username}`);
     });
@@ -2576,6 +2866,7 @@ function buildAccountRow(acc, idx) {
     // carries its own handlers, so repeated renderAccountsChanged() calls
     // never accumulate duplicates.
     row.addEventListener("dragstart", (e) => {
+      if (state.accountBulkBusy) { e.preventDefault(); return; }
       dragName = row.dataset.username;
       e.dataTransfer.setData("text/plain", dragName);  // required by Firefox
       row.classList.add("dragging");
@@ -2593,7 +2884,7 @@ function buildAccountRow(acc, idx) {
     row.addEventListener("drop", async (e) => {
       e.preventDefault();
       row.classList.remove("drop-target");
-      if (!dragName || dragName === row.dataset.username) return;
+      if (state.accountBulkBusy || !dragName || dragName === row.dataset.username) return;
       const order = state.accounts.map((a) => a.username);
       const snapshot = state.accounts.slice();
       const from = order.indexOf(dragName);
@@ -2710,12 +3001,14 @@ function renderAccountsHint() {
 }
 
 function renderAccounts() {
+  pruneAccountSelection();
   const list = $("#accountsList");
   list.innerHTML = "";
   $("#accountsEmpty").classList.toggle("on", !state.accounts.length);
   updateNavBadges();
   renderAccountsHint();
   state.accounts.forEach((acc, idx) => list.appendChild(buildAccountRow(acc, idx)));
+  updateAccountsSelectionUI();
 }
 
 // Job ticks (elapsed/bytes) tick the accounts payload without changing what a
@@ -2724,6 +3017,7 @@ function renderAccounts() {
 // rebuilds on the ~0.5s broadcast cadence, so the page no longer flashes
 // while recording.
 function renderAccountsChanged(prev, next) {
+  pruneAccountSelection();
   const list = $("#accountsList");
   if (prev.length !== next.length || next.some((a, i) => a.username !== prev[i].username)) {
     renderAccounts();  // reorder/add/remove: in-place updates can no longer hold
@@ -2745,6 +3039,7 @@ function renderAccountsChanged(prev, next) {
     list.replaceChild(buildAccountRow(acc, idx), row);
   });
   renderAccountsHint();
+  updateAccountsSelectionUI();
 }
 
 function replaceAccountRow(acc) {
@@ -2756,6 +3051,7 @@ function replaceAccountRow(acc) {
   if (!row) return;  // a new account's row arrives with the next full render
   const idx = state.accounts.findIndex((a) => userKey(a.username) === userKey(acc.username));
   list.replaceChild(buildAccountRow(acc, idx), row);
+  updateAccountsSelectionUI();
 }
 
 async function toggleRecord(acc) {
@@ -6133,6 +6429,30 @@ $("#watchAdd")?.addEventListener("click", () => {
 });
 $("#accountsEmptyAdd")?.addEventListener("click", () => $("#quickAdd")?.focus());
 $("#accountsEmptyCookies")?.addEventListener("click", () => go("cookies"));
+$("#accSelectAll")?.addEventListener("change", (e) => {
+  if (state.accountBulkBusy) {
+    updateAccountsSelectionUI();
+    return;
+  }
+  if (e.target.checked) {
+    state.accounts.forEach((a) => state.selectedAccounts.add(userKey(a.username)));
+  } else {
+    state.selectedAccounts.clear();
+  }
+  accountSelectAnchorKey = "";
+  updateAccountsSelectionUI();
+});
+$("#accClearSelection")?.addEventListener("click", () => {
+  state.selectedAccounts.clear();
+  accountSelectAnchorKey = "";
+  updateAccountsSelectionUI();
+});
+$("#accBulkAutoOn")?.addEventListener("click", () => bulkSetAutoRecord(true));
+$("#accBulkAutoOff")?.addEventListener("click", () => bulkSetAutoRecord(false));
+$("#accBulkDelete")?.addEventListener("click", openAccountsDeleteModal);
+$("#accDeleteCancel")?.addEventListener("click", closeAccountsDeleteModal);
+$$("[data-close-accdelete]").forEach((el) => el.addEventListener("click", closeAccountsDeleteModal));
+$("#accDeleteConfirm")?.addEventListener("click", confirmAccountsDelete);
 $("#recClearSelection")?.addEventListener("click", () => {
   state.selectedRecordings.clear();
   $$("#recTable [data-select]").forEach((cb) => { cb.checked = false; });
@@ -6935,7 +7255,8 @@ $$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeR
 $("#recUpdateAnyway").addEventListener("click", () => installUpdate(true));
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
+  if ($("#accountsDeleteModal")?.classList.contains("open")) closeAccountsDeleteModal();
+  else if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
   else if ($("#releaseNotesModal").classList.contains("open")) closeReleaseNotes();
 });
 $("#updateDismissBtn").addEventListener("click", () => {

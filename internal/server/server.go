@@ -899,6 +899,22 @@ func accountNameFromPath(p, prefix string) string {
 	return state.SanitizeUsername(rest)
 }
 
+func accountNamesFromBody(data map[string]any) ([]string, bool) {
+	raw, ok := data["names"].([]any)
+	if !ok {
+		return nil, false
+	}
+	names := make([]string, 0, len(raw))
+	for _, item := range raw {
+		str, ok := item.(string)
+		if !ok {
+			return nil, false
+		}
+		names = append(names, str)
+	}
+	return names, true
+}
+
 func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	p := r.URL.Path
 	body := func() (map[string]any, *requestError) { return ctx.bodyObject() }
@@ -1029,6 +1045,37 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		}
 		s.State.Reorder(order)
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/accounts/bulk-delete":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		names, ok := accountNamesFromBody(data)
+		if !ok {
+			s.writeError(w, r, "names must be a list of usernames", 400)
+			return
+		}
+		removed := s.State.RemoveAccounts(names)
+		s.writeJSON(w, r, 200, map[string]any{"ok": true, "removed": removed})
+	case p == "/api/accounts/bulk-auto-record":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		names, ok := accountNamesFromBody(data)
+		if !ok {
+			s.writeError(w, r, "names must be a list of usernames", 400)
+			return
+		}
+		enabledRaw, present := data["enabled"]
+		if !present {
+			s.writeError(w, r, "enabled must be true or false", 400)
+			return
+		}
+		updated := s.State.SetAutoRecordMany(names, pythonStrBool(enabledRaw))
+		s.writeJSON(w, r, 200, map[string]any{"ok": true, "updated": updated})
 	case p == "/api/check-all":
 		if s.State.Scheduler() == nil || !s.State.Scheduler().CheckAll() {
 			s.writeError(w, r, "Check all is cooling down. Please wait 65 seconds.", 429)

@@ -1247,36 +1247,117 @@ func (s *State) AddAccount(input string) map[string]any {
 	return pub
 }
 
-func (s *State) RemoveAccount(name string) {
-	key := strings.ToLower(name)
-	s.mu.Lock()
-	var job *recorder.Job
-	if existing, ok := s.jobs[key]; ok {
-		job = existing
-	}
-	delete(s.accounts, key)
-	delete(s.stats, key)
-	delete(s.jobs, key)
-	delete(s.manualStop, key)
-	delete(s.resumePending, key)
-	delete(s.offlineSince, key)
-	delete(s.nextCheck, key)
-	delete(s.checkBackoff, key)
-	delete(s.lastJobEnd, key)
-	delete(s.starting, key)
-	next := []string{}
-	for _, k := range s.order {
-		if k != key {
-			next = append(next, k)
+// normalizeAccountKeys sanitizes and de-duplicates account names while
+// preserving request order (lowercased, matching State.accounts keys).
+func normalizeAccountKeys(names []string) []string {
+	seen := map[string]bool{}
+	keys := make([]string, 0, len(names))
+	for _, raw := range names {
+		clean := SanitizeUsername(raw)
+		if clean == "" {
+			continue
 		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		keys = append(keys, key)
 	}
-	s.order = next
+	return keys
+}
+
+func (s *State) RemoveAccount(name string) {
+	s.RemoveAccounts([]string{name})
+}
+
+// RemoveAccounts removes several tracked accounts under one lock, one save
+// and one broadcast. Running recordings for the removed accounts are asked to
+// stop; saved recordings on disk are untouched. It returns the removed keys
+// in request order.
+func (s *State) RemoveAccounts(names []string) []string {
+	keys := normalizeAccountKeys(names)
+	if len(keys) == 0 {
+		return []string{}
+	}
+	removed := []string{}
+	removeSet := map[string]bool{}
+	var jobs []*recorder.Job
+	s.mu.Lock()
+	for _, key := range keys {
+		if _, ok := s.accounts[key]; !ok {
+			continue
+		}
+		removeSet[key] = true
+		removed = append(removed, key)
+		if existing, ok := s.jobs[key]; ok && existing != nil {
+			jobs = append(jobs, existing)
+		}
+		delete(s.accounts, key)
+		delete(s.stats, key)
+		delete(s.jobs, key)
+		delete(s.manualStop, key)
+		delete(s.resumePending, key)
+		delete(s.offlineSince, key)
+		delete(s.nextCheck, key)
+		delete(s.checkBackoff, key)
+		delete(s.lastJobEnd, key)
+		delete(s.starting, key)
+	}
+	if len(removed) > 0 {
+		next := make([]string, 0, len(s.order))
+		for _, k := range s.order {
+			if !removeSet[k] {
+				next = append(next, k)
+			}
+		}
+		s.order = next
+	}
 	s.mu.Unlock()
-	if job != nil && job.IsRunning() {
-		job.RequestStop()
+	if len(removed) == 0 {
+		return []string{}
+	}
+	for _, job := range jobs {
+		if job.IsRunning() {
+			job.RequestStop()
+		}
 	}
 	s.Save()
 	s.broadcastAccounts()
+	return removed
+}
+
+// SetAutoRecordMany toggles auto-record for several accounts with one save and
+// one broadcast. Returns the updated account keys in request order.
+func (s *State) SetAutoRecordMany(names []string, value bool) []string {
+	keys := normalizeAccountKeys(names)
+	if len(keys) == 0 {
+		return []string{}
+	}
+	updated := []string{}
+	nextCap := float64(time.Now().Unix()) + 60
+	s.mu.Lock()
+	for _, key := range keys {
+		a, ok := s.accounts[key]
+		if !ok {
+			continue
+		}
+		a.AutoRecord = value
+		if value {
+			// Don't let an earlier offline backoff delay the 60 s cadence.
+			if _, has := s.nextCheck[key]; has && s.nextCheck[key] > nextCap {
+				s.nextCheck[key] = nextCap
+			}
+		}
+		updated = append(updated, key)
+	}
+	s.mu.Unlock()
+	if len(updated) == 0 {
+		return []string{}
+	}
+	s.Save()
+	s.broadcastAccounts()
+	return updated
 }
 
 func (s *State) SetAutoRecord(name string, value bool) {

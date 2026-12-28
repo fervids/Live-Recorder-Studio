@@ -285,7 +285,30 @@
               <button class="btn btn-ghost btn-sm" id="checkAllBtn2">Check all</button>
             </div>
           </div>
+          <div class="acc-bulkbar" id="accountsBulkBar" role="region" aria-label="Bulk account actions" hidden>
+            <span class="acc-bulk-mark" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m5 12 4.5 4.5L19 7"/></svg>
+            </span>
+            <strong class="acc-bulk-count" id="accountsSelectionCount">0 selected</strong>
+            <span class="acc-bulk-detail" id="accountsSelectionDetail"></span>
+            <span class="spacer"></span>
+            <div class="acc-bulk-group" role="group" aria-label="Bulk auto-record">
+              <span class="acc-bulk-label">Auto-record</span>
+              <button class="mini-btn" type="button" id="accBulkAutoOn" title="Turn auto-record on for selected accounts">On</button>
+              <button class="mini-btn" type="button" id="accBulkAutoOff" title="Turn auto-record off for selected accounts">Off</button>
+            </div>
+            <span class="acc-bulk-sep" aria-hidden="true"></span>
+            <button class="text-btn" type="button" id="accClearSelection">Clear</button>
+            <button class="btn btn-ghost btn-sm danger-action acc-bulk-delete" type="button" id="accBulkDelete">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+              <span id="accBulkDeleteLabel">Remove</span>
+            </button>
+            <span class="sr-only" id="accountsBulkStatus" role="status" aria-live="polite"></span>
+          </div>
           <div class="accounts-head">
+            <label class="acc-check acc-check-all" title="Select all accounts">
+              <input type="checkbox" id="accSelectAll" aria-label="Select all accounts" />
+            </label>
             <span></span><span>Account</span><span>Status</span><span>Last checked</span><span>Details</span><span>Auto-record</span><span></span>
           </div>
           <div id="accountsList" class="accounts-list"></div>
@@ -1251,6 +1274,28 @@
     <div class="cookie-gate-actions">
       <button class="btn btn-primary" id="recUpdateWait">Wait for recordings</button>
       <button class="btn btn-ghost danger-action" id="recUpdateAnyway">Update anyway</button>
+    </div>
+  </div>
+</div>
+
+<!-- Bulk account removal confirmation -->
+<div class="modal" id="accountsDeleteModal" role="dialog" aria-modal="true" aria-labelledby="accDeleteTitle" aria-describedby="accDeleteDesc" aria-hidden="true">
+  <div class="modal-backdrop" data-close-accdelete></div>
+  <div class="confirm-dialog acc-delete-dialog">
+    <div class="confirm-icon danger" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg>
+    </div>
+    <h2 id="accDeleteTitle">Remove accounts?</h2>
+    <p id="accDeleteDesc"></p>
+    <div class="acc-delete-warning" id="accDeleteWarning" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5M12 17v.01"/></svg>
+      <span id="accDeleteWarningText"></span>
+    </div>
+    <div class="confirm-list acc-delete-list" id="accDeleteList"></div>
+    <p class="confirm-foot">Their saved notes, tags, priority and check history are removed. Recordings already saved stay on disk. This cannot be undone.</p>
+    <div class="acc-delete-actions">
+      <button class="btn btn-ghost btn-sm" type="button" id="accDeleteCancel">Keep accounts</button>
+      <button class="btn btn-sm btn-danger" type="button" id="accDeleteConfirm">Remove accounts</button>
     </div>
   </div>
 </div>

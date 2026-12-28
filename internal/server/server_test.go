@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -215,6 +216,86 @@ func TestAccountsCRUD(t *testing.T) {
 	accts, _ := out["accounts"].([]any)
 	if code != 200 || len(accts) != 0 {
 		t.Errorf("accounts after delete = %d %v", code, out)
+	}
+}
+
+func TestAccountsBulkDeleteAndAutoRecord(t *testing.T) {
+	ts := newTestServer(t)
+	for _, name := range []string{"alpha", "beta", "gamma", "delta"} {
+		code, out, _ := call(t, ts, "POST", "/api/accounts", fmt.Sprintf(`{"username":%q}`, name))
+		if code != 200 {
+			t.Fatalf("add %s = %d %v", name, code, out)
+		}
+	}
+
+	// Invalid inputs are rejected without touching accounts.
+	code, out, _ := call(t, ts, "POST", "/api/accounts/bulk-delete", `{"names":"alpha"}`)
+	if code != 400 || out["error"] != "names must be a list of usernames" {
+		t.Errorf("bulk-delete bad names = %d %v", code, out)
+	}
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-delete", `{"names":["alpha",2]}`)
+	if code != 400 || out["error"] != "names must be a list of usernames" {
+		t.Errorf("bulk-delete mixed names = %d %v", code, out)
+	}
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-auto-record", `{"names":"alpha","enabled":true}`)
+	if code != 400 || out["error"] != "names must be a list of usernames" {
+		t.Errorf("bulk-auto bad names = %d %v", code, out)
+	}
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-auto-record", `{"names":["alpha"]}`)
+	if code != 400 || out["error"] != "enabled must be true or false" {
+		t.Errorf("bulk-auto missing enabled = %d %v", code, out)
+	}
+
+	// Bulk auto-record: dedupes, ignores missing accounts, preserves order.
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-auto-record",
+		`{"names":["alpha","beta","missing","ALPHA"],"enabled":true}`)
+	updated, _ := out["updated"].([]any)
+	if code != 200 || out["ok"] != true || len(updated) != 2 || updated[0] != "alpha" || updated[1] != "beta" {
+		t.Fatalf("bulk-auto = %d %v", code, out)
+	}
+	code, out, _ = call(t, ts, "GET", "/api/accounts", "")
+	accts, _ := out["accounts"].([]any)
+	auto := map[string]bool{}
+	order := []string{}
+	for _, item := range accts {
+		m, _ := item.(map[string]any)
+		name := fmt.Sprint(m["username"])
+		order = append(order, name)
+		auto[name], _ = m["auto_record"].(bool)
+	}
+	if strings.Join(order, ",") != "alpha,beta,gamma,delta" ||
+		!auto["alpha"] || !auto["beta"] || auto["gamma"] || auto["delta"] {
+		t.Errorf("accounts after bulk-auto: order=%v auto=%v", order, auto)
+	}
+	// Turning auto-record off works too.
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-auto-record",
+		`{"names":["alpha"],"enabled":false}`)
+	if code != 200 || len(out["updated"].([]any)) != 1 {
+		t.Errorf("bulk-auto off = %d %v", code, out)
+	}
+
+	// Bulk delete removes all selected accounts atomically and keeps the rest.
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-delete",
+		`{"names":["alpha","gamma","missing","ALPHA"]}`)
+	removed, _ := out["removed"].([]any)
+	if code != 200 || out["ok"] != true || len(removed) != 2 ||
+		removed[0] != "alpha" || removed[1] != "gamma" {
+		t.Fatalf("bulk-delete = %d %v", code, out)
+	}
+	code, out, _ = call(t, ts, "GET", "/api/accounts", "")
+	accts, _ = out["accounts"].([]any)
+	order = order[:0]
+	for _, item := range accts {
+		m, _ := item.(map[string]any)
+		order = append(order, fmt.Sprint(m["username"]))
+	}
+	if code != 200 || strings.Join(order, ",") != "beta,delta" {
+		t.Errorf("accounts after bulk-delete = %d %v, want beta,delta", code, order)
+	}
+	// Repeating is an idempotent no-op.
+	code, out, _ = call(t, ts, "POST", "/api/accounts/bulk-delete", `{"names":["alpha","gamma"]}`)
+	if removed, _ := out["removed"].([]any); code != 200 || len(removed) != 0 {
+		t.Errorf("repeat bulk-delete = %d %v, want empty removed", code, out)
 	}
 }
 
