@@ -62,6 +62,16 @@ func (l *Library) CleanupRetentionActive(retentionDays int, isActive func(string
 		// supply its age or authorize .json/.jpg removal
 		// (state.py:4366-4373, 4382-4384).
 		validSidecar := sidecar.File == filepath.Base(path)
+		if inOutput {
+			// Retention may own creator subfolders and app-named TK_ files,
+			// but a loose unproven MP4 directly in the output root may be
+			// unrelated user media — never delete it.
+			rel, err := filepath.Rel(outputRoot, canonical)
+			if err == nil && filepath.Dir(rel) == "." &&
+				!validSidecar && !strings.HasPrefix(strings.ToLower(filepath.Base(canonical)), "tk_") {
+				continue
+			}
+		}
 		age := recordingAge(path, rec.MTime, sidecar, validSidecar)
 		if age <= 0 || age >= cutoff {
 			continue // unknown age: never guess and delete user media

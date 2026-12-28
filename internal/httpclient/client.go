@@ -611,8 +611,15 @@ func (c *Client) Commit(context string) {
 	}
 }
 
+// WSAETIMEDOUT (10060) is not syscall.ETIMEDOUT on Windows, and errno 10060
+// does not satisfy syscall.Errno.Timeout() there, so net.Error.Timeout() misses it.
+const windowsWSAETIMEDOUT = syscall.Errno(10060)
+
 // IsTransientTransportError mirrors is_transient_transport_error.
 func IsTransientTransportError(err error) bool {
+	if errors.Is(err, context.Canceled) {
+		return false
+	}
 	for e := err; e != nil; e = errors.Unwrap(e) {
 		if isTransientLeaf(e) {
 			return true
@@ -639,7 +646,7 @@ func isTransientLeaf(err error) bool {
 	}
 	for _, target := range []error{
 		syscall.ECONNRESET, syscall.ECONNREFUSED, syscall.ECONNABORTED,
-		syscall.EPIPE, syscall.ETIMEDOUT,
+		syscall.EPIPE, syscall.ETIMEDOUT, windowsWSAETIMEDOUT,
 	} {
 		if errors.Is(err, target) {
 			return true
@@ -649,6 +656,7 @@ func isTransientLeaf(err error) bool {
 	for _, marker := range []string{
 		"connection reset by peer", "connection refused", "broken pipe",
 		"connection aborted", "network is unreachable", "host is unreachable",
+		"wsarecv", "connection timed out", "i/o timeout",
 	} {
 		if strings.Contains(strings.ToLower(msg), marker) {
 			// Text fallback only for OSError-like leaves; url.Error wrappers

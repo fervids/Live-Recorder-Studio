@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
@@ -77,7 +78,6 @@ type Job struct {
 	Proxy        string
 	Bitrate      string
 	FFmpegPath   string
-	UseTelegram  bool
 	MinFreeGB    float64
 	Encoder      string
 	DurationSec  int
@@ -730,8 +730,15 @@ var (
 	// and typed transport/TLS errors (handled before text) carry the
 	// general case. Underscores are normalized to spaces before matching
 	// so OpenSSL-style "[SSL: WRONG_VERSION_NUMBER]" text still hits.
-	tlsTextMarkers     = []string{"decryption failed", "bad record mac", "certificate verify", "unknown protocol", "wrong version number", "record layer", "unexpected eof", "eof occurred in violation", "handshake failure"}
-	connTextMarkers    = []string{"connection reset", "connection aborted", "connection refused", "broken pipe", "network is unreachable", "host is unreachable"}
+	tlsTextMarkers  = []string{"decryption failed", "bad record mac", "certificate verify", "unknown protocol", "wrong version number", "record layer", "unexpected eof", "eof occurred in violation", "handshake failure"}
+	connTextMarkers = []string{"connection reset", "connection aborted", "connection refused", "broken pipe", "network is unreachable", "host is unreachable"}
+	// Winsock WSAETIMEDOUT (10060) text on Windows:
+	// "read tcp ...: wsarecv: A connection attempt failed because the
+	// connected party did not properly respond after a period of time, or
+	// established connection failed because connected host has failed to respond."
+	// Go's Windows syscall.Errno.Timeout() does not include WSAETIMEDOUT,
+	// so net.Error.Timeout() and httpclient.IsTransientTransportError miss it.
+	wsaTextMarkers     = []string{"wsarecv", "wsasend", "wsaconnect", "wsaetimedout", "a connection attempt failed because the connected party did not properly respond", "connected host has failed to respond"}
 	networkNameMarkers = []string{"SSLError", "ProtocolError", "ReadTimeout", "MaxRetryError", "ChunkedEncoding", "ConnectionError", "IncompleteRead", "RemoteDisconnected", "BadStatusLine", "TimeoutError"}
 )
 
@@ -759,8 +766,27 @@ func isSSLError(err error) bool {
 	return false
 }
 
+// winsockTransientErrno matches Winsock transport errnos in an error chain.
+// Go's Windows syscall package does not define WSAETIMEDOUT (10060) and
+// syscall.Errno.Timeout() only covers EAGAIN/EWOULDBLOCK/ETIMEDOUT.
+func winsockTransientErrno(err error) bool {
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		var errno syscall.Errno
+		if !errors.As(e, &errno) {
+			continue
+		}
+		switch uintptr(errno) {
+		// WSAENETUNREACH, WSAENETRESET, WSAECONNABORTED, WSAECONNRESET,
+		// WSAETIMEDOUT, WSAEHOSTDOWN, WSAEHOSTUNREACH.
+		case 10051, 10052, 10053, 10054, 10060, 10064, 10065:
+			return true
+		}
+	}
+	return false
+}
+
 // isRetryableNetworkError mirrors _is_retryable_network_error (Go adaptation:
-// transport classification + TLS/connection text markers on wrapped chains).
+// transport classification + TLS/connection/Winsock text markers on wrapped chains).
 func isRetryableNetworkError(err error) bool {
 	if err == nil {
 		return false
@@ -772,13 +798,15 @@ func isRetryableNetworkError(err error) bool {
 	if errors.As(err, &hs) {
 		return false
 	}
-	if httpclient.IsTransientTransportError(err) {
+	if httpclient.IsTransientTransportError(err) || winsockTransientErrno(err) {
 		return true
 	}
 	text := strings.ReplaceAll(strings.ToLower(errorChainText(err)), "_", " ")
-	for _, m := range append(append([]string{}, tlsTextMarkers...), connTextMarkers...) {
-		if strings.Contains(text, m) {
-			return true
+	for _, markers := range [][]string{tlsTextMarkers, connTextMarkers, wsaTextMarkers} {
+		for _, m := range markers {
+			if strings.Contains(text, m) {
+				return true
+			}
 		}
 	}
 	for _, m := range networkNameMarkers {

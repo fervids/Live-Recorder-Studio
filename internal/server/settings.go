@@ -3,10 +3,7 @@ package server
 import (
 	"encoding/json"
 	"math"
-	"net"
 	"net/http"
-	"net/netip"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -15,6 +12,7 @@ import (
 
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
+	"github.com/fervids/Live-Recorder-Studio/internal/webhook"
 )
 
 // PUT /api/settings validation port (server.py do_PUT + helpers).
@@ -33,7 +31,7 @@ var encoderChoices = map[string]bool{
 }
 
 var boolSettingKeys = map[string]bool{
-	"auto_record": true, "notify_all_live": true, "telegram": true,
+	"auto_record": true, "notify_all_live": true,
 	"use_tikrec": true, "notify_on_live": true, "notify_on_start": true,
 	"notify_on_finish": true, "notify_on_error": true, "notify_sound": true,
 	"rate_saver": true, "update_check_enabled": true, "telemetry_enabled": true,
@@ -64,6 +62,14 @@ var discordIDRe = regexp.MustCompile(`^\d{17,20}$`)
 var sensitiveDirs = []string{
 	`C:\Windows`, `C:\Program Files`, `C:\Program Files (x86)`,
 	"/etc", "/usr", "/bin", "/sbin", "/sys", "/proc", "/boot",
+}
+
+// Shell/user roots that are too broad for retention to own every old .mp4
+// inside them. Dedicated subfolders (e.g. ~/Videos/TikTokRecorder) stay valid.
+var broadOutputRoots = []string{"/", "/root", "/home"}
+
+var shellMediaFolders = []string{
+	"videos", "desktop", "documents", "downloads", "music", "pictures", "onedrive",
 }
 
 // --- raw JSON token helpers --------------------------------------------------
@@ -198,71 +204,6 @@ func parseFiniteFloat(s string) (float64, bool) {
 	return f, true
 }
 
-// --- webhook validation (utils/notifier.validate_webhook_url, settings mode) --
-
-var unsafeCIDRs = []netip.Prefix{
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("198.51.100.0/24"),
-	netip.MustParsePrefix("203.0.113.0/24"),
-	netip.MustParsePrefix("240.0.0.0/4"),
-	netip.MustParsePrefix("255.255.255.255/32"),
-}
-
-func unsafeIP(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return true
-	}
-	for _, p := range unsafeCIDRs {
-		if p.Contains(ip) {
-			return true
-		}
-	}
-	return false
-}
-
-func validateWebhookURL(rawURL string) bool {
-	raw := strings.TrimSpace(rawURL)
-	if raw == "" {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.User != nil {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "" {
-		return false
-	}
-	if ps := u.Port(); ps != "" {
-		if _, err := strconv.Atoi(ps); err != nil {
-			return false
-		}
-	}
-	if !strings.EqualFold(u.Scheme, "https") {
-		return false
-	}
-	for _, suffix := range []string{".test", ".example", ".invalid"} {
-		if host == suffix[1:] || strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	addrs, err := net.LookupIP(host)
-	if err != nil || len(addrs) == 0 {
-		return true // unresolvable: cannot reach an internal service
-	}
-	for _, a := range addrs {
-		ip, ok := netip.AddrFromSlice(a)
-		if !ok || unsafeIP(ip) {
-			return false
-		}
-	}
-	return true
-}
-
 // --- path validators ---------------------------------------------------------
 
 func (s *Server) validFFmpegPath(value string) bool {
@@ -304,7 +245,72 @@ func validOutputDir(value string) bool {
 			return false
 		}
 	}
+	if isBroadOutputDir(folder) {
+		return false
+	}
 	return true
+}
+
+func sameDir(a, b string) bool {
+	return isWithin(a, b) && isWithin(b, a)
+}
+
+func isBroadOutputDir(folder string) bool {
+	roots := append([]string{}, broadOutputRoots...)
+	if vol := filepath.VolumeName(folder); vol != "" {
+		roots = append(roots, vol+string(filepath.Separator))
+		if strings.HasPrefix(vol, `\\`) {
+			parts := strings.Split(strings.TrimPrefix(vol, `\\`), string(filepath.Separator))
+			if len(parts) > 0 && parts[0] != "" {
+				roots = append(roots, `\\`+parts[0])
+			}
+		}
+	} else if strings.HasPrefix(folder, `\\`) {
+		// A UNC path outside Windows volume handling: refuse the server and share roots.
+		parts := strings.Split(strings.TrimPrefix(folder, `\\`), string(filepath.Separator))
+		if len(parts) > 0 && parts[0] != "" {
+			roots = append(roots, `\\`+parts[0])
+			if len(parts) > 1 && parts[1] != "" {
+				roots = append(roots, `\\`+parts[0]+`\`+parts[1])
+			}
+		}
+	}
+	profiles := map[string]bool{}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		home = filepath.Clean(home)
+		profiles[home] = true
+		if parent := filepath.Dir(home); parent != home && parent != filepath.VolumeName(home)+string(filepath.Separator) {
+			roots = append(roots, parent)
+			if des, err := os.ReadDir(parent); err == nil {
+				for _, de := range des {
+					if de.IsDir() {
+						profiles[filepath.Join(parent, de.Name())] = true
+					}
+				}
+			}
+		}
+	}
+	for profile := range profiles {
+		roots = append(roots, profile)
+		for _, name := range shellMediaFolders {
+			roots = append(roots, filepath.Join(profile, name))
+		}
+	}
+	for _, broad := range roots {
+		if sameDir(folder, broad) {
+			return true
+		}
+	}
+	// OneDrive for Business uses "OneDrive - <tenant>" names that cannot be
+	// enumerated without the folder existing.
+	if strings.HasPrefix(strings.ToLower(filepath.Base(folder)), "onedrive") {
+		for profile := range profiles {
+			if sameDir(filepath.Dir(folder), profile) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isWithin(path, root string) bool {
@@ -556,7 +562,7 @@ func (s *Server) doPut(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		}
 	}
 	if v, present := dataAny["webhook_url"]; present {
-		if str, _ := v.(string); str != "" && !validateWebhookURL(str) {
+		if str, _ := v.(string); str != "" && !webhook.ValidURL(str) {
 			s.writeError(w, r, "Invalid webhook_url", 400)
 			return
 		}

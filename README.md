@@ -54,7 +54,7 @@ Only download from this repo's [Releases page](https://github.com/fervids/Live-R
 - **Installer** (`tiktok-live-recorder-studio-setup-<version>-amd64.exe`): run it, follow the prompts, and the app will offer signed auto-updates from then on.
 - **Portable zip** (`TikTokLiveRecorder-vX.Y.Z-win64.zip`): unzip anywhere, for example `C:\Tools\TikTokLiveRecorder`, and run `TikTokLiveRecorder.exe`. Keep the folder together. FFmpeg is bundled beside the exe, with `licenses\` and a quick-start `README.txt`. Deleting the folder uninstalls it.
 
-If FFmpeg ever goes missing, install [FFmpeg](https://ffmpeg.org/download.html) yourself or set the path in **Settings → ffmpeg_path**.
+If FFmpeg ever goes missing, install [FFmpeg](https://ffmpeg.org/download.html) yourself and add its `bin` folder to `PATH`, or set **Settings → ffmpeg_path** to a name on PATH (`ffmpeg` / `ffmpeg.exe`) or a binary inside the app folder.
 
 <details>
 <summary>Verify your download (about a minute)</summary>

@@ -43,11 +43,11 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		recording = true
 	}
 	return scheduler.AccountRef{
-		Key:        key,
-		Username:   acc.Username,
-		AutoRecord: acc.AutoRecord,
-		Live:       acc.Live,
-		Recording:  recording,
+		Key:          key,
+		Username:     acc.Username,
+		AutoRecord:   acc.AutoRecord,
+		Live:         acc.Live,
+		Recording:    recording,
 		RoomID:       acc.RoomID,
 		HasRoom:      acc.RoomID != "",
 		CookieStatus: acc.CookieStatus,
@@ -196,14 +196,35 @@ func (s *State) CleanupRetention() int {
 	return n
 }
 
+// runningJobPointersLocked returns every running job (account-mapped or
+// detached) and prunes finished entries from runningJobs. Caller holds s.mu.
+func (s *State) runningJobPointersLocked() []*recorder.Job {
+	jobs := make([]*recorder.Job, 0, len(s.jobs)+len(s.runningJobs))
+	seen := make(map[*recorder.Job]bool, len(s.jobs)+len(s.runningJobs))
+	for _, j := range s.jobs {
+		if j != nil && j.IsRunning() && !seen[j] {
+			seen[j] = true
+			jobs = append(jobs, j)
+		}
+	}
+	for j := range s.runningJobs {
+		if j == nil || !j.IsRunning() {
+			delete(s.runningJobs, j)
+			continue
+		}
+		if !seen[j] {
+			seen[j] = true
+			jobs = append(jobs, j)
+		}
+	}
+	return jobs
+}
+
 // ActiveRecordingPaths mirrors active_recording_paths (resolved paths of
 // jobs actively writing), keyed by canonical absolute path.
 func (s *State) ActiveRecordingPaths() map[string]bool {
 	s.mu.Lock()
-	jobs := make([]*recorder.Job, 0, len(s.jobs))
-	for _, j := range s.jobs {
-		jobs = append(jobs, j)
-	}
+	jobs := s.runningJobPointersLocked()
 	s.mu.Unlock()
 	out := map[string]bool{}
 	for _, j := range jobs {
@@ -270,24 +291,54 @@ func (s *State) Start() bool {
 	return true
 }
 
-// Shutdown mirrors AppState.shutdown's Go-relevant parts.
+// shutdownGrace bounds how long Shutdown waits for stopped jobs to finalize
+// and convert: long enough to outlast the 12s stop watchdog plus normal ffmpeg
+// finalization, short enough that a stuck job cannot hang app exit forever.
+const shutdownGrace = 30 * time.Second
+
+// ShutdownCh closes once when Shutdown begins. SSE handlers select on it so
+// HTTP shutdown is never blocked by open event streams.
+func (s *State) ShutdownCh() <-chan struct{} { return s.shutdownCh }
+
+// Shutdown mirrors AppState.shutdown's Go-relevant parts: stop active capture
+// jobs, then wait (bounded) for their goroutines to finalize/convert before the
+// process exits. Safe to call repeatedly or concurrently.
 func (s *State) Shutdown() {
-	// Discord clears first so the status does not linger after exit.
-	s.shutdownDiscord()
-	s.shutdownTelemetry()
-	if s.scheduler != nil {
-		s.scheduler.Stop()
-	}
-	s.mu.Lock()
-	s.schedulerRunning = false
-	s.mu.Unlock()
-	if s.pendingStop != nil {
-		select {
-		case <-s.pendingStop:
-		default:
-			close(s.pendingStop)
+	s.shutdownOnce.Do(func() {
+		close(s.shutdownCh)
+		// Discord clears first so the status does not linger after exit.
+		s.shutdownDiscord()
+		s.shutdownTelemetry()
+		if s.scheduler != nil {
+			s.scheduler.Stop()
 		}
-	}
+		s.mu.Lock()
+		s.schedulerRunning = false
+		jobs := s.runningJobPointersLocked()
+		s.mu.Unlock()
+		if s.pendingStop != nil {
+			select {
+			case <-s.pendingStop:
+			default:
+				close(s.pendingStop)
+			}
+		}
+		// Capture pointers before stopping; do not hold s.mu while waiting
+		// (job callbacks acquire s.mu and Save while finalizing).
+		s.StopAll()
+		if len(jobs) == 0 {
+			return
+		}
+		timer := time.NewTimer(shutdownGrace)
+		defer timer.Stop()
+		for _, job := range jobs {
+			select {
+			case <-job.Done():
+			case <-timer.C:
+				return
+			}
+		}
+	})
 }
 
 func (s *State) pendingDeleteLoop() {

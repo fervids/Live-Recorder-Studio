@@ -72,6 +72,14 @@ type Library struct {
 
 	mu      sync.Mutex
 	pending map[string]struct{} // resolved paths queued for deferred delete (state.py:1305)
+
+	fsCacheMu  sync.Mutex
+	fsCache    map[string]faststartCacheEntry
+	fsCacheSeq uint64
+
+	imageMu   sync.Mutex
+	imageJobs map[string]chan struct{} // per-cache-path single-flight
+	imageSem  chan struct{}            // bounds concurrent ffmpeg image jobs
 }
 
 // New returns a Library reading its output directory from outputDir on every
@@ -81,6 +89,9 @@ func New(outputDir func() string, ffmpegPath string) *Library {
 		OutputDir:  outputDir,
 		ffmpegPath: ffmpegPath,
 		pending:    map[string]struct{}{},
+		fsCache:    map[string]faststartCacheEntry{},
+		imageJobs:  map[string]chan struct{}{},
+		imageSem:   make(chan struct{}, maxImageJobs),
 	}
 }
 
@@ -382,7 +393,7 @@ func (l *Library) listEntry(p string, seen map[string]struct{}) (Entry, bool) {
 		MTime:     float64(st.ModTime().UnixNano()) / 1e9, // state.py:3897 st_mtime
 		Status:    "completed",                            // state.py:3898
 		Extension: strings.ToLower(filepath.Ext(name)),    // state.py:3899
-		Faststart: isFaststart(p),                         // state.py:3900
+		Faststart: l.faststart(p, st),                     // state.py:3900
 		Metadata:  readSidecarRaw(withExt(p, ".json")),    // state.py:3901
 	}
 	// Thumbnail URL only when the .jpg sidecar is a file (state.py:3902-3906).
@@ -392,6 +403,53 @@ func (l *Library) listEntry(p string, seen map[string]struct{}) (Entry, bool) {
 		entry.Thumbnail = "/api/recordings/thumb?path=" + url.QueryEscape(p)
 	}
 	return entry, true
+}
+
+const faststartCacheCap = 5000
+
+type faststartCacheEntry struct {
+	size  int64
+	mtime int64
+	value bool
+	seq   uint64
+}
+
+// faststart caches isFaststart by cleaned path + size + modtime so repeated
+// List calls do not reopen unchanged files.
+func (l *Library) faststart(p string, st os.FileInfo) bool {
+	key := foldPath(p)
+	size, mtime := st.Size(), st.ModTime().UnixNano()
+	l.fsCacheMu.Lock()
+	if l.fsCache == nil {
+		l.fsCache = map[string]faststartCacheEntry{}
+	}
+	if e, ok := l.fsCache[key]; ok && e.size == size && e.mtime == mtime {
+		l.fsCacheMu.Unlock()
+		return e.value
+	}
+	l.fsCacheMu.Unlock()
+
+	value := isFaststart(p)
+
+	l.fsCacheMu.Lock()
+	if len(l.fsCache) >= faststartCacheCap {
+		type item struct {
+			key string
+			seq uint64
+		}
+		oldest := make([]item, 0, len(l.fsCache))
+		for k, e := range l.fsCache {
+			oldest = append(oldest, item{k, e.seq})
+		}
+		sort.Slice(oldest, func(i, j int) bool { return oldest[i].seq < oldest[j].seq })
+		for _, it := range oldest[:len(oldest)/5] {
+			delete(l.fsCache, it.key)
+		}
+	}
+	l.fsCacheSeq++
+	l.fsCache[key] = faststartCacheEntry{size: size, mtime: mtime, value: value, seq: l.fsCacheSeq}
+	l.fsCacheMu.Unlock()
+	return value
 }
 
 // isFaststart mirrors AppState._is_faststart (state.py:3588): true when the

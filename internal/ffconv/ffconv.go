@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-const MissingFFmpegMessage = "ffmpeg was not found on PATH or in a bundled/standard install location. Install FFmpeg (https://ffmpeg.org/download.html) and add its bin folder to PATH, or set ffmpeg_path in Settings to the full path of ffmpeg.exe. The raw .flv capture is kept until ffmpeg is available."
+const MissingFFmpegMessage = "ffmpeg was not found on PATH or in a bundled/standard install location. Install FFmpeg (https://ffmpeg.org/download.html) and add its bin folder to PATH, or set ffmpeg_path in Settings to a name on PATH (ffmpeg / ffmpeg.exe) or a binary inside the app folder. The raw .flv capture is kept until ffmpeg is available."
 
 func isWindows() bool { return runtime.GOOS == "windows" }
 

@@ -1,6 +1,6 @@
 # Privacy and telemetry
 
-Your recordings, accounts and cookies stay on your PC. The local server only binds to `127.0.0.1` and shuts down when you close the window. Nothing gets uploaded unless you set that up yourself (a webhook or Telegram, for example).
+Your recordings, accounts and cookies stay on your PC. The local server only binds to `127.0.0.1` and shuts down when you close the window. Nothing gets uploaded unless you set that up yourself (for example, a webhook URL).
 
 ## Data locations
 

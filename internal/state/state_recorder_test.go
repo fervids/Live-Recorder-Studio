@@ -63,7 +63,7 @@ func TestCheckAccountAppliesLiveResult(t *testing.T) {
 		t.Error("last_checked not set")
 	}
 
-	// Unknown outcome must not clear a known-live account.
+	// Unknown outcome must not clear a known-live account or its cached streams.
 	s.fetchOverride = func(username, liveURL, roomID string) liveinfo.Info {
 		return liveinfo.Info{IsUnknown: true, Error: "boom"}
 	}
@@ -73,6 +73,9 @@ func TestCheckAccountAppliesLiveResult(t *testing.T) {
 	}
 	if pub["error"] != "boom" {
 		t.Errorf("unknown error = %v", pub["error"])
+	}
+	if streams, _ := pub["streams"].([]tiktok.Stream); len(streams) != 1 || streams[0].URL != "https://cdn/x.flv" {
+		t.Errorf("unknown check cleared cached streams: %v", pub["streams"])
 	}
 }
 

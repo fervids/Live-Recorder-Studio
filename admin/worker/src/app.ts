@@ -78,10 +78,37 @@ function corsHeaders(request: Request, env: Env): Record<string, string> {
 }
 
 async function readJsonBody(request: Request): Promise<{ value: unknown } | { error: Response }> {
-  const text = await request.text();
-  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
+  const declared = Number(request.headers.get("Content-Length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
     return { error: errorResponse("request body too large", 413) };
   }
+  const body = request.body;
+  if (!body) return { error: errorResponse("request body must be valid JSON", 400) };
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_BODY_BYTES) {
+        await reader.cancel().catch(() => {});
+        return { error: errorResponse("request body too large", 413) };
+      }
+      chunks.push(value);
+    }
+  } catch {
+    await reader.cancel().catch(() => {});
+    return { error: errorResponse("could not read request body", 400) };
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  const text = new TextDecoder("utf-8").decode(bytes);
   try {
     return { value: JSON.parse(text) as unknown };
   } catch {

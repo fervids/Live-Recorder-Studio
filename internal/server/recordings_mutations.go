@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
@@ -73,6 +74,43 @@ func (s *Server) ffmpegSetting() string {
 	return "ffmpeg"
 }
 
+var (
+	optimizeMu       sync.Mutex
+	optimizeInflight = map[string]chan struct{}{}
+)
+
+// claimOptimize gives one recording exclusively to a faststart remux across
+// single-file and optimize-all handlers. wait=true lets a single-file request
+// wait for an already-running optimize-all on the same path.
+func claimOptimize(path string, wait bool) (func(), bool) {
+	key := resolvePathForCompare(path)
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		optimizeMu.Lock()
+		if ch, busy := optimizeInflight[key]; busy {
+			optimizeMu.Unlock()
+			if !wait || !time.Now().Before(deadline) {
+				return nil, false
+			}
+			select {
+			case <-ch:
+			case <-time.After(time.Until(deadline)):
+				return nil, false
+			}
+			continue
+		}
+		done := make(chan struct{})
+		optimizeInflight[key] = done
+		optimizeMu.Unlock()
+		return func() {
+			optimizeMu.Lock()
+			delete(optimizeInflight, key)
+			close(done)
+			optimizeMu.Unlock()
+		}, true
+	}
+}
+
 func (s *Server) recordingOptimizeHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	data, rerr := ctx.bodyObject()
 	if rerr != nil {
@@ -99,6 +137,11 @@ func (s *Server) recordingOptimizeHandler(w http.ResponseWriter, r *http.Request
 		if s.isActiveRecording(rec) {
 			return map[string]any{"ok": false, "status": "error", "error": "Recording is currently in progress"}
 		}
+		release, claimed := claimOptimize(rec, true)
+		if !claimed {
+			return map[string]any{"ok": false, "status": "error", "error": "Recording is being optimized"}
+		}
+		defer release()
 		if err := videoedit.Optimize(context.Background(), ffmpegPath, rec); err != nil {
 			return map[string]any{
 				"ok": false, "status": "error",
@@ -133,7 +176,14 @@ func (s *Server) recordingOptimizeAllHandler(w http.ResponseWriter, r *http.Requ
 				skippedActive = append(skippedActive, rec)
 				continue
 			}
-			if err := videoedit.Optimize(context.Background(), ffmpegPath, rec); err == nil {
+			release, claimed := claimOptimize(rec, false)
+			if !claimed {
+				skippedActive = append(skippedActive, rec)
+				continue
+			}
+			err := videoedit.Optimize(context.Background(), ffmpegPath, rec)
+			release()
+			if err == nil {
 				fixed++
 			} else {
 				failed = append(failed, rec)
@@ -198,6 +248,12 @@ func (s *Server) recordingRepairHandler(w http.ResponseWriter, r *http.Request, 
 }
 
 // --- trim ----------------------------------------------------------------------
+
+// trimHeavyKey distinguishes concurrent trims of the same source by range,
+// mode and output; identical requests still coalesce via submitHeavy dedupe.
+func trimHeavyKey(source string, start, end float64, mode, outputPath, outputName string) string {
+	return fmt.Sprintf("trim:%s|%.6f|%.6f|%s|%s|%s", source, start, end, mode, outputPath, outputName)
+}
 
 var videoNameRe = regexp.MustCompile(`^[A-Za-z0-9 _.-]+$`)
 
@@ -444,7 +500,7 @@ func (s *Server) trimHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx
 	s.State.Log("info", fmt.Sprintf("Trimming %s [%.2fs → %.2fs] to %s (%s mode).",
 		filepath.Base(source), startSec, endSec, outputName, mode))
 
-	snap, token, _ := s.submitHeavy("trim:"+source, func() map[string]any {
+	snap, token, _ := s.submitHeavy(trimHeavyKey(source, startSec, endSec, mode, outputPath, outputName), func() map[string]any {
 		if s.isActiveRecording(source) {
 			return map[string]any{"status": "error", "error": "Recording is currently in progress"}
 		}

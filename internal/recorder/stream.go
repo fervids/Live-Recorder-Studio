@@ -623,9 +623,6 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			j.pushStats()
 			j.sessionDone(final)
 			j.emit("log", fmt.Sprintf("Recording finished: %s", final))
-			// Telegram upload was dropped in the Go port (maintainer
-			// decision, Phase 5): UseTelegram is accepted for settings
-			// compatibility and intentionally does nothing.
 		} else {
 			j.setStats(func(s *Stats) {
 				s.Status = "error"

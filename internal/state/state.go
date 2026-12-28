@@ -22,8 +22,8 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
-	"github.com/fervids/Live-Recorder-Studio/internal/platform"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
+	"github.com/fervids/Live-Recorder-Studio/internal/platform"
 	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/scheduler"
@@ -213,56 +213,54 @@ func strValue(v any) string {
 func DefaultSettings() map[string]any {
 	home, _ := os.UserHomeDir()
 	return map[string]any{
-		"output_dir":            filepath.Join(home, "Videos", "TikTokRecorder"),
-		"poll_interval":         90,
-		"auto_record":           false,
-		"notify_all_live":       false,
-		"max_concurrent":        9,
-		"bitrate":               "",
-		"ffmpeg_path":           "ffmpeg",
-		"telegram":              false,
-		"preview_quality":       "best",
-		"strip_limit":           9,
-		"grid_max_tiles":        16,
-		"min_free_gb":           5,
-		"retention_days":        0,
-		"max_recording_seconds": 0,
-		"theme":                 "dark",
-		"window_material":       "flat",
-		"liquid_glass":          false,
-		"use_tikrec":            true,
-		"check_concurrency":     3,
-		"proxy":                 "",
-		"webhook_url":           "",
-		"discord_presence":      false,
-		"discord_client_id":     "",
-		"notify_on_live":        true,
-		"notify_on_start":       false,
-		"notify_on_finish":      true,
-		"notify_on_error":       true,
-		"notify_sound":          true,
-		"encoder":               "auto",
-		"rate_saver":            true,
-		"cookie_gate_ack":       false,
-		"offline_backoff_max":   900,
-		"resume_window_seconds": 120,
-		"fingerprint_profile":   "chrome136",
-		"locale":                "en-US",
-		"http2_enabled":         true,
-		"tls_version":           "auto",
-		"request_timeout_s":     15,
-		"min_request_gap_ms":    500,
-		"gap_jitter_ms":         700,
-		"jitter_profile":        "lognormal",
-		"jitter_cv":             0.35,
-		"jitter_min_s":          3,
-		"jitter_max_s":          25,
-		"phase_spread":          true,
-		"scheduler_tick_s":      10,
-		"respect_retry_after":   true,
-		"adaptive_enabled":      true,
-		"max_detect_delay_s":    120,
-		"human_window_enabled":  false,
+		"output_dir":               filepath.Join(home, "Videos", "TikTokRecorder"),
+		"poll_interval":            90,
+		"auto_record":              false,
+		"notify_all_live":          false,
+		"max_concurrent":           9,
+		"bitrate":                  "",
+		"ffmpeg_path":              "ffmpeg",
+		"preview_quality":          "best",
+		"grid_max_tiles":           16,
+		"min_free_gb":              5,
+		"retention_days":           0,
+		"max_recording_seconds":    0,
+		"theme":                    "dark",
+		"window_material":          "flat",
+		"liquid_glass":             false,
+		"use_tikrec":               true,
+		"check_concurrency":        3,
+		"proxy":                    "",
+		"webhook_url":              "",
+		"discord_presence":         false,
+		"discord_client_id":        "",
+		"notify_on_live":           true,
+		"notify_on_start":          false,
+		"notify_on_finish":         true,
+		"notify_on_error":          true,
+		"notify_sound":             true,
+		"encoder":                  "auto",
+		"rate_saver":               true,
+		"cookie_gate_ack":          false,
+		"offline_backoff_max":      900,
+		"resume_window_seconds":    120,
+		"fingerprint_profile":      "chrome136",
+		"locale":                   "en-US",
+		"http2_enabled":            true,
+		"tls_version":              "auto",
+		"request_timeout_s":        15,
+		"min_request_gap_ms":       500,
+		"gap_jitter_ms":            700,
+		"jitter_profile":           "lognormal",
+		"jitter_cv":                0.35,
+		"jitter_min_s":             3,
+		"jitter_max_s":             25,
+		"phase_spread":             true,
+		"scheduler_tick_s":         10,
+		"respect_retry_after":      true,
+		"adaptive_enabled":         true,
+		"max_detect_delay_s":       120,
+		"human_window_enabled":     false,
 		"update_check_enabled":     true,
 		"update_last_check":        "",
 		"update_last_seen_version": "",
@@ -557,7 +555,8 @@ type LogEntry struct {
 }
 
 type State struct {
-	mu sync.Mutex
+	mu     sync.Mutex
+	saveMu sync.Mutex // serializes snapshot+persist in Save without holding mu during I/O
 
 	store       *store.Store
 	dataDir     string
@@ -605,9 +604,9 @@ type State struct {
 	// Telemetry client + session counters (Phase 4).
 	telemetryDisabledByBuild bool
 	telemClient              *telemetry.Client
-	telemCompleted int64
-	telemFailed    int64
-	telemErrors    int64
+	telemCompleted           int64
+	telemFailed              int64
+	telemErrors              int64
 
 	discordClient   *discordrpc.Client
 	previewActivity *previewActivity
@@ -622,6 +621,17 @@ type State struct {
 	discordHook      func()
 	pendingStop      chan struct{}
 	pendingOnce      sync.Once
+
+	// persist is the disk writer (store.Save in production; test seam for
+	// deterministic Save-order tests).
+	persist func(store.Payload) error
+
+	// runningJobs retains pointers to live capture jobs even if their account
+	// entry was removed (or the watchdog dropped s.jobs[key]), so their output
+	// stays protected until the job goroutine exits.
+	runningJobs  map[*recorder.Job]struct{}
+	shutdownCh   chan struct{}
+	shutdownOnce sync.Once
 }
 
 // New loads state from the store, mirroring AppState._load's merge rules
@@ -629,25 +639,28 @@ type State struct {
 // that only matter when the live DB is empty — see Phase 2 notes).
 func New(st *store.Store, dataDir, cookiesPath string) *State {
 	s := &State{
-		store:        st,
-		dataDir:      dataDir,
-		cookiesPath:  cookiesPath,
-		Settings:     DefaultSettings(),
-		accounts:     map[string]*Account{},
-		stats:        map[string]map[string]any{},
-		subscribers:  map[chan map[string]any]struct{}{},
-		jobs:         map[string]*recorder.Job{},
-		checking:     map[string]bool{},
-		nextCheck:    map[string]float64{},
-		checkBackoff: map[string]int{},
+		store:         st,
+		dataDir:       dataDir,
+		cookiesPath:   cookiesPath,
+		Settings:      DefaultSettings(),
+		accounts:      map[string]*Account{},
+		stats:         map[string]map[string]any{},
+		subscribers:   map[chan map[string]any]struct{}{},
+		jobs:          map[string]*recorder.Job{},
+		checking:      map[string]bool{},
+		nextCheck:     map[string]float64{},
+		checkBackoff:  map[string]int{},
 		manualStop:    map[string]bool{},
 		resumePending: map[string]bool{},
 		offlineSince:  map[string]float64{},
-		lastJobEnd:   map[string]float64{},
-		starting:     map[string]bool{},
-		apiPool:      map[string][]*pooledAPI{},
-		avatarCl:     map[string]*httpclient.Client{},
+		lastJobEnd:    map[string]float64{},
+		starting:      map[string]bool{},
+		apiPool:       map[string][]*pooledAPI{},
+		avatarCl:      map[string]*httpclient.Client{},
+		runningJobs:   map[*recorder.Job]struct{}{},
+		shutdownCh:    make(chan struct{}),
 	}
+	s.persist = s.store.Save
 	payload, err := st.Load()
 	if err != nil {
 		s.loadFailed = true
@@ -907,6 +920,8 @@ func (s *State) payloadLocked() store.Payload {
 // Save persists state, mirroring AppState.save (load-failed guard,
 // rate-limited persist-failure log).
 func (s *State) Save() {
+	s.saveMu.Lock()
+	defer s.saveMu.Unlock()
 	s.mu.Lock()
 	if s.loadFailed {
 		s.mu.Unlock()
@@ -915,7 +930,7 @@ func (s *State) Save() {
 	}
 	payload := s.payloadLocked()
 	s.mu.Unlock()
-	if err := s.store.Save(payload); err != nil {
+	if err := s.persist(payload); err != nil {
 		s.logPersistFailureLocked()
 	}
 }
@@ -937,6 +952,7 @@ func (s *State) logPersistFailureLocked() {
 // ---------------------------------------------------------------------------
 
 func (s *State) Log(level, message string) {
+	message = s.scrubText(message)
 	entry := LogEntry{TS: float64(time.Now().UnixMilli()) / 1000, Level: level, Message: message}
 	s.mu.Lock()
 	s.logs = append(s.logs, entry)
@@ -982,6 +998,11 @@ func (s *State) Unsubscribe(q chan map[string]any) {
 
 // Broadcast mirrors broadcast(): msg = {type, ts, **payload}, drop on full.
 func (s *State) Broadcast(kind string, payload map[string]any) {
+	select {
+	case <-s.shutdownCh:
+		return
+	default:
+	}
 	msg := map[string]any{"type": kind, "ts": float64(time.Now().UnixMilli()) / 1000}
 	for k, v := range payload {
 		msg[k] = v
@@ -1131,30 +1152,30 @@ func (s *State) publicAccountLocked(a *Account, includeStreams bool) map[string]
 		bytesWritten = st.BytesWritten
 	}
 	return map[string]any{
-		"username":       a.Username,
-		"platform":       a.Platform,
-		"auto_record":    a.AutoRecord,
-		"live":           a.Live,
-		"viewers":        a.Viewers,
-		"likes":          a.Likes,
-		"title":          a.Title,
-		"nickname":       a.Nickname,
-		"avatar":         a.Avatar,
-		"cover":          a.Cover,
-		"avatar_cached":  avatarCached,
-		"room_id":        a.RoomID,
-		"streams":        streams,
-		"last_checked":   a.LastChecked,
-		"error":          a.Error,
-		"recording":      recording,
-		"elapsed":        round1(elapsed),
-		"bytes":          bytesWritten,
-		"job_status":     jobStatus,
-		"cookie_profile": cp,
-		"tags":           tags,
-		"notes":          a.Notes,
-		"priority":       a.Priority,
-		"cookie_status":  a.CookieStatus,
+		"username":          a.Username,
+		"platform":          a.Platform,
+		"auto_record":       a.AutoRecord,
+		"live":              a.Live,
+		"viewers":           a.Viewers,
+		"likes":             a.Likes,
+		"title":             a.Title,
+		"nickname":          a.Nickname,
+		"avatar":            a.Avatar,
+		"cover":             a.Cover,
+		"avatar_cached":     avatarCached,
+		"room_id":           a.RoomID,
+		"streams":           streams,
+		"last_checked":      a.LastChecked,
+		"error":             a.Error,
+		"recording":         recording,
+		"elapsed":           round1(elapsed),
+		"bytes":             bytesWritten,
+		"job_status":        jobStatus,
+		"cookie_profile":    cp,
+		"tags":              tags,
+		"notes":             a.Notes,
+		"priority":          a.Priority,
+		"cookie_status":     a.CookieStatus,
 		"cookie_checked_at": a.CookieCheckedAt,
 		"last_failure_kind": a.LastFailureKind,
 	}

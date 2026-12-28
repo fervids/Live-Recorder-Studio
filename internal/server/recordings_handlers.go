@@ -26,8 +26,16 @@ func (s *Server) recordingEntries() []recordings.Entry {
 	if entries == nil {
 		entries = []recordings.Entry{}
 	}
+	// Snapshot active paths once (same keys as isActiveRecording) rather than
+	// rebuilding the map for every entry.
+	var active map[string]bool
+	if s.ActiveRecordingPaths != nil {
+		active = s.ActiveRecordingPaths()
+	} else {
+		active = s.State.ActiveRecordingPaths()
+	}
 	for i := range entries {
-		entries[i].Recording = s.isActiveRecording(entries[i].Path)
+		entries[i].Recording = active[resolvePathForCompare(entries[i].Path)]
 	}
 	return entries
 }
@@ -43,6 +51,10 @@ func (s *Server) recordingThumbHandler(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, "Thumbnail not found", 404)
 		return
 	}
+	if s.isActiveRecording(rec) {
+		s.writeError(w, r, "Recording is currently in progress", 409)
+		return
+	}
 	data, ok := lib.ThumbnailJPEG(rec)
 	if !ok {
 		s.writeError(w, r, "Thumbnail not found", 404)
@@ -56,6 +68,10 @@ func (s *Server) recordingFilmstripHandler(w http.ResponseWriter, r *http.Reques
 	rec, ok := lib.SafePath(r.URL.Query().Get("path"), true)
 	if !ok {
 		s.writeError(w, r, "Filmstrip not found", 404)
+		return
+	}
+	if s.isActiveRecording(rec) {
+		s.writeError(w, r, "Recording is currently in progress", 409)
 		return
 	}
 	data, ok := lib.FilmstripJPEG(rec)
@@ -134,6 +150,10 @@ func (s *Server) scrubProxyPostHandler(w http.ResponseWriter, r *http.Request, c
 	rec, ok := lib.SafePath(pVal, true)
 	if !ok || !isMP4Path(rec) {
 		s.writeError(w, r, "File not found", 404)
+		return
+	}
+	if s.isActiveRecording(rec) {
+		s.writeError(w, r, "Recording is currently in progress", 409)
 		return
 	}
 	proxy := recordings.ScrubProxyPath(rec)

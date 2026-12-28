@@ -62,7 +62,7 @@ The Go modules in `go.mod` — MyGo for the window, tray and updater, `modernc.o
 
 ## FFmpeg lookup order
 
-`ffmpeg_path` in settings, then `ffmpeg` on `PATH`, then a bundled or standard install. An explicit setting always wins.
+`ffmpeg_path` in settings (a name on PATH such as `ffmpeg` / `ffmpeg.exe`, or a binary inside the app folder), then `ffmpeg` on `PATH`, then a bundled or standard install. An explicit setting always wins.
 
 ## Preview pipeline
 

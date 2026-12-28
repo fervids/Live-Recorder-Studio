@@ -300,10 +300,22 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 			s.writeBytes(w, r, 200, []byte(text), "application/vnd.apple.mpegurl", nil)
 			return
 		}
-		write, _ := s.chunkStart(w, r, "video/mp2t")
+		if !stream.Allowed(target) {
+			s.writeError(w, r, "HLS asset unavailable", 502)
+			return
+		}
+		// PipeAsset opens the upstream inside the callback loop, so delay chunk
+		// headers until the first byte arrives: a connect-phase failure can
+		// still be returned as a 502 JSON error instead of an empty 200.
+		var writeLive func([]byte) error
+		var started bool
 		var gone atomic.Bool
 		writeChunk := func(b []byte) error {
-			if err := write(b); err != nil {
+			if !started {
+				started = true
+				writeLive, _ = s.chunkStart(w, r, "video/mp2t")
+			}
+			if err := writeLive(b); err != nil {
 				gone.Store(true)
 				return err
 			}
@@ -313,6 +325,10 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 		if err != nil && !gone.Load() {
 			s.notePreviewFailure(name, err)
 			s.State.Log("error", "HLS asset stream failed: "+s.scrubText(err.Error()))
+			if !started {
+				s.writeError(w, r, "HLS asset unavailable", 502)
+				return
+			}
 		}
 	default:
 		s.writeError(w, r, "Not found", 404)

@@ -32,7 +32,7 @@ From Studio: preview a live, then hit **Record**. The Activity page shows what's
 - Recording writes the stream to disk and normalizes timestamps before FFmpeg converts to MP4.
 - If no encoder is available, only conversion breaks; preview keeps working.
 - Failed conversions keep raw footage as a plain `.flv` instead of an `_flv.mp4`.
-- FFmpeg lookup order: `ffmpeg_path` in settings, then `ffmpeg` on `PATH`, then a bundled or standard install (including `imageio-ffmpeg` if present). An explicit setting always wins.
+- FFmpeg lookup order: `ffmpeg_path` in settings (a name on PATH such as `ffmpeg` / `ffmpeg.exe`, or a binary inside the app folder), then `ffmpeg` on `PATH`, then a bundled or standard install (including `imageio-ffmpeg` if present). An explicit setting always wins.
 
 ## Disk safety
 

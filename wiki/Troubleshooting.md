@@ -2,7 +2,7 @@
 
 ## "WinError 2" / "ffmpeg was not found"
 
-Preview still works, but recordings stay as raw `.flv` until FFmpeg is available. Install it and add its `bin` folder to `PATH`, or set the full path to `ffmpeg.exe` in **Settings → ffmpeg_path**, then restart.
+Preview still works, but recordings stay as raw `.flv` until FFmpeg is available. Install it and add its `bin` folder to `PATH`, or set **Settings → ffmpeg_path** to a name on PATH (`ffmpeg` / `ffmpeg.exe`) or a binary inside the app folder, then restart.
 
 ## The window won't open
 

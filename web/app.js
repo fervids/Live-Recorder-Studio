@@ -5346,7 +5346,8 @@ function openEditorResult() {
 
 function pollEditJob(jobId, token) {
   return new Promise((resolve, reject) => {
-    const deadline = Date.now() + 10 * 60 * 1000;
+    // Backend TrimTimeout is 2h; keep the UI polling past it with queue margin.
+    const deadline = Date.now() + 125 * 60 * 1000;
     let failures = 0;
     const finish = (fn, value) => {
       clearTimeout(state.editPollTimer);
@@ -5386,7 +5387,8 @@ function pollEditJob(jobId, token) {
 // job to be published so the normal progress poller can take over.
 function waitForHeavyJob(heavyToken, editToken) {
   return new Promise((resolve, reject) => {
-    const deadline = Date.now() + 20 * 1000;
+    // Server waits up to 30s for a heavy slot before reporting an error.
+    const deadline = Date.now() + 45 * 1000;
     const tick = async () => {
       if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
       if (Date.now() > deadline) { reject(new Error("Trim is still queued. Check Activity")); return; }
@@ -5415,7 +5417,8 @@ function waitForHeavyJob(heavyToken, editToken) {
    job can still report ok:false (ffmpeg failed), so success requires a
    done status with ok not false. */
 async function pollOptimizeJob(token) {
-  const deadline = Date.now() + 10 * 60 * 1000;
+  // OptimizeTimeout is 30m plus up to 30s of heavy-slot queue time.
+  const deadline = Date.now() + 35 * 60 * 1000;
   let failures = 0;
   for (;;) {
     if (Date.now() > deadline) throw new Error("Optimize timed out. Check Activity");
@@ -5924,7 +5927,6 @@ function fillSettings() {
   $("#setFfmpeg").value = s.ffmpeg_path || "ffmpeg";
   $("#setBitrate").value = s.bitrate || "";
   $("#setEncoder").value = s.encoder || "auto";
-  $("#setTelegram").checked = !!s.telegram;
   $("#setAutoRecord").checked = !!s.auto_record;
   $("#setNotifyAllLive").checked = !!s.notify_all_live;
   $("#setPoll").value = s.poll_interval ?? 90;
@@ -6041,7 +6043,6 @@ async function saveSettings(savedMessage = "Settings saved") {
     ffmpeg_path: $("#setFfmpeg").value.trim() || "ffmpeg",
     bitrate: $("#setBitrate").value.trim(),
     encoder: $("#setEncoder").value,
-    telegram: $("#setTelegram").checked,
     auto_record: $("#setAutoRecord").checked,
     notify_all_live: $("#setNotifyAllLive").checked,
     poll_interval: Math.max(65, Number($("#setPoll").value) || 90),
@@ -7507,7 +7508,6 @@ $("#resetSettings").addEventListener("click", async () => {
   $("#setFfmpeg").value = "ffmpeg";
   $("#setBitrate").value = "";
   $("#setEncoder").value = "auto";
-  $("#setTelegram").checked = false;
   $("#setAutoRecord").checked = false;
   $("#setNotifyAllLive").checked = false;
   $("#setPoll").value = 90;

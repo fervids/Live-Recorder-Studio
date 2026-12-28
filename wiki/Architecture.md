@@ -37,7 +37,7 @@ All outbound requests behave like one coherent human browser session: media requ
 
 ## Upload
 
-Telegram upload was dropped in the Go port; the `telegram` setting is still accepted for compatibility.
+Telegram upload was dropped in the Go port; its setting and UI control were removed.
 
 ## Frontend
 

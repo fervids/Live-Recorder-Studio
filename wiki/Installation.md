@@ -11,7 +11,7 @@ Each release ships two artifacts — pick either one, both only from the [Releas
 
 Keep the portable folder together: `TikTokLiveRecorder.exe` (a Go binary) sits at the folder root next to the bundled `ffmpeg.exe`, `licenses\` holds the app, FFmpeg and third-party notices, and `README.txt` inside the folder is a compact quick start. To uninstall the portable build, delete the folder; the installer build uninstalls like any other Windows app.
 
-FFmpeg is bundled in the release zip and installed by the installer. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself or point to it in **Settings → ffmpeg_path** (spaces in the path are fine).
+FFmpeg is bundled in the release zip and installed by the installer. If yours is missing it, install [FFmpeg](https://ffmpeg.org/download.html) yourself and add its `bin` folder to `PATH`, or set **Settings → ffmpeg_path** to a name on PATH (`ffmpeg` / `ffmpeg.exe`) or a binary inside the app folder (relative paths with spaces are fine).
 
 > **Only download from this repo's Releases page.** Lookalike sites and "mirror" download buttons are a common way to spread malware. See [Verifying downloads](#verifying-downloads).
 

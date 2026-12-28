@@ -278,7 +278,11 @@ func main() {
 		for _, ps := range auxServers {
 			_ = ps.Close()
 		}
-		_ = httpServer.Shutdown(context.Background())
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := httpServer.Shutdown(ctx); err != nil {
+			_ = httpServer.Close()
+		}
 	}
 	log.Printf("TikTok Live Recorder UI running at %s", url)
 	appState.Start()

@@ -10,9 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	netip "net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -23,14 +21,15 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
-	"github.com/fervids/Live-Recorder-Studio/internal/platform"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
+	"github.com/fervids/Live-Recorder-Studio/internal/platform"
 	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/telemetry"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
+	"github.com/fervids/Live-Recorder-Studio/internal/webhook"
 )
 
 // ---------------------------------------------------------------------------
@@ -387,38 +386,12 @@ func (s *State) storeCachedAvatar(username, blobB64 string) {
 // Webhook notify (mirror utils/notifier.notify_async/send_webhook)
 // ---------------------------------------------------------------------------
 
-func validateWebhookURLSimple(raw string) bool {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User != nil {
-		return false
+func (s *State) notificationContent(title, message string) string {
+	content := s.scrubText(message)
+	if title != "" {
+		content = "**" + s.scrubText(title) + "**\n" + content
 	}
-	if !strings.EqualFold(u.Scheme, "https") {
-		return false
-	}
-	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	if host == "" {
-		return false
-	}
-	for _, suffix := range []string{".test", ".example", ".invalid"} {
-		if host == suffix[1:] || strings.HasSuffix(host, suffix) {
-			return true
-		}
-	}
-	addrs, err := net.LookupIP(host)
-	if err != nil || len(addrs) == 0 {
-		return true
-	}
-	for _, a := range addrs {
-		ip, ok := netip.AddrFromSlice(a)
-		if !ok {
-			return false
-		}
-		ip = ip.Unmap()
-		if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-			return false
-		}
-	}
-	return true
+	return content
 }
 
 func (s *State) notify(title, message, kind, enabledKey string) {
@@ -429,14 +402,11 @@ func (s *State) notify(title, message, kind, enabledKey string) {
 	if rawURL == "" {
 		return
 	}
+	content := s.notificationContent(title, message)
 	go func() {
 		target := strings.TrimSpace(rawURL)
-		if !validateWebhookURLSimple(target) {
+		if !webhook.ValidForSend(target) {
 			return
-		}
-		content := message
-		if title != "" {
-			content = "**" + title + "**\n" + message
 		}
 		payload, _ := json.Marshal(map[string]string{"content": content, "username": "TikTok Live Recorder"})
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -834,6 +804,10 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		if streams == nil {
 			streams = []tiktok.Stream{}
 		}
+	} else if unknown && wasLive && len(accNow.Streams) > 0 {
+		// Transient failure: keep cached stream URLs so preview stays usable
+		// until the next check resolves the stream.
+		streams = accNow.Streams
 	}
 	accNow.Live = effectiveLive
 	accNow.Viewers = info.Viewers
@@ -1193,7 +1167,6 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		Proxy:             proxyStr,
 		Bitrate:           settingStr(settingsSnap, "bitrate", ""),
 		FFmpegPath:        settingOr(settingStr(settingsSnap, "ffmpeg_path", ""), "ffmpeg"),
-		UseTelegram:       settingBool(settingsSnap, "telegram", false),
 		MinFreeGB:         minFreeGB,
 		Encoder:           settingOr(settingStr(settingsSnap, "encoder", ""), "auto"),
 		DurationSec:       int(maxInt64(0, toIntLoose(settingsSnap["max_recording_seconds"], 0))),
@@ -1218,6 +1191,13 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		s.onJobStats(key, stats, job)
 	}
 	s.jobs[key] = job
+	s.runningJobs[job] = struct{}{}
+	go func() {
+		<-job.Done()
+		s.mu.Lock()
+		delete(s.runningJobs, job)
+		s.mu.Unlock()
+	}()
 	s.starting[key] = true
 	username := acc.Username
 	job.Start()
@@ -1308,12 +1288,25 @@ func (s *State) stopWatchdog(key string, job *recorder.Job, username string) {
 func (s *State) StopAll() {
 	s.mu.Lock()
 	keys := make([]string, 0, len(s.jobs))
-	for k := range s.jobs {
+	mapped := make(map[*recorder.Job]bool, len(s.jobs))
+	for k, j := range s.jobs {
 		keys = append(keys, k)
+		if j != nil {
+			mapped[j] = true
+		}
+	}
+	var orphans []*recorder.Job
+	for _, j := range s.runningJobPointersLocked() {
+		if !mapped[j] {
+			orphans = append(orphans, j)
+		}
 	}
 	s.mu.Unlock()
 	for _, k := range keys {
 		s.StopRecording(k)
+	}
+	for _, j := range orphans {
+		j.RequestStop()
 	}
 }
 
@@ -1349,12 +1342,13 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 	switch kind {
 	case "log":
 		msg, _ := payload["message"].(string)
-		s.Log("info", msg)
+		s.Log("info", msg) // State.Log scrubs before storing/broadcasting/telemetry
 	case "error":
 		msg, _ := payload["message"].(string)
 		s.Log("error", fmt.Sprintf("@%s: %s", usernameForLog, msg))
 	case "finished", "session_saved":
 		stats, _ := payload["stats"].(recorder.Stats)
+		cleanMessage := s.scrubText(stats.Message)
 		fileVal, _ := payload["file"].(string)
 		_ = fileVal
 		var session map[string]any
@@ -1366,7 +1360,7 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 				delete(s.jobProgress, key)
 				accepts = true
 				if stats.Status == "error" {
-					kind, _, _ := telemetry.ClassifyError(stats.Message, "recording")
+					kind, _, _ := telemetry.ClassifyError(cleanMessage, "recording")
 					accRef.LastFailureKind = kind
 					// Phase 1c: arm resume for a dropped live stream (not a
 					// permanent failure such as ffmpeg missing or disk full).
@@ -1428,10 +1422,10 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 			s.notify("Recording saved", fmt.Sprintf("@%s: %s", usernameForLog, filepath.Base(stats.OutputFile)), "done", "notify_on_finish")
 		} else if accepts && stats.Status == "error" {
 			if client := s.telemetryClient(); client != nil {
-				kind, stage, detail := telemetry.ClassifyError(stats.Message, "recording")
+				kind, stage, detail := telemetry.ClassifyError(cleanMessage, "recording")
 				client.RecordingFailed(stats.Elapsed, kind, stage, detail, stats.LiveURLIndex, stats.LiveURLTotal, usernameForLog)
 			}
-			s.notify("Recording failed", fmt.Sprintf("@%s: %s", usernameForLog, stats.Message), "error", "notify_on_error")
+			s.notify("Recording failed", fmt.Sprintf("@%s: %s", usernameForLog, cleanMessage), "error", "notify_on_error")
 		}
 		s.Broadcast("recordings", map[string]any{})
 		s.Broadcast("stats", map[string]any{"stats": s.StatsPublic()})

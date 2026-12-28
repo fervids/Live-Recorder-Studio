@@ -69,7 +69,7 @@ func checkMP4File(path string) error {
 }
 
 // Optimize mirrors AppState.optimize_recording (state.py:3622): remux with
-// +faststart via a .faststart.tmp.mp4 sibling, atomically replacing the
+// +faststart via a unique .faststart.*.tmp.mp4 sibling, atomically replacing the
 // original. Already-faststart files are a no-op success. Python's
 // safe-path/pending-delete/active guards and its failure logging are the
 // caller's job; here failures are TrimErrors and the temp file is removed.
@@ -84,7 +84,17 @@ func Optimize(ctx context.Context, ffmpegPath, path string) error {
 		return nil
 	}
 	ffmpeg := ffconv.ResolveFFmpeg(ffmpegPath)
-	tmp := withExt(path, ".faststart.tmp.mp4") // state.py:3631
+	stem := filepath.Base(path)
+	stem = stem[:len(stem)-len(filepath.Ext(stem))]
+	// Unique .tmp.mp4 sibling: avoids collisions with concurrent optimizers
+	// while staying excluded from the recordings listing.
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), "."+stem+".faststart.*.tmp.mp4")
+	if err != nil {
+		return err
+	}
+	tmp := tmpFile.Name()
+	_ = tmpFile.Close()
+	_ = os.Chmod(tmp, 0o644)
 	args := buildOptimizeArgs(ffmpeg, path, tmp)
 	if err := runFFmpegSimple(ctx, args, OptimizeTimeout, "optimizing"); err != nil {
 		_ = os.Remove(tmp)

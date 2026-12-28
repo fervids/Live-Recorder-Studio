@@ -271,6 +271,45 @@ func TestCleanupRetention(t *testing.T) {
 	}
 }
 
+func TestCleanupRetentionSkipsUnprovenRootMP4(t *testing.T) {
+	lib, out, _ := newTestLibrary(t)
+	old := time.Now().Add(-10 * 24 * time.Hour)
+
+	// Loose, unproven MP4 directly in the output root must survive.
+	unproven := filepath.Join(out, "random-home-video.mp4")
+	writeFile(t, unproven, "x")
+	// App-named TK_ file and owned sidecar in the output root are still expired.
+	tkRoot := filepath.Join(out, "TK_live_2020.mp4")
+	writeFile(t, tkRoot, "x")
+	owned := filepath.Join(out, "owned.mp4")
+	writeFile(t, owned, "x")
+	writeFile(t, filepath.Join(out, "owned.json"), `{"file":"owned.mp4"}`)
+	// Creator subfolders keep deleting old unproven MP4s (existing behavior).
+	sub := filepath.Join(out, "creator1", "old.mp4")
+	writeFile(t, sub, "x")
+
+	for _, p := range []string{unproven, tkRoot, owned, sub} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := lib.CleanupRetention(1)
+	if err != nil {
+		t.Fatalf("CleanupRetention err = %v", err)
+	}
+	if n != 3 {
+		t.Fatalf("deleted %d, want 3", n)
+	}
+	if !existsPath(unproven) {
+		t.Fatal("unproven loose root MP4 was deleted")
+	}
+	for _, p := range []string{tkRoot, owned, sub} {
+		if existsPath(p) {
+			t.Fatalf("expected expired recording remains: %s", p)
+		}
+	}
+}
+
 func TestCleanupRetentionSkipsActive(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 	dir := filepath.Join(out, "creator1")

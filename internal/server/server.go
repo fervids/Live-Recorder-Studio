@@ -874,6 +874,8 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		select {
 		case <-r.Context().Done():
 			return
+		case <-s.State.ShutdownCh():
+			return
 		case msg := <-q:
 			if !write([]byte("data: " + string(jsonBytes(msg)) + "\n\n")) {
 				return
