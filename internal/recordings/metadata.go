@@ -249,7 +249,7 @@ func SidecarPaths(recording string, sidecar *Sidecar) []string {
 	if validated {
 		out = append(out, withExt(recording, ".json"), withExt(recording, ".jpg"))
 	}
-	for _, suffix := range []string{ScrubProxySuffix, LegacyScrubProxyV2Suffix, LegacyScrubProxySuffix, FilmstripSuffix, LegacyFilmstripSuffix, ".filmstrip.tmp.jpg", ".scrub.tmp.mp4"} {
+	for _, suffix := range []string{ScrubProxySuffix, LegacyScrubProxyV2Suffix, LegacyScrubProxySuffix, FilmstripSuffix, LegacyFilmstripV2Suffix, LegacyFilmstripSuffix, ".filmstrip.tmp.jpg", ".scrub.tmp.mp4"} {
 		out = append(out, withExt(recording, suffix))
 	}
 	return out

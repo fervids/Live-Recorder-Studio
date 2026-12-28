@@ -1506,6 +1506,7 @@ func (s *State) createRecordingSidecar(filePath string, stats recorder.Stats) {
 		return
 	}
 	_, _ = lib.ThumbnailJPEG(filePath)
-	s.Log("info", fmt.Sprintf("Saved metadata and thumbnail for %s.", filepath.Base(filePath)))
+	_, _ = lib.FilmstripJPEG(filePath)
+	s.Log("info", fmt.Sprintf("Saved metadata and previews for %s.", filepath.Base(filePath)))
 	s.Broadcast("recordings", map[string]any{})
 }

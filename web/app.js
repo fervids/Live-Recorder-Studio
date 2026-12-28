@@ -76,10 +76,10 @@ const state = {
   lastSeekAt: 0,
   filmstripURL: null,
   filmstripCache: new Map(),
+  filmstripRequests: new Map(),
   filmstripTimer: 0,
   filmstripEpoch: 0,
   filmstripBuilding: false,
-  filmstripRebuild: false,
   // All-intra low-res proxy used for frame-by-frame drag/step previews. It is
   // generated lazily by the backend and only shown while the player is paused.
   proxy: {
@@ -4091,9 +4091,6 @@ function activateScrubProxy(rec, token, generation) {
   video.addEventListener("loadedmetadata", () => {
     if (token === state.scrubToken && generation === state.proxy.generation) {
       state.proxy.ready = true;
-      if (state.playerRec) state.filmstripCache.delete(filmstripKey(state.playerRec));
-      if (state.filmstripBuilding) state.filmstripRebuild = true;
-      else scheduleFilmstrip();
     }
   }, { once: true });
   video.addEventListener("error", () => {
@@ -4731,10 +4728,10 @@ function drawFrame(ctx, video, dx, dy, dw, dh) {
   ctx.drawImage(video, dx + (dw - w) / 2, dy + (dh - h) / 2, w, h);
 }
 
-const FILMSTRIP_FRAMES = 24;
+const FILMSTRIP_FRAMES = 12;  // matches internal/recordings FilmstripFrames
 const FILMSTRIP_CACHE_LIMIT = 40;
-const FILMSTRIP_DELAY_MS = 400;
-const FILMSTRIP_IDLE_MS = 700;
+const FILMSTRIP_DELAY_MS = 120;
+const FILMSTRIP_IDLE_MS = 250;
 
 function playerSeekIdle() {
   return !state.pendingSeek && state.seekInFlight == null
@@ -4745,9 +4742,92 @@ function filmstripKey(rec) {
   return `${rec.path}|${rec.mtime || 0}|${rec.size || 0}`;
 }
 
+function ensureFilmstripResize(el) {
+  if (!el || el._filmstripResizeBound) return;
+  el._filmstripResizeBound = true;
+  if (typeof ResizeObserver !== "function") return;
+  let lastW = 0, lastH = 0;
+  const ro = new ResizeObserver(() => {
+    const r = el.getBoundingClientRect();
+    if (r.width === lastW && r.height === lastH) return;
+    lastW = r.width;
+    lastH = r.height;
+    if (el._filmstripImage) drawFilmstripCanvas(el, el._filmstripImage);
+  });
+  ro.observe(el);
+}
+
+function drawFilmstripCanvas(el, img) {
+  const rect = el.getBoundingClientRect();
+  if (!img || !img.naturalWidth || !img.naturalHeight || rect.width < 1 || rect.height < 1) return;
+  let canvas = el.querySelector("canvas");
+  if (!canvas) {
+    canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    el.replaceChildren(canvas);
+  }
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const cw = Math.max(1, Math.round(rect.width * dpr));
+  const ch = Math.max(1, Math.round(rect.height * dpr));
+  if (canvas.width !== cw || canvas.height !== ch) {
+    canvas.width = cw;
+    canvas.height = ch;
+  }
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.fillStyle = "#0a0b0d";
+  ctx.fillRect(0, 0, cw, ch);
+  const frameW = img.naturalWidth / FILMSTRIP_FRAMES;
+  const frameH = img.naturalHeight;
+  const srcAspect = frameW / frameH;
+  for (let i = 0; i < FILMSTRIP_FRAMES; i++) {
+    const x0 = Math.round((i * cw) / FILMSTRIP_FRAMES);
+    const x1 = Math.round(((i + 1) * cw) / FILMSTRIP_FRAMES);
+    const tw = x1 - x0;
+    if (tw <= 0) continue;
+    const dstAspect = tw / ch;
+    let sx = 0, sy = 0, sw = frameW, sh = frameH;
+    if (srcAspect > dstAspect) {
+      sw = frameH * dstAspect;
+      sx = (frameW - sw) / 2;
+    } else if (srcAspect < dstAspect) {
+      sh = frameW / dstAspect;
+      sy = (frameH - sh) / 2;
+    }
+    ctx.drawImage(img, i * frameW + sx, sy, sw, sh, x0, 0, tw, ch);
+  }
+}
+
+function clearFilmstrip(el) {
+  if (!el) return;
+  el._filmstripSeq = (el._filmstripSeq || 0) + 1;
+  el._filmstripImage = null;
+  el.replaceChildren();
+}
+
+function paintFilmstrip(el, dataUrl) {
+  if (!el) return;
+  if (!dataUrl) {
+    clearFilmstrip(el);
+    return;
+  }
+  ensureFilmstripResize(el);
+  const seq = (el._filmstripSeq || 0) + 1;
+  el._filmstripSeq = seq;
+  const img = new Image();
+  img.onload = () => {
+    if (el._filmstripSeq !== seq) return;
+    el._filmstripImage = img;
+    drawFilmstripCanvas(el, img);
+  };
+  img.src = dataUrl;
+}
+
 function applyCachedFilmstrip(rec) {
   const cached = rec ? state.filmstripCache.get(filmstripKey(rec)) : null;
-  $("#filmstrip").style.backgroundImage = cached ? `url(${cached})` : "";
+  const el = $("#filmstrip");
+  if (cached) paintFilmstrip(el, cached);
+  else clearFilmstrip(el);
   return !!cached;
 }
 
@@ -4758,6 +4838,43 @@ function rememberFilmstrip(rec, dataUrl) {
   while (state.filmstripCache.size > FILMSTRIP_CACHE_LIMIT) {
     state.filmstripCache.delete(state.filmstripCache.keys().next().value);
   }
+}
+
+async function fetchFilmstripData(rec) {
+  if (!rec) return null;
+  const key = filmstripKey(rec);
+  const cached = state.filmstripCache.get(key);
+  if (cached) return cached;
+  const pending = state.filmstripRequests.get(key);
+  if (pending) return pending;
+  const request = (async () => {
+    try {
+      const url = `/api/recordings/filmstrip?path=${encodeURIComponent(rec.path)}`;
+      const resp = await fetch(url, { cache: "force-cache" });
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+      if (typeof dataUrl !== "string" || !dataUrl) return null;
+      rememberFilmstrip(rec, dataUrl);
+      return dataUrl;
+    } catch (_) {
+      return null;
+    } finally {
+      state.filmstripRequests.delete(key);
+    }
+  })();
+  state.filmstripRequests.set(key, request);
+  return request;
+}
+
+function prefetchFilmstrip(rec) {
+  if (!rec || state.filmstripCache.has(filmstripKey(rec))) return;
+  fetchFilmstripData(rec);
 }
 
 function waitVideoMetadata(v, timeoutMs = 4000) {
@@ -4826,16 +4943,21 @@ function scheduleFilmstrip() {
   clearTimeout(state.filmstripTimer);
   state.filmstripTimer = 0;
   if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
-  // The hidden filmstrip decoder must never compete with playback: build the
-  // strip only while the main player is paused and the user is not dragging.
+  // The strip is only drawn while the main player is paused and the user is
+  // not dragging; prefetching may already have cached it during playback.
   if (!$("#recordingPlayer").paused || state.scrubbing) return;
+  const cached = state.filmstripCache.get(filmstripKey(state.playerRec));
+  if (cached) {
+    paintFilmstrip($("#filmstrip"), cached);
+    return;
+  }
   state.filmstripTimer = setTimeout(() => {
     state.filmstripTimer = 0;
     if (!$("#playerModal").classList.contains("open") || !state.playerRec) return;
     if (!$("#recordingPlayer").paused || state.scrubbing) return;
     if (!playerSeekIdle()) {
-      // Wait for held arrow keys / an in-flight seek to settle before starting
-      // 24 preview seeks of our own.
+      // Wait for held arrow keys / an in-flight seek to settle before
+      // requesting the strip.
       scheduleFilmstrip();
       return;
     }
@@ -4848,37 +4970,17 @@ async function buildFilmstrip(token, epoch, rec) {
   const key = filmstripKey(rec);
   const cached = state.filmstripCache.get(key);
   if (cached) {
-    $("#filmstrip").style.backgroundImage = `url(${cached})`;
+    paintFilmstrip($("#filmstrip"), cached);
     return;
   }
   if (state.filmstripBuilding) return;
   state.filmstripBuilding = true;
-  const url = `/api/recordings/filmstrip?path=${encodeURIComponent(rec.path)}`;
   try {
-    const resp = await fetch(url, { cache: "force-cache" });
-    if (!resp.ok) return;
-    const blob = await resp.blob();
-    if (token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(blob);
-    });
-    if (token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
-    rememberFilmstrip(rec, dataUrl);
-    $("#filmstrip").style.backgroundImage = `url(${dataUrl})`;
-  } catch (_) {
-    // A preview failure must never break playback.
+    const dataUrl = await fetchFilmstripData(rec);
+    if (!dataUrl || token !== state.scrubToken || epoch !== state.filmstripEpoch) return;
+    paintFilmstrip($("#filmstrip"), dataUrl);
   } finally {
-    if (epoch === state.filmstripEpoch) {
-      state.filmstripBuilding = false;
-      if (state.filmstripRebuild) {
-        state.filmstripRebuild = false;
-        state.filmstripCache.delete(key);
-        scheduleFilmstrip();
-      }
-    }
+    if (epoch === state.filmstripEpoch) state.filmstripBuilding = false;
   }
 }
 
@@ -4895,7 +4997,6 @@ async function openRecordingPlayer(rec) {
   const token = state.scrubToken;
   state.playerRec = rec;
   state.playerMeta = null;
-  applyCachedFilmstrip(rec);
   $("#playerCurrent").textContent = "0:00";
   $("#playerDuration").textContent = "0:00";
   $("#playerTitle").textContent = rec.name;
@@ -4911,6 +5012,7 @@ async function openRecordingPlayer(rec) {
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
   setModalInert(true);
+  applyCachedFilmstrip(rec);
   $("#playToggle").focus();
   resetZoom(true);
   updatePlayToggle();
@@ -4920,6 +5022,7 @@ async function openRecordingPlayer(rec) {
   player.play().catch(() => {});
   // Autoplay may be blocked; the strip still builds once the player pauses.
   scheduleFilmstrip();
+  prefetchFilmstrip(rec);
   // Build the all-intra scrub proxy in the background, after initial playback
   // has settled, so first-frame playback is not competing with the encoder.
   prepareScrubProxy(rec, token, 700);
@@ -5167,25 +5270,12 @@ function ensureEditLoop() {
 }
 
 async function buildEditFilmstrip(token) {
-  const v = $("#editScrubVideo");
-  const dur = editDuration();
-  if (!dur) return;
-  const count = 24;
-  const canvas = document.createElement("canvas");
-  canvas.width = 160 * count;
-  canvas.height = 90;
-  const ctx = canvas.getContext("2d");
-  ctx.fillStyle = "#0a0b0d";
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  for (let i = 0; i < count; i++) {
-    if (token !== state.editToken) return;
-    await queueEditSeek(v, (dur * i) / (count - 1));
-    if (token !== state.editToken) return;
-    drawFrame(ctx, v, i * 160, 0, 160, 90);
-  }
-  if (token !== state.editToken) return;
-  state.editFilmstripURL = canvas.toDataURL("image/jpeg", 0.7);
-  $("#editFilmstrip").style.backgroundImage = `url(${state.editFilmstripURL})`;
+  const rec = state.editRec;
+  if (!rec) return;
+  const dataUrl = await fetchFilmstripData(rec);
+  if (!dataUrl || token !== state.editToken) return;
+  state.editFilmstripURL = dataUrl;
+  paintFilmstrip($("#editFilmstrip"), dataUrl);
 }
 
 function waitEditMetadata(v) {
@@ -5229,7 +5319,7 @@ async function openRecordingEditor(rec) {
   v.pause(); sv.pause();
   v.src = url;
   sv.src = url;
-  $("#editFilmstrip").style.backgroundImage = "";
+  clearFilmstrip($("#editFilmstrip"));
   $("#editTooltip").classList.remove("show");
   $("#editTitle").textContent = rec.name;
   $("#editSubtitle").textContent = `${fmtBytes(rec.size)} · ${new Date((rec.mtime || 0) * 1000).toLocaleString()}`;
@@ -5249,6 +5339,7 @@ async function openRecordingEditor(rec) {
   updateEditPlayToggle();
   updateEditSelection();
   $("#editMetaInfo").textContent = "Loading metadata…";
+  buildEditFilmstrip(token);
 
   try {
     const meta = await api(`/api/recordings/metadata?path=${encodeURIComponent(rec.path)}`);
@@ -5269,7 +5360,6 @@ async function openRecordingEditor(rec) {
   cancelAnimationFrame(state.editRAF);
   state.editRAF = 0;
   ensureEditLoop();
-  buildEditFilmstrip(token);
 }
 
 function showEditProgress(p, msg, done = false) {
@@ -5313,7 +5403,7 @@ function closeRecordingEditor() {
   const v = $("#editVideo"), sv = $("#editScrubVideo");
   v.pause(); v.removeAttribute("src"); v.load();
   sv.pause(); sv.removeAttribute("src"); sv.load();
-  $("#editFilmstrip").style.backgroundImage = "";
+  clearFilmstrip($("#editFilmstrip"));
   $("#editTooltip").classList.remove("show");
   $("#editOpenResult").hidden = true;
   $("#editorModal").classList.remove("open");
@@ -6675,7 +6765,7 @@ async function bootstrap() {
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
     state.telemetry = data.telemetry || null;
-    $("#version").textContent = data.version || "9.0.0";
+    $("#version").textContent = data.version || "9.1.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.discord = data.discord || {};

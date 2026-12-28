@@ -71,7 +71,7 @@ func TestRunImageJobSingleFlightAndConcurrencyBound(t *testing.T) {
 
 func TestCreateImageTempUniqueAndCleanedUp(t *testing.T) {
 	dir := t.TempDir()
-	target := filepath.Join(dir, "rec.filmstrip-v2.jpg")
+	target := filepath.Join(dir, "rec.filmstrip-v3.jpg")
 	a, cleanA, err := createImageTemp(target)
 	if err != nil {
 		t.Fatal(err)
