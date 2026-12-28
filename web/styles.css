@@ -131,6 +131,18 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round
 }
 .side-spacer { flex: 1; }
 
+/* Engine activity meter: each bar is a dark pill track with a fill that
+   rises with real recording/viewer signal from renderEngine(). When the
+   engine is busy the fills become a slowly drifting spectrum; a registered
+   --engine-hue animates the HSL hue directly so the glow and gradient stay
+   saturated while the white specular highlight stays white. A gentle
+   scaleY ripple and a traveling sheen keep the row alive between sparse
+   SSE updates. */
+@property --engine-hue {
+  syntax: "<angle>";
+  inherits: true;
+  initial-value: 0deg;
+}
 .engine-card {
   border: 1px solid var(--border-soft); background: #0e0f11;
   border-radius: var(--radius); padding: 10px 11px;
@@ -138,70 +150,79 @@ svg { stroke: currentColor; fill: none; stroke-width: 1.5; stroke-linecap: round
 .engine-row { display: flex; align-items: center; gap: 7px; font-size: 12px; }
 .engine-meta { color: var(--faint); font-size: 11px; margin-top: 3px; font-variant-numeric: tabular-nums; }
 .engine-bars {
-  display: flex; gap: 4px; margin-top: 10px; align-items: flex-end; height: 32px;
-  background: linear-gradient(180deg, transparent calc(100% - 1px), var(--border-soft) calc(100% - 1px));
+  --engine-hue: 0deg;
+  display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 0;
+  align-items: stretch; margin-top: 10px; height: 38px;
 }
+.engine-bars span {
+  position: relative; justify-self: center; width: min(100%, 12px); height: 100%;
+  border-radius: 999px; background: rgba(255, 255, 255, .055);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, .4);
+}
+.engine-bars span:nth-child(1) { --bar-hue: 190deg; --idx: 0; }
+.engine-bars span:nth-child(2) { --bar-hue: 235deg; --idx: 1; }
+.engine-bars span:nth-child(3) { --bar-hue: 280deg; --idx: 2; }
+.engine-bars span:nth-child(4) { --bar-hue: 325deg; --idx: 3; }
+.engine-bars span:nth-child(5) { --bar-hue: 10deg; --idx: 4; }
+.engine-bars span:nth-child(6) { --bar-hue: 55deg; --idx: 5; }
+.engine-bars span:nth-child(7) { --bar-hue: 100deg; --idx: 6; }
+.engine-bars span:nth-child(8) { --bar-hue: 145deg; --idx: 7; }
 .engine-bars i {
-  position: relative; overflow: hidden;
-  flex: 1; border-radius: 3px 3px 2px 2px; height: 24%;
-  background: linear-gradient(180deg, #2b2e34, #1f2126);
-  transition: height .5s cubic-bezier(.22, 1, .36, 1);
+  position: absolute; left: 0; right: 0; bottom: 0; height: 24%;
+  border-radius: inherit; overflow: hidden;
+  background: linear-gradient(180deg, var(--border-strong), var(--border));
+  transition: height .55s cubic-bezier(.22, 1, .36, 1);
   transition-delay: calc(var(--idx, 0) * 30ms);
+  transform-origin: 50% 100%;
 }
-/* RGB mode while the engine is actually working: each bar owns a hue, a
-   lit tip and a soft bloom in that hue, and the row slowly cycles through
-   the spectrum. A brightness pulse and a shine sweep travel bar to bar so
-   the row keeps moving between live samples. Heights are driven live by
-   renderEngine() (recording throughput / live viewers), not CSS fixtures. */
-.engine-card.on .engine-bars { animation: engine-hue-cycle 7s linear infinite; }
+.engine-card.on .engine-bars { animation: engine-hue-drift 10s linear infinite; }
 .engine-card.on .engine-bars i {
+  --hue: calc(var(--bar-hue, 190deg) + var(--engine-hue));
   background: linear-gradient(180deg,
-    hsl(var(--hue, 190) 95% 76%) 0%,
-    hsl(var(--hue, 190) 90% 57%) 42%,
-    hsl(calc(var(--hue, 190) + 45) 88% 44%) 100%);
+    hsl(var(--hue) 100% 84%) 0%,
+    hsl(var(--hue) 95% 66%) 34%,
+    hsl(var(--hue) 90% 54%) 72%,
+    hsl(calc(var(--hue) + 18deg) 88% 46%) 100%);
   box-shadow:
-    0 0 10px hsl(var(--hue, 190) 90% 60% / .45),
-    inset 0 1px 0 rgba(255, 255, 255, .55),
-    inset 0 -7px 9px hsl(calc(var(--hue, 190) + 45) 90% 32% / .35);
-  animation: engine-bar-pulse 2.6s ease-in-out infinite;
-  animation-delay: calc(var(--idx, 0) * -0.325s);
+    0 0 11px hsl(var(--hue) 95% 62% / .42),
+    0 0 2px hsl(var(--hue) 100% 76% / .7),
+    inset 0 1px 0 rgba(255, 255, 255, .55);
+  animation: engine-bar-live 2.6s ease-in-out infinite;
+  animation-delay: calc(var(--idx, 0) * -0.33s);
+}
+.engine-card.on .engine-bars i::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .4), rgba(255, 255, 255, .05) 42%, transparent 68%);
 }
 .engine-card.on .engine-bars i::after {
   content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
-  background: linear-gradient(105deg, transparent 34%, rgba(255, 255, 255, .5) 50%, transparent 66%);
-  transform: translateX(-130%);
-  animation: engine-shine 3.4s ease-in-out infinite;
-  animation-delay: calc(var(--idx, 0) * -0.42s);
+  background: linear-gradient(105deg, transparent 36%, rgba(255, 255, 255, .58) 50%, transparent 64%);
+  transform: translateX(-140%);
+  animation: engine-sheen 4s cubic-bezier(.4, 0, .2, 1) infinite;
+  animation-delay: calc(var(--idx, 0) * -0.5s);
 }
-.engine-card.on .engine-bars i:nth-child(1) { --hue: 190; --idx: 0; }
-.engine-card.on .engine-bars i:nth-child(2) { --hue: 235; --idx: 1; }
-.engine-card.on .engine-bars i:nth-child(3) { --hue: 280; --idx: 2; }
-.engine-card.on .engine-bars i:nth-child(4) { --hue: 325; --idx: 3; }
-.engine-card.on .engine-bars i:nth-child(5) { --hue: 10; --idx: 4; }
-.engine-card.on .engine-bars i:nth-child(6) { --hue: 55; --idx: 5; }
-.engine-card.on .engine-bars i:nth-child(7) { --hue: 100; --idx: 6; }
-.engine-card.on .engine-bars i:nth-child(8) { --hue: 145; --idx: 7; }
-@keyframes engine-hue-cycle { to { filter: hue-rotate(360deg); } }
-@keyframes engine-bar-pulse {
-  0%, 100% { filter: brightness(1) saturate(1.06); }
-  50% { filter: brightness(1.16) saturate(1.22); }
+@keyframes engine-hue-drift { to { --engine-hue: 360deg; } }
+@keyframes engine-bar-live {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(.88); }
 }
-@keyframes engine-shine {
-  0%, 52% { transform: translateX(-130%); }
-  82%, 100% { transform: translateX(130%); }
+@keyframes engine-sheen {
+  0%, 56% { transform: translateX(-140%); }
+  82%, 100% { transform: translateX(140%); }
 }
 /* On a light card the bloom would wash out, so keep the lit tip and depth
    shading but drop the outer glow down to a faint halo. */
 body[data-theme="light"] .engine-card.on .engine-bars i {
   box-shadow:
-    0 0 6px hsl(var(--hue, 190) 90% 60% / .28),
-    inset 0 1px 0 rgba(255, 255, 255, .55),
-    inset 0 -7px 9px hsl(calc(var(--hue, 190) + 45) 90% 32% / .3);
+    0 0 7px hsl(var(--hue) 90% 58% / .26),
+    0 0 2px hsl(var(--hue) 95% 62% / .4),
+    inset 0 1px 0 rgba(255, 255, 255, .65);
 }
 @media (prefers-reduced-motion: reduce) {
   .engine-card.on .engine-bars,
   .engine-card.on .engine-bars i,
   .engine-card.on .engine-bars i::after { animation: none; }
+  .engine-card.on .engine-bars i { transform: none; }
   .engine-card.on .engine-bars i::after { display: none; }
 }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
@@ -1668,7 +1689,8 @@ body[data-theme="light"] .compare-bar { background: var(--panel-3); }
 /* Remaining dark surfaces that are not covered by the :is() rule above. */
 body[data-theme="light"] .nav-badge { background: var(--panel-3); color: var(--text-2); }
 body[data-theme="light"] .session-bar { background: var(--panel-3); }
-body[data-theme="light"] .engine-bars i { background: var(--border); }
+body[data-theme="light"] .engine-bars span { background: rgba(0, 0, 0, .055); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .1); }
+body[data-theme="light"] .engine-bars i { background: linear-gradient(180deg, var(--border-strong), var(--border)); }
 
 /* Semantic colours: one green for success, one red for danger/recording. */
 .compare-bar.last i, .request-cell.saved strong { color: var(--success); }
@@ -1856,9 +1878,6 @@ svg { stroke-linecap: round; stroke-linejoin: round; }
 .engine-card { background: var(--panel); border: 1px solid transparent; border-radius: 10px; padding: 10px 11px; }
 .engine-row { font-size: 12px; font-weight: 550; }
 .engine-meta { font-size: 11px; color: var(--muted); }
-.engine-card.on .engine-bars { animation: none; }
-.engine-card.on .engine-bars i::after { display: none; }
-.engine-card.on .engine-bars i { animation: none; }
 .side-foot { font-size: 11px; color: var(--muted); padding: 2px 8px 2px; }
 
 /* ----------------------------------------------------------------- topbar */
