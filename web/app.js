@@ -7326,6 +7326,29 @@ $("#discardSettings")?.addEventListener("click", () => {
   fillSettings();
   toast("Changes discarded");
 });
+$("#browseOutput")?.addEventListener("click", async () => {
+  const btn = $("#browseOutput");
+  const input = $("#setOutput");
+  if (!btn || !input || btn.disabled) return;
+  const label = btn.querySelector("span");
+  btn.disabled = true;
+  if (label) label.textContent = "Choosing…";
+  try {
+    const res = await api("/api/pick-folder", {
+      method: "POST",
+      body: JSON.stringify({ initial: input.value.trim() }),
+    });
+    if (res?.path) {
+      input.value = res.path;
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  } catch (e) {
+    toast(e.message || "Could not open the folder picker.", "error");
+  } finally {
+    btn.disabled = false;
+    if (label) label.textContent = "Browse…";
+  }
+});
 let settingsSection = "recording";
 function showSettingsSection(name) {
   const changedSection = settingsSection !== name;

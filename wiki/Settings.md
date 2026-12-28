@@ -2,7 +2,7 @@
 
 | Setting | Default | Notes |
 |---|---|---|
-| Output folder | `Videos\TikTokRecorder` | MP4s, thumbnails and sidecars go here |
+| Output folder | `Videos\TikTokRecorder` | MP4s, thumbnails and sidecars go here; **Browse…** opens Explorer's folder picker |
 | Poll interval | 90 s | How often regular accounts are checked (auto-record accounts check every ~60 s) |
 | Auto-record | Off | Master switch; records live accounts whose per-account toggle is also on |
 | Rate-limit saver | On | Backs off offline regular accounts; auto-record accounts still run full checks |

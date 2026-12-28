@@ -568,7 +568,13 @@
               <div class="settings-group">
                 <div class="setting-row setting-row-stack">
                   <div class="setting-copy"><label for="setOutput">Output folder</label><span>Recordings and trim results are saved here.</span></div>
-                  <input class="input" id="setOutput" placeholder="C:\Users\you\Videos\TikTokRecorder" spellcheck="false" />
+                  <div class="setting-path-row">
+                    <input class="input" id="setOutput" placeholder="C:\Users\you\Videos\TikTokRecorder" spellcheck="false" />
+                    <button class="btn btn-ghost setting-browse-btn" type="button" id="browseOutput" aria-label="Browse for output folder" title="Choose output folder in Explorer">
+                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+                      <span>Browse…</span>
+                    </button>
+                  </div>
                 </div>
                 <div class="setting-row setting-row-stack">
                   <div class="setting-copy"><label for="setFfmpeg">ffmpeg path</label><span>Used for conversion, repair, optimize and bitrate changes.</span></div>

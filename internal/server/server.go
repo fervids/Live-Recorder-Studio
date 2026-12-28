@@ -1232,6 +1232,8 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		s.recordingPlayHandler(w, r, ctx)
 	case p == "/api/open-folder":
 		s.openFolderHandler(w, r, ctx)
+	case p == "/api/pick-folder":
+		s.pickFolderHandler(w, r, ctx)
 	case strings.HasPrefix(p, "/api/recordings/") || strings.HasPrefix(p, "/api/video/") || strings.HasPrefix(p, "/api/maintenance/"):
 		s.writeError(w, r, "Recording management is not available in this build yet", 503)
 	case strings.HasPrefix(p, "/api/accounts/"):
