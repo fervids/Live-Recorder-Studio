@@ -40,4 +40,4 @@ From Studio: preview a live, then hit **Record**. The Activity page shows what's
 
 ## Retention
 
-- **Retention** deletes recordings older than N days. Retention cleanup ignores unrelated `.json` sidecars instead of deleting a fresh video because of an ancient timestamp next to it.
+- **Retention** permanently deletes finished recordings older than N days. It is off by default (0 = never delete); setting it to 90 days removes recordings older than 90 days when cleanup runs. Retention cleanup ignores unrelated `.json` sidecars instead of deleting a fresh video because of an ancient timestamp next to it.
