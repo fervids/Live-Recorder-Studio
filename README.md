@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/live-recorder-studio-banner.gif" alt="Live Recorder Studio" width="720">
+  <img src="assets/live-recorder-studio-logo.svg" alt="" width="112" height="112">
 </p>
 
 <h1 align="center">TikTok Live Recorder Studio</h1>
@@ -26,9 +26,7 @@
 
 Live Recorder Studio is a free, open-source **TikTok LIVE recorder** for Windows 10/11. Add the creators you follow, preview up to 36 streams in Multiview, auto-record them when they go live, and save original-quality MP4s locally with no subscription, watermark or cloud uploads.
 
-I built it to save streams without a paid service or sending my viewing habits to someone's server. Recordings, accounts and cookies stay on this PC: the built-in server only listens on `127.0.0.1`, and the app opens in its own window.
-
-<p align="center"><img src="assets/screenshots/01-studio.png" alt="Live Recorder Studio dashboard with the studio preview, Sessions and Tracked panels" width="960"></p>
+I built it to save streams without a paid service or sending my viewing habits to someone's server. Recordings, accounts and cookies stay on this PC: the built-in server only listens on `127.0.0.1`, and the app opens in its own window. Screenshots and a live demo are on the [website](https://studio.ianlab.net.eu.org/).
 
 ## Features
 
