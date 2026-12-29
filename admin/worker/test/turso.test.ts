@@ -228,7 +228,6 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
         cookie_profile_count: 1,
         tracked_usernames: ["alice"],
       },
-      client_ip: "203.0.113.10",
       ip_country: "SG",
       ...overrides,
     };
@@ -301,7 +300,7 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
         install_id: other,
         occurred_at: NOW - 60,
         received_at: NOW - 60,
-        client_ip: "203.0.113.11",
+        ip_country: "SG",
       }),
     ]);
     expect(merged.installs_merged).toBe(1);
@@ -399,7 +398,7 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     expect(alias.rows[0]?.[0]).toBe(INSTALL_A);
   });
 
-  it("merges snapshot-less fragments into the only identified machine on the same IP", async () => {
+  it("does not merge snapshot-less fragments by country alone", async () => {
     const { store, client } = openStore();
     const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
     await store.ingest([event({ event_id: "00000000-0000-4000-8000-000000000040" })]);
@@ -413,9 +412,9 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     await client.execute({
       sql: `INSERT INTO installations (
               install_id, first_seen_at, last_seen_at, app_version, os, arch,
-              account_count_last, last_ip, ip_country, last_ip_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      args: [other, NOW - 60, NOW - 60, "8.3.0", "windows", "x86_64", 1, "203.0.113.10", "SG", NOW - 60],
+              account_count_last, ip_country, ip_country_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [other, NOW - 60, NOW - 60, "8.3.0", "windows", "x86_64", 1, "SG", NOW - 60],
     });
     await client.execute({
       sql: `INSERT INTO events (
@@ -429,14 +428,80 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     });
 
     const result = await store.dedupeInstalls();
-    expect(result).toEqual({ events_removed: 0, installs_merged: 1 });
-
-    const installs = await client.execute("SELECT install_id FROM installations");
-    expect(installs.rows.map((r) => r[0])).toEqual([INSTALL_A]);
-    const events = await client.execute("SELECT DISTINCT install_id FROM events");
-    expect(events.rows.map((r) => r[0])).toEqual([INSTALL_A]);
+    expect(result).toEqual({ events_removed: 0, installs_merged: 0 });
+    const installs = await client.execute("SELECT install_id FROM installations ORDER BY install_id");
+    expect(installs.rows.map((r) => r[0])).toEqual([INSTALL_A, other]);
+    const insights = await store.insights(NOW);
+    expect(insights.geography).toEqual({
+      countries: [{ country: "SG", installs: 2, active_30d: 2 }],
+      unknown_installs: 0,
+    });
   });
 
+  it("splits migration 0010/0011 so rollout is safe and then drops last_ip", async () => {
+    const sqlite = new DatabaseSync(":memory:");
+    const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../migrations");
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".sql") && f <= "0009_install_aliases.sql").sort()) {
+      sqlite.exec(readFileSync(path.join(dir, file), "utf8"));
+    }
+    const installCols = () =>
+      (sqlite.prepare("PRAGMA table_info(installations)").all() as unknown as { name: string }[]).map((r) => r.name);
+    sqlite.prepare("INSERT INTO installations (install_id, first_seen_at, last_seen_at, last_ip, ip_country, last_ip_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+      INSTALL_A, NOW - 100, NOW - 10, "203.0.113.10", "SG", NOW - 10,
+    );
+
+    sqlite.exec(readFileSync(path.join(dir, "0010_add_ip_country_at.sql"), "utf8"));
+    expect(installCols()).toEqual(expect.arrayContaining(["ip_country_at", "last_ip", "last_ip_at"]));
+    const backfilled = sqlite.prepare("SELECT ip_country, ip_country_at FROM installations WHERE install_id = ?").get(INSTALL_A) as Record<string, unknown>;
+    expect(backfilled).toEqual({ ip_country: "SG", ip_country_at: NOW - 10 });
+
+    // Old Worker still serving during rollout writes raw IP + newer timestamp.
+    sqlite.prepare("UPDATE installations SET last_ip = ?, ip_country = ?, last_ip_at = ? WHERE install_id = ?").run(
+      "203.0.113.11", "DE", NOW - 5, INSTALL_A,
+    );
+    const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    sqlite.prepare("INSERT INTO installations (install_id, first_seen_at, last_seen_at, last_ip, ip_country, last_ip_at) VALUES (?, ?, ?, ?, ?, ?)").run(
+      other, NOW - 15, NOW - 5, "203.0.113.12", "NL", NOW - 5,
+    );
+
+    sqlite.exec(readFileSync(path.join(dir, "0011_drop_last_ip.sql"), "utf8"));
+    const cols = installCols();
+    expect(cols).toContain("ip_country_at");
+    expect(cols).not.toContain("last_ip");
+    expect(cols).not.toContain("last_ip_at");
+    const rows = sqlite.prepare("SELECT install_id, ip_country, ip_country_at FROM installations ORDER BY install_id").all() as unknown as Record<string, unknown>[];
+    expect(rows).toEqual([
+      { install_id: INSTALL_A, ip_country: "DE", ip_country_at: NOW - 5 },
+      { install_id: other, ip_country: "NL", ip_country_at: NOW - 5 },
+    ]);
+    const indexes = (sqlite.prepare("PRAGMA index_list(installations)").all() as unknown as { name: string }[]).map((r) => r.name);
+    expect(indexes).not.toContain("idx_installations_last_ip");
+  });
+
+  it("forgets aliases, feedback, replies and install-keyed rate buckets", async () => {
+    const { store, client } = openStore();
+    const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    await store.ingest([event({ event_id: "00000000-0000-4000-8000-000000000050" })]);
+    await client.execute({
+      sql: "INSERT INTO install_aliases (install_id, canonical_install_id) VALUES (?, ?)",
+      args: [other, INSTALL_A],
+    });
+    await client.execute({
+      sql: "INSERT INTO rate_limits (bucket_key, window_start, count) VALUES (?, ?, ?), (?, ?, ?), (?, ?, ?)",
+      args: [`i:${INSTALL_A}`, NOW, 5, `fb:${other}`, NOW, 2, "ip:shortlivedhash", NOW, 9],
+    });
+    await store.submitFeedback({ install_id: INSTALL_A, category: "bug", message: "Help", created_at: NOW });
+    const feedback = await store.feedback(5);
+    await store.addFeedbackReply(feedback[0]!.id, "Answered", NOW + 1);
+
+    expect(await store.forgetInstall(other)).toBe(true);
+    for (const table of ["installations", "events", "feedback", "feedback_replies", "install_aliases"]) {
+      const rs = await client.execute(`SELECT COUNT(*) AS n FROM ${table}`);
+      expect(Number(rs.rows[0]?.[0])).toBe(0);
+    }
+    const rates = await client.execute("SELECT bucket_key FROM rate_limits");
+    expect(rates.rows.map((r) => String(r[0]))).toEqual(["ip:shortlivedhash"]);
+  });
   it("merges existing duplicate installations and re-keys their events via dedupeInstalls()", async () => {
     const { store, client } = openStore();
     const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -444,21 +509,21 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     const installSql = `INSERT INTO installations (
         install_id, first_seen_at, last_seen_at, last_heartbeat_at, last_session_id,
         app_version, os, arch, account_count_last, snapshot_json, snapshot_at,
-        last_ip, ip_country, last_ip_at, machine_key)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        ip_country, ip_country_at, machine_key)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     await client.batch(
       [
         {
           sql: installSql,
           args: [INSTALL_A, NOW - 1000, NOW - 1000, NOW - 1000, "session-a",
             "8.2.9", "windows", "x86_64", 1, snap, NOW - 1000,
-            "180.195.17.220", "PH", NOW - 1000, null],
+            "PH", NOW - 1000, null],
         },
         {
           sql: installSql,
           args: [other, NOW - 500, NOW - 500, NOW - 500, "session-b",
             "8.3.0", "windows", "x86_64", 2, snap, NOW - 500,
-            "2a09:bac5:4fcb:16d2::246:9a", "PH", NOW - 500, null],
+            "PH", NOW - 500, null],
         },
         {
           sql: `INSERT INTO events (event_id, install_id, event_type, occurred_at, received_at, dedupe_key)

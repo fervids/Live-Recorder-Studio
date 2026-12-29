@@ -304,7 +304,7 @@ describe("admin auth and endpoints", () => {
     expect(insights.top_creators.map((c) => c.username)).toContain("carol");
   });
 
-  it("installations expose last public IP, country and hardware snapshot (admin only)", async () => {
+  it("installations expose country and hardware snapshot but never a raw IP (admin only)", async () => {
     const { env, deps } = setup();
     const snap = {
       cpu_model: "Intel Core i7-12700K",
@@ -328,12 +328,12 @@ describe("admin auth and endpoints", () => {
     );
     expect(res.status).toBe(200);
 
-    // A malformed connecting IP stores nothing; a valid IPv6 is kept.
+    // Pseudo country codes and missing headers are ignored; previous country stays.
     await handleRequest(
       post(
         "/api/telemetry",
-        { events: [event({ install_id: INSTALL_B, type: "heartbeat", ts: iso(NOW - 30) })] },
-        { "CF-Connecting-IP": "999.999.1.1" },
+        { events: [event({ install_id: INSTALL_B, ts: iso(NOW - 50) })] },
+        { "CF-Connecting-IP": "999.999.1.1", "CF-IPCountry": "XX" },
       ),
       env,
       deps,
@@ -350,43 +350,44 @@ describe("admin auth and endpoints", () => {
     );
 
     const installsRes = await handleRequest(adminGet("/api/admin/installations"), env, deps);
+    const installsText = await installsRes.clone().text();
+    expect(installsText).not.toContain("203.0.113.42");
+    expect(installsText).not.toContain("2001:0DB8");
+    expect(installsText).not.toContain("last_ip");
     const installs = await installsRes.json() as {
       installations: Array<{
         install_id: string;
-        last_ip: string | null;
         ip_country: string | null;
-        last_ip_at: number | null;
+        ip_country_at: number | null;
         snapshot: Record<string, unknown> | null;
       }>;
     };
     const byId = new Map(installs.installations.map((i) => [i.install_id, i]));
-    expect(byId.get(INSTALL_A)).toMatchObject({
-      last_ip: "203.0.113.42",
-      ip_country: "DE",
-      last_ip_at: NOW,
-    });
+    expect(byId.get(INSTALL_A)).toMatchObject({ ip_country: "DE", ip_country_at: NOW });
     expect(byId.get(INSTALL_A)!.snapshot).toMatchObject({
       cpu_model: "Intel Core i7-12700K",
       gpu_model: "NVIDIA GeForce RTX 4070",
       ram_total_gb: 32,
       cpu_logical_cores: 16,
     });
-    expect(byId.get(INSTALL_B)!.last_ip).toBeNull();
-    expect(byId.get(installC)).toMatchObject({
-      last_ip: "2001:0db8:0000:0000:0000:0000:0000:0001",
-      ip_country: "NL",
-    });
+    expect(byId.get(INSTALL_B)!.ip_country).toBeNull();
+    expect(byId.get(installC)).toMatchObject({ ip_country: "NL", ip_country_at: NOW });
 
-    // The raw IP must not leak into non-installations admin payloads.
+    // The raw IP must not leak into any admin payload.
     for (const path of ["/api/admin/overview", "/api/admin/feed?limit=5", "/api/admin/insights"]) {
       const text = await (await handleRequest(adminGet(path), env, deps)).text();
       expect(text).not.toContain("203.0.113.42");
+      expect(text).not.toContain("2001:0DB8");
     }
 
-    // Hardware text fields join the fleet distributions.
+    // Hardware text fields and geography join the fleet insights.
     const insights = await (await handleRequest(adminGet("/api/admin/insights"), env, deps)).json() as {
       distributions: Record<string, { value: string; installs: number }[]>;
       averages: Record<string, number | null>;
+      geography: {
+        countries: { country: string; installs: number; active_30d: number }[];
+        unknown_installs: number;
+      };
     };
     expect(insights.distributions.cpu_model).toEqual([
       expect.objectContaining({ value: "Intel Core i7-12700K", installs: 1 }),
@@ -396,10 +397,17 @@ describe("admin auth and endpoints", () => {
     ]);
     expect(insights.averages.ram_total_gb).toBeCloseTo(32);
     expect(insights.averages.cpu_logical_cores).toBeCloseTo(16);
+    expect(insights.geography).toEqual({
+      countries: [
+        { country: "DE", installs: 1, active_30d: 1 },
+        { country: "NL", installs: 1, active_30d: 1 },
+      ],
+      unknown_installs: 1,
+    });
   });
 
-  it("forget erases the stored IP and hardware snapshot with the installation", async () => {
-    const { env, deps } = setup();
+  it("forget erases country, hardware snapshot and install-keyed rate buckets", async () => {
+    const { env, deps, store } = setup();
     await handleRequest(
       post(
         "/api/telemetry",
@@ -417,6 +425,12 @@ describe("admin auth and endpoints", () => {
       env,
       deps,
     );
+    store.rate.set(`i:${INSTALL_A}|${NOW}`, 5);
+    store.rate.set(`fb:${INSTALL_A}|${NOW}`, 2);
+    const ipBucket = [...store.rate.keys()].find((k) => k.startsWith("ip:"));
+    expect(ipBucket).toBeTruthy();
+    const ipCountBefore = store.rate.get(ipBucket!)!;
+
     const res = await handleRequest(post("/api/telemetry/forget", { install_id: INSTALL_A }), env, deps);
     expect(res.status).toBe(200);
     const installs = await (await handleRequest(adminGet("/api/admin/installations"), env, deps)).json() as {
@@ -426,6 +440,36 @@ describe("admin auth and endpoints", () => {
     expect(installs.total).toBe(0);
     expect(JSON.stringify(installs)).not.toContain("203.0.113.42");
     expect(JSON.stringify(installs)).not.toContain("Intel Core");
+    expect(store.rate.has(`i:${INSTALL_A}|${NOW}`)).toBe(false);
+    expect(store.rate.has(`fb:${INSTALL_A}|${NOW}`)).toBe(false);
+    expect(store.rate.get(ipBucket!)).toBe(ipCountBefore);
+  });
+
+  it("forget resolves aliases and erases their data and install rate buckets", async () => {
+    const { env, deps, store } = setup();
+    const snap = { cpu_model: "Test CPU", ram_total_gb: 16, os_version: "10.0.22631" };
+    await handleRequest(post("/api/telemetry", { events: [event({ type: "heartbeat", snapshot: snap, ts: iso(NOW - 120) })] }), env, deps);
+    await handleRequest(
+      post("/api/telemetry", { events: [event({ install_id: INSTALL_B, type: "heartbeat", snapshot: snap, ts: iso(NOW - 60) })] }),
+      env,
+      deps,
+    );
+    expect(store.aliases.get(INSTALL_B)).toBe(INSTALL_A);
+    await store.submitFeedback({ install_id: INSTALL_B, category: "bug", message: "From alias", created_at: NOW });
+    const fb = store.feedbackItems[0]!;
+    await store.addFeedbackReply(fb.id, "Answer", NOW + 1);
+    store.rate.set(`i:${INSTALL_A}|${NOW}`, 3);
+    store.rate.set(`fb:${INSTALL_B}|${NOW}`, 1);
+
+    const res = await handleRequest(post("/api/telemetry/forget", { install_id: INSTALL_A }), env, deps);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: true, found: true });
+    expect(store.installs.size).toBe(0);
+    expect(store.events).toHaveLength(0);
+    expect(store.feedbackItems).toHaveLength(0);
+    expect(store.replyItems).toHaveLength(0);
+    expect(store.aliases.size).toBe(0);
+    expect([...store.rate.keys()].every((k) => k.startsWith("ip:"))).toBe(true);
   });
 
   it("serves public health without leaking admin data", async () => {

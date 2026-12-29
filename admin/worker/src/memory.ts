@@ -2,6 +2,7 @@
 // the D1 store, so handler tests exercise real aggregation logic.
 
 import { eventDedupeKey, machineKey } from "./dedupe";
+import { ISO_COUNTRY_CODES } from "./ratelimit";
 import { MAX_REPLIES } from "./types";
 import { SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
 import type {
@@ -38,9 +39,8 @@ interface InstallRec {
   account_count_last: number | null;
   snapshot: Record<string, number | string | string[]> | null;
   snapshot_at: number | null;
-  last_ip: string | null;
   ip_country: string | null;
-  last_ip_at: number | null;
+  ip_country_at: number | null;
 }
 
 interface FeedbackRec extends FeedbackItem {
@@ -138,10 +138,9 @@ export class MemoryStore implements Store {
           target.snapshot = old.snapshot;
           target.snapshot_at = old.snapshot_at;
         }
-        if (old.last_ip && (target.last_ip_at === null || old.last_ip_at! >= target.last_ip_at)) {
-          target.last_ip = old.last_ip;
+        if (old.ip_country && (target.ip_country_at === null || old.ip_country_at! >= target.ip_country_at)) {
           target.ip_country = old.ip_country;
-          target.last_ip_at = old.last_ip_at;
+          target.ip_country_at = old.ip_country_at;
         }
       }
       this.installs.delete(dupId);
@@ -175,9 +174,8 @@ export class MemoryStore implements Store {
         account_count_last: null,
         snapshot: null,
         snapshot_at: null,
-        last_ip: null,
         ip_country: null,
-        last_ip_at: null,
+        ip_country_at: null,
       };
       rec.first_seen_at = Math.min(rec.first_seen_at, e.occurred_at);
       if (e.occurred_at >= rec.last_seen_at) {
@@ -195,10 +193,9 @@ export class MemoryStore implements Store {
         rec.snapshot = e.snapshot;
         rec.snapshot_at = e.occurred_at;
       }
-      if (e.client_ip) {
-        rec.last_ip = e.client_ip;
+      if (e.ip_country && (rec.ip_country_at === null || e.received_at >= rec.ip_country_at)) {
         rec.ip_country = e.ip_country;
-        rec.last_ip_at = e.received_at;
+        rec.ip_country_at = e.received_at;
       }
       this.installs.set(e.install_id, rec);
       const dedupeKey = eventDedupeKey(e);
@@ -219,23 +216,41 @@ export class MemoryStore implements Store {
   }
 
   async forgetInstall(installId: string): Promise<boolean> {
-    const existed = this.installs.delete(installId);
+    const ids = new Set<string>([installId]);
+    for (let pass = 0; pass < 10; pass++) {
+      let added = false;
+      for (const [alias, canonical] of this.aliases) {
+        if (!ids.has(alias) && !ids.has(canonical)) continue;
+        for (const id of [alias, canonical]) {
+          if (!ids.has(id)) { ids.add(id); added = true; }
+        }
+      }
+      if (!added) break;
+    }
+    let existed = false;
+    for (const id of ids) existed = this.installs.delete(id) || existed;
     for (const [alias, canonical] of [...this.aliases]) {
-      if (alias === installId || canonical === installId) this.aliases.delete(alias);
+      if (ids.has(alias) || ids.has(canonical)) this.aliases.delete(alias);
+    }
+    for (const key of [...this.rate.keys()]) {
+      const bucket = key.slice(0, key.lastIndexOf("|"));
+      if ([...ids].some((id) => bucket === `i:${id}` || bucket === `fb:${id}`)) {
+        this.rate.delete(key);
+      }
     }
     this.events = this.events.filter((e) => {
-      if (e.install_id === installId) {
+      if (ids.has(e.install_id)) {
         this.eventIds.delete(e.event_id);
         this.eventKeys.delete(eventDedupeKey(e));
       }
-      return e.install_id !== installId;
+      return !ids.has(e.install_id);
     });
     const removedFeedbackIds = new Set(
-      this.feedbackItems.filter((f) => f.install_id === installId).map((f) => f.id),
+      this.feedbackItems.filter((f) => ids.has(f.install_id)).map((f) => f.id),
     );
-    this.feedbackItems = this.feedbackItems.filter((f) => f.install_id !== installId);
+    this.feedbackItems = this.feedbackItems.filter((f) => !ids.has(f.install_id));
     this.replyItems = this.replyItems.filter(
-      (r) => r.install_id !== installId && !removedFeedbackIds.has(r.feedback_id),
+      (r) => !ids.has(r.install_id) && !removedFeedbackIds.has(r.feedback_id),
     );
     return existed;
   }
@@ -463,9 +478,8 @@ export class MemoryStore implements Store {
         recording_seconds_total: rec.seconds,
         errors: mine.filter((e) => e.type === "app_error" || e.type === "recording_failed").length,
         account_count_last: i.account_count_last,
-        last_ip: i.last_ip,
         ip_country: i.ip_country,
-        last_ip_at: i.last_ip_at,
+        ip_country_at: i.ip_country_at,
         snapshot_at: i.snapshot_at,
         snapshot: i.snapshot ? { ...i.snapshot } : null,
       };
@@ -549,6 +563,28 @@ export class MemoryStore implements Store {
           }))
           .sort((a, b) => b.installs_tracking - a.installs_tracking || b.recordings_completed - a.recordings_completed)
           .slice(0, 25);
+      })(),
+      geography: (() => {
+        const activeSince = now - 30 * DAY_S;
+        const counts = new Map<string, { installs: number; active_30d: number }>();
+        let unknown_installs = 0;
+        for (const inst of installs) {
+          const code = inst.ip_country ?? "";
+          if (!ISO_COUNTRY_CODES.has(code)) {
+            unknown_installs++;
+            continue;
+          }
+          const row = counts.get(code) ?? { installs: 0, active_30d: 0 };
+          row.installs++;
+          if (inst.last_seen_at >= activeSince) row.active_30d++;
+          counts.set(code, row);
+        }
+        return {
+          countries: [...counts.entries()]
+            .map(([country, row]) => ({ country, ...row }))
+            .sort((a, b) => b.installs - a.installs || a.country.localeCompare(b.country)),
+          unknown_installs,
+        };
       })(),
     };
   }

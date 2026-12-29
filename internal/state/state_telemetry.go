@@ -66,7 +66,10 @@ func (s *State) RefreshTelemetry() {
 	client := s.telemetryClient()
 	if s.telemetryBlocked() || !enabled {
 		if client != nil {
+			client.SetEndpoint(endpoint)
 			go client.Erase()
+		} else {
+			s.requestTelemetryErasure()
 		}
 		return
 	}
@@ -82,13 +85,28 @@ func (s *State) RefreshTelemetry() {
 	client.SetEndpoint(endpoint)
 }
 
+// requestTelemetryErasure retries a pending or never-attempted forget for a
+// persisted install id while telemetry is disabled. Env kill switches still
+// allow erasure, but test builds never contact the collector.
+func (s *State) requestTelemetryErasure() {
+	s.mu.Lock()
+	blockedByBuild := s.telemetryDisabledByBuild
+	s.mu.Unlock()
+	if blockedByBuild || telemetry.IsTestBuild() {
+		return
+	}
+	endpoint := s.SettingString("telemetry_endpoint")
+	go telemetry.ErasePendingIfNeeded(s.telemetryStatePath(), endpoint)
+}
+
 func (s *State) startTelemetry() {
 	defer func() { _ = recover() }()
 	// While telemetry is off or this is a test build, don't even create the
 	// client — no install ID is persisted and nothing probes the system or
-	// the network. RefreshTelemetry creates it if the user turns it back on
-	// in a release build.
+	// the network. An existing install ID still gets a best-effort forget
+	// when disabled by the setting or environment (never in test builds).
 	if s.telemetryBlocked() || !s.SettingBool("telemetry_enabled", true) {
+		s.requestTelemetryErasure()
 		return
 	}
 	s.mu.Lock()

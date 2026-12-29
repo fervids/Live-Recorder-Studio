@@ -27,9 +27,7 @@ import {
   LOGIN_LIMIT_PER_WINDOW,
   LOGIN_WINDOW_S,
   clientCountry,
-  clientIp,
-  hashKey,
-  normalizeClientIp,
+  ipRateBucket,
   retryAfterSeconds,
   windowStart,
 } from "./ratelimit";
@@ -127,9 +125,9 @@ async function checkIpRate(
   nowS: number,
   amount: number,
 ): Promise<Response | null> {
-  const hashed = await hashKey(clientIp(request), pepper(env));
   const start = windowStart(nowS, IP_WINDOW_S);
-  const count = await store.rateHit(`ip:${hashed}`, start, amount);
+  const bucket = await ipRateBucket("telemetry", start, request, pepper(env));
+  const count = await store.rateHit(bucket, start, amount);
   if (count > IP_LIMIT_PER_WINDOW) {
     return errorResponse("rate limit exceeded", 429, {
       "Retry-After": String(retryAfterSeconds(nowS, start, IP_WINDOW_S)),
@@ -195,14 +193,10 @@ async function handleTelemetry(
     }
   }
 
-  // Last-seen public IP/country for the admin installations view. Derived
-  // from this connection server-side (clients cannot send or spoof it
-  // beyond their real egress address) and stored only on the installation
-  // row — events/rate-limit rows never carry the raw address.
-  const seenIp = normalizeClientIp(clientIp(request));
+  // Country code derived server-side from this connection (clients cannot
+  // send or spoof it); no raw IP is stored anywhere.
   const seenCountry = clientCountry(request);
   for (const event of valid) {
-    event.client_ip = seenIp;
     event.ip_country = seenCountry;
   }
 
@@ -249,8 +243,8 @@ async function handleFeedback(
   if (installCount > FEEDBACK_LIMIT_PER_INSTALL) {
     return errorResponse("rate limit exceeded for this installation", 429, { "Retry-After": retryAfter });
   }
-  const hashed = await hashKey(clientIp(request), pepper(env));
-  const ipCount = await store.rateHit(`fbip:${hashed}`, start, 1);
+  const ipBucket = await ipRateBucket("feedback", start, request, pepper(env));
+  const ipCount = await store.rateHit(ipBucket, start, 1);
   if (ipCount > FEEDBACK_LIMIT_PER_IP) {
     return errorResponse("rate limit exceeded", 429, { "Retry-After": retryAfter });
   }
@@ -379,9 +373,9 @@ async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps 
       if (!env.ADMIN_TOKEN) return errorResponse("admin authentication is not configured", 503);
       if (!store) return errorResponse("database not configured", 503);
       // Login has its own tighter bucket (generic IP bucket is for telemetry).
-      const hashed = await hashKey(clientIp(request), pepper(env));
       const start = windowStart(nowS, LOGIN_WINDOW_S);
-      const attempts = await store.rateHit(`login:${hashed}`, start, 1);
+      const ipBucket = await ipRateBucket("login", start, request, pepper(env));
+      const attempts = await store.rateHit(ipBucket, start, 1);
       if (attempts > LOGIN_LIMIT_PER_WINDOW) {
         return errorResponse("too many login attempts", 429, {
           "Retry-After": String(retryAfterSeconds(nowS, start, LOGIN_WINDOW_S)),

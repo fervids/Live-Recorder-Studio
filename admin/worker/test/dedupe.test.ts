@@ -71,7 +71,7 @@ describe("deduplication and telemetry quality", () => {
     const { env, deps, store } = setup();
     const first = event({ snapshot, ts: iso(NOW - 3600) });
     await handleRequest(post("/api/telemetry", { events: [first] }), env, deps);
-    // Same public IP (default test IP) + same hardware snapshot, new install id.
+    // Same hardware snapshot, new install id.
     const second = event({ install_id: INSTALL_B, snapshot, ts: iso(NOW - 30), app_version: "8.3.0" });
     const res = await handleRequest(post("/api/telemetry", { events: [second] }), env, deps);
     const body = await res.json() as { accepted: number; installs_merged: number };

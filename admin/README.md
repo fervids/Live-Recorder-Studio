@@ -35,13 +35,20 @@ side, re-validated in `worker/src/validate.ts`):
 | tracked creator usernames (handles) + per-recording creator | stream URLs, room IDs, filenames, cookies (see below) |
 | coarse error kind + stage + detail code (e.g. `ffmpeg_missing` / `recording` / `winerror_2` — exception class, HTTP/OS/curl error numbers only) | raw error text |
 | coarse hardware snapshot: CPU model + physical/logical cores, RAM total/available/used %, GPU model + count + VRAM, OS version, system uptime, timezone offset, output-disk total | hostname, OS account name, local/LAN IP, MAC address |
-| last-seen public IP + country code (derived server-side from the connecting request, stored only on the `installations` row for the admin Installations view; validated by `normalizeClientIp`) | client-supplied IPs (the request body cannot set them) |
+| country code (ISO 3166-1 alpha-2) + timestamp, derived server-side from `CF-IPCountry`/`request.cf.country` and stored only on the `installations` row for the admin Installations and map views | raw public IPs, client-supplied IPs (the request body cannot set them) |
 
-For rate limiting the Worker additionally stores `sha256(ip + pepper)`
-with a server-side pepper (`RATE_LIMIT_SALT` or the admin token) in
-short-lived counter rows, pruned after two hours. The stored last-seen IP
-lives only on the installation row (never on events) and is erased with
-that row by `POST /api/telemetry/forget`.
+No raw public IP is persistently stored anywhere in the telemetry system.
+For rate limiting the Worker hashes the connecting IP transiently as
+`sha256(pepper + ":" + scope + ":" + windowStart + ":" + ip)` with a
+server-side pepper (`RATE_LIMIT_SALT` or the admin token) and stores only
+that route- and window-scoped hash in short-lived `rate_limits` counter
+rows, pruned after two hours. Including the scope and window in the hash
+makes stored buckets non-linkable across windows or routes. Country codes
+are validated against the full ISO 3166-1 alpha-2 list (pseudo codes such
+as `XX`/`T1` are ignored, preserving the previous stored country). The
+country is erased with the installation row by `POST /api/telemetry/forget`,
+which also deletes that install's keyed rate-limit buckets (`i:<id>`,
+`fb:<id>`) while leaving IP-hash buckets to expire on their short TTL.
 
 Users can also send short feedback from the desktop app via
 `POST /api/telemetry/feedback`. Only `install_id`, `category` and `message` are
@@ -95,8 +102,9 @@ never block or slow a recording.
 Server limits (see `worker/src/ratelimit.ts`): 120 events/min per install,
 3000 events/hour per IP hash, 50-event batch max, 64 KB body max, feedback
 5 submissions/hour per install and 20/hour per IP hash, login
-10 attempts / 15 min per IP hash. Adjust only with evidence from
-`/api/admin/health`.
+10 attempts / 15 min per IP hash. IP hash buckets are route- and
+window-scoped short-lived salted hashes, never raw addresses. Adjust only
+with evidence from `/api/admin/health`.
 
 Free-tier read safeguards (Turso and D1 meter rows read): the dashboard
 auto-refreshes every 5 minutes, pauses while its tab is hidden, and skips the
@@ -275,7 +283,8 @@ Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 | GET | `/api/admin/errors?range=…` — grouped coarse error kinds with detail codes |
 | GET | `/api/admin/feed?limit=` — recent events (install shown as 8-char prefix) |
 | GET | `/api/admin/feedback?limit=` — recent redacted feedback (default 50, max 100; install shown as 8-char prefix, plus `reply_count` and `last_reply_at`) |
-| GET | `/api/admin/installations?limit=&offset=` — paginated installs incl. last public IP/country and the latest heartbeat snapshot (`snapshot`, `snapshot_at`) |
+| GET | `/api/admin/installations?limit=&offset=` — paginated installs incl. server-derived `ip_country`/`ip_country_at` and the latest heartbeat snapshot (`snapshot`, `snapshot_at`) |
+| GET | `/api/admin/insights` — fleet averages/distributions, top creators and `geography` (`countries: [{country, installs, active_30d}]`, `unknown_installs`) |
 | GET | `/api/admin/health` — ingestion + error-rate diagnostics and duplicate-install count |
 | POST | `/api/admin/dedupe` — backfill dedupe keys, remove duplicate events, merge duplicate installations |
 | POST | `/api/admin/feedback/:id/reply` `{message}` — answer a feedback item (1..1000 chars, URLs kept); 200 `{ok: true, reply}`, 404 if feedback missing |
@@ -289,8 +298,8 @@ Migration `0005_dedupe.sql` adds two server-side fingerprints:
   `event_id` for the same logical event are ignored by the unique index, and
   `/api/telemetry` reports how many were dropped (`duplicates_dropped`).
 - `installations.machine_key` hashes the hardware snapshot (CPU model, core
-  counts, RAM, OS version/release, locale) without the public IP, so dual-stack
-  and dynamic-address PCs stay one installation. If a PC gets a new
+  counts, RAM, OS version/release, locale) only — no IP or country — so
+  dual-stack and dynamic-address PCs stay one installation. If a PC gets a new
   `install_id` (reinstall, cleared app data, opt-out), its events are merged
   into the oldest installation for that machine instead of creating a second
   row in the dashboard.
@@ -301,8 +310,47 @@ Migration `0005_dedupe.sql` adds two server-side fingerprints:
 
 Existing rows are cleaned up with "Clean duplicates now" on the dashboard,
 which calls `POST /api/admin/dedupe` (cookie auth also needs the
-`X-TLR-Admin: 1` header). On Turso run `npm run db:migrate:turso` (or
-`db:migrate:remote` on D1) before deploying the new Worker.
+`X-TLR-Admin: 1` header). The legacy IP-based anonymous fragment dedupe
+fallback (grouping snapshot-less rows by `last_ip`) was removed: without
+stored IPs, such fragments can only be merged via machine key, session,
+snapshot and install aliases.
+
+## Migrations 0010/0011 and rollout order
+
+Migration `0010_add_ip_country_at.sql` adds `ip_country_at` and backfills it
+from `last_ip_at` while keeping the legacy raw-IP columns, so the old Worker
+keeps serving. Migration `0011_drop_last_ip.sql` re-backfills timestamps
+written during rollout, clears `last_ip`, drops `idx_installations_last_ip`,
+and drops `last_ip` + `last_ip_at`.
+
+Safe rollout order:
+
+1. Apply `0010_add_ip_country_at.sql` (`npm run db:migrate:turso`, or
+   `npm run db:migrate:remote` on D1). The old Worker ignores the new column.
+2. Deploy the new Worker (it requires `ip_country_at`, never reads or writes
+   the legacy columns).
+3. Apply `0011_drop_last_ip.sql` (rerun the migrate command) to purge any
+   raw-IP rows the old Worker wrote and remove the legacy columns.
+4. Rebuild/deploy the dashboard.
+
+Applying `0011` before the new Worker is deployed would break the old
+Worker, and deploying the new Worker before `0010` fails with
+`no such column: ip_country_at`. `npm run db:import:d1` maps legacy
+`last_ip_at` to `ip_country_at` and discards `last_ip` during import.
+Dropping columns does not rewrite old backups/exports or necessarily
+compact freed SQLite pages/WAL; delete or prune old exports/backups, and run
+`VACUUM` after `0011` on databases that support it (Cloudflare D1 does not).
+
+## Map and flag attribution
+
+The "Where installs are" panel uses a bundled equirectangular projection
+of Natural Earth 1:110m country geometry (public domain), soft blobs at
+country centroids sized by 30-day active installs (square-root scale,
+minimum visible size), and a keyboard-accessible country distribution
+list. Country names and centroids come from `mledoze/countries`
+(ODbL-1.0); flag SVGs are vendored from `flag-icons` (MIT, license in
+`web/public/flags/LICENSE`). All assets are bundled locally — no external
+map tiles, CDNs, API keys, or runtime network requests.
 
 The header indicator reflects real ingestion health. `API healthy` means
 events are arriving without an elevated client error rate. `Elevated client
@@ -333,7 +381,7 @@ Worker.
 
 ```powershell
 cd admin
-npm test            # 98 tests: validate / auth / handler / feedback / replies / store / turso / cache
+npm test            # 108 tests: validate / auth / handler / feedback / replies / store / turso / cache
 npm run typecheck
 npm run build:web
 ```

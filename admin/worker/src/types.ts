@@ -57,8 +57,7 @@ export interface ValidEvent {
   cdn_count: number | null;
   username: string | null;
   snapshot: Record<string, number | string | string[]> | null;
-  /** Server-derived from the connecting request (never client-sent). */
-  client_ip: string | null;
+  /** Server-derived ISO country code from the connecting request (never client-sent). */
   ip_country: string | null;
 }
 
@@ -74,6 +73,17 @@ export interface DistributionRow {
   share: number;
 }
 
+export interface CountryGeoRow {
+  country: string;
+  installs: number;
+  active_30d: number;
+}
+
+export interface CountryGeography {
+  countries: CountryGeoRow[];
+  unknown_installs: number;
+}
+
 export interface Insights {
   generated_at: number;
   fleet: { total: number; with_snapshot: number; coverage: number; latest_snapshot_at: number | null };
@@ -83,6 +93,8 @@ export interface Insights {
   distributions: Record<string, DistributionRow[]>;
   recordings: { failover_pct: number | null; cdn_index_avg: number | null };
   top_creators: CreatorRow[];
+  /** Country distribution from installations, never raw IPs. */
+  geography: CountryGeography;
 }
 
 export interface Overview {
@@ -188,10 +200,9 @@ export interface InstallationRow {
   recording_seconds_total: number;
   errors: number;
   account_count_last: number | null;
-  /** Last public IP/country the collector saw (admin-only; erased on forget). */
-  last_ip: string | null;
+  /** Server-derived ISO country code + timestamp (admin-only; erased on forget). */
   ip_country: string | null;
-  last_ip_at: number | null;
+  ip_country_at: number | null;
   snapshot_at: number | null;
   /** Latest heartbeat snapshot (hardware, settings, aggregate counters). */
   snapshot: Record<string, number | string | string[]> | null;

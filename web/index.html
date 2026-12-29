@@ -864,7 +864,7 @@
                   <details class="setting-details" open>
                     <summary>What's sent and what's never sent</summary>
                     <div id="telemetryInfo">
-                      <p><strong>Sent:</strong> app version, launch and heartbeat times, session length, recording counts and sizes, short error codes, the TikTok handles you track, rough hardware info (CPU/GPU model, cores, RAM, OS version), and a random installation ID stored on this PC. The collector server also sees your public IP and keeps the last-seen IP and country on an admin-only record for that install.</p>
+                      <p><strong>Sent:</strong> app version, launch and heartbeat times, session length, recording counts and sizes, short error codes, the TikTok handles you track, rough hardware info (CPU/GPU model, cores, RAM, OS version), and a random installation ID stored on this PC. The collector server uses your public IP only transiently and in memory to determine your country and rate-limit requests; it stores only the country code (never the IP) on an admin-only record for that install.</p>
                       <p><strong>Never sent:</strong> stream URLs, room IDs, filenames, cookies, account notes, hostname, Windows username, or any video. Turning telemetry off stops collection and asks the server to delete this installation's record.</p>
                     </div>
                   </details>

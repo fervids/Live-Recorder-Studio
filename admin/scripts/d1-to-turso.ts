@@ -40,7 +40,7 @@ const client: Client = createClient({ url, authToken });
 const INSTALL_COLUMNS = [
   "install_id", "first_seen_at", "last_seen_at", "last_heartbeat_at",
   "last_session_id", "app_version", "os", "arch", "account_count_last",
-  "snapshot_json", "snapshot_at", "last_ip", "ip_country", "last_ip_at", "machine_key",
+  "snapshot_json", "snapshot_at", "ip_country", "ip_country_at", "machine_key",
 ];
 const INSTALL_UPSERT = `INSERT INTO installations (${INSTALL_COLUMNS.join(", ")})
  VALUES (${INSTALL_COLUMNS.map(() => "?").join(", ")})
@@ -66,13 +66,42 @@ const INSTALL_UPSERT = `INSERT INTO installations (${INSTALL_COLUMNS.join(", ")}
      WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_at
      ELSE snapshot_at
    END,
-   last_ip = CASE WHEN excluded.last_ip IS NULL THEN last_ip ELSE excluded.last_ip END,
-   ip_country = CASE WHEN excluded.last_ip IS NULL THEN ip_country ELSE excluded.ip_country END,
-   last_ip_at = CASE WHEN excluded.last_ip IS NULL THEN last_ip_at ELSE excluded.last_ip_at END,
+   ip_country = CASE
+     WHEN excluded.ip_country IS NULL THEN ip_country
+     WHEN ip_country_at IS NULL OR excluded.ip_country_at >= ip_country_at THEN excluded.ip_country
+     ELSE ip_country
+   END,
+   ip_country_at = CASE
+     WHEN excluded.ip_country_at IS NULL THEN ip_country_at
+     WHEN ip_country_at IS NULL OR excluded.ip_country_at >= ip_country_at THEN excluded.ip_country_at
+     ELSE ip_country_at
+   END,
    machine_key = CASE WHEN excluded.machine_key IS NULL THEN machine_key ELSE excluded.machine_key END`;
 
 function argsOf(row: Row, columns: string[]): InValue[] {
   return columns.map((column) => (row[column] === undefined ? null : row[column]) as InValue);
+}
+
+// Old D1 exports still carry last_ip/last_ip_at; map the timestamp to
+// ip_country_at and discard the raw address so no IP reaches Turso.
+function mapInstallationRows(sourceColumns: string[], rows: Row[]): { columns: string[]; rows: Row[] } {
+  const has = (name: string) => sourceColumns.includes(name);
+  const legacyTimestamp = has("last_ip_at") && !has("ip_country_at");
+  const columns = sourceColumns
+    .filter((c) => c !== "last_ip" && c !== "last_ip_at")
+    .concat(legacyTimestamp ? ["ip_country_at"] : []);
+  return {
+    columns,
+    rows: rows.map((row) => {
+      const mapped: Row = {};
+      for (const column of columns) {
+        mapped[column] = column === "ip_country_at" && legacyTimestamp
+          ? (row.last_ip_at ?? null)
+          : (row[column] ?? null);
+      }
+      return mapped;
+    }),
+  };
 }
 
 function exportD1ToSqlite(): DatabaseSync {
@@ -245,7 +274,8 @@ async function main(): Promise<void> {
     ],
     "write",
   );
-  await insertMany("installations", d1Rows.installations, columns.installations);
+  const installations = mapInstallationRows(columns.installations, d1Rows.installations);
+  await insertMany("installations", installations.rows, installations.columns);
   await insertMany("events", d1Rows.events, columns.events);
   await insertMany("feedback", d1Rows.feedback, columns.feedback);
   await insertMany("feedback_replies", d1Rows.feedback_replies, columns.feedback_replies);

@@ -464,7 +464,6 @@ export function validateEvent(raw: unknown, nowS: number, receivedAtS: number): 
       username,
       snapshot: snapshotResult.snapshot,
       // Filled in by the request handler from the connection, never the body.
-      client_ip: null,
       ip_country: null,
     },
   };

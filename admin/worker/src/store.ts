@@ -2,6 +2,7 @@
 // metric; `installations` holds only last-seen/version roll-up per install.
 
 import { eventDedupeKey, machineKey, machineKeyFromRow } from "./dedupe";
+import { ISO_COUNTRY_CODES } from "./ratelimit";
 import { MAX_REPLIES } from "./types";
 import { FEEDBACK_CATEGORIES, SNAPSHOT_ENUM_FIELDS, SNAPSHOT_NUMERIC_BOUNDS, SNAPSHOT_TEXT_FIELDS } from "./validate";
 import type {
@@ -204,7 +205,7 @@ export class D1Store implements Store {
     const dup = await this.db
       .prepare(
         `SELECT first_seen_at, last_seen_at, last_heartbeat_at, app_version, os, arch,
-                account_count_last, snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at,
+                account_count_last, snapshot_json, snapshot_at, ip_country, ip_country_at,
                 machine_key
          FROM installations WHERE install_id = ?`,
       )
@@ -268,19 +269,14 @@ export class D1Store implements Store {
                  WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
                  ELSE snapshot_at
                END,
-               last_ip = CASE
-                 WHEN ? IS NULL THEN last_ip
-                 WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
-                 ELSE last_ip
-               END,
                ip_country = CASE
                  WHEN ? IS NULL THEN ip_country
-                 WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
+                 WHEN ip_country_at IS NULL OR ? >= ip_country_at THEN ?
                  ELSE ip_country
                END,
-               last_ip_at = CASE
-                 WHEN ? IS NULL THEN last_ip_at
-                 ELSE MAX(COALESCE(last_ip_at, 0), ?)
+               ip_country_at = CASE
+                 WHEN ? IS NULL THEN ip_country_at
+                 ELSE MAX(COALESCE(ip_country_at, 0), ?)
                END,
                machine_key = COALESCE(machine_key, ?)
              WHERE install_id = ?`,
@@ -301,14 +297,11 @@ export class D1Store implements Store {
             typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
             typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
             typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
-            (dup.last_ip as string | null) ?? null,
-            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
-            (dup.last_ip as string | null) ?? null,
             (dup.ip_country as string | null) ?? null,
-            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
+            typeof dup.ip_country_at === "number" ? dup.ip_country_at : null,
             (dup.ip_country as string | null) ?? null,
-            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
-            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
+            (dup.ip_country as string | null) ?? null,
+            typeof dup.ip_country_at === "number" ? dup.ip_country_at : null,
             (dup.machine_key as string | null) ?? null,
             canonicalId,
           ),
@@ -340,8 +333,8 @@ export class D1Store implements Store {
         `INSERT INTO installations (
            install_id, first_seen_at, last_seen_at, last_heartbeat_at,
            last_session_id, app_version, os, arch, account_count_last,
-           snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at, machine_key)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           snapshot_json, snapshot_at, ip_country, ip_country_at, machine_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(install_id) DO UPDATE SET
            first_seen_at = MIN(first_seen_at, excluded.first_seen_at),
            last_seen_at = MAX(last_seen_at, excluded.last_seen_at),
@@ -364,17 +357,15 @@ export class D1Store implements Store {
              WHEN snapshot_at IS NULL OR excluded.snapshot_at >= snapshot_at THEN excluded.snapshot_at
              ELSE snapshot_at
            END,
-           last_ip = CASE
-             WHEN excluded.last_ip IS NULL THEN last_ip
-             ELSE excluded.last_ip
-           END,
            ip_country = CASE
-             WHEN excluded.last_ip IS NULL THEN ip_country
-             ELSE excluded.ip_country
+             WHEN excluded.ip_country IS NULL THEN ip_country
+             WHEN ip_country_at IS NULL OR excluded.ip_country_at >= ip_country_at THEN excluded.ip_country
+             ELSE ip_country
            END,
-           last_ip_at = CASE
-             WHEN excluded.last_ip IS NULL THEN last_ip_at
-             ELSE excluded.last_ip_at
+           ip_country_at = CASE
+             WHEN excluded.ip_country_at IS NULL THEN ip_country_at
+             WHEN ip_country_at IS NULL OR excluded.ip_country_at >= ip_country_at THEN excluded.ip_country_at
+             ELSE ip_country_at
            END,
            machine_key = CASE
              WHEN excluded.machine_key IS NULL THEN machine_key
@@ -393,9 +384,8 @@ export class D1Store implements Store {
         e.account_count,
         e.snapshot ? JSON.stringify(e.snapshot) : null,
         e.snapshot ? e.occurred_at : null,
-        e.client_ip,
         e.ip_country,
-        e.client_ip ? e.received_at : null,
+        e.ip_country ? e.received_at : null,
         mKey,
       );
   }
@@ -549,56 +539,54 @@ export class D1Store implements Store {
       }
     }
 
-    // Bare rows with no snapshot and no machine key are fragments left by
-    // split sessions. Merge them only when there is exactly one identified
-    // machine on the same public IP + OS + arch (ambiguity leaves them alone).
-    const { results: rows } = await this.db
-      .prepare(
-        `SELECT install_id, last_ip, os, arch, snapshot_json, machine_key
-         FROM installations ORDER BY first_seen_at ASC, install_id ASC`,
-      )
-      .all<Record<string, unknown>>();
-    const unknownByGroup = new Map<string, string[]>();
-    const knownByGroup = new Map<string, string[]>();
-    for (const row of rows) {
-      const ip = typeof row.last_ip === "string" ? row.last_ip : "";
-      if (!ip || typeof row.install_id !== "string") continue;
-      const group = `${ip}\x1f${String(row.os ?? "")}\x1f${String(row.arch ?? "")}`;
-      if (!row.snapshot_json && !row.machine_key) {
-        const ids = unknownByGroup.get(group) ?? [];
-        ids.push(row.install_id);
-        unknownByGroup.set(group, ids);
-      } else if (typeof row.machine_key === "string" && row.machine_key) {
-        const ids = knownByGroup.get(group) ?? [];
-        ids.push(row.install_id);
-        knownByGroup.set(group, ids);
-      }
-    }
-    for (const [group, unknownIds] of unknownByGroup) {
-      const knownIds = knownByGroup.get(group) ?? [];
-      if (knownIds.length !== 1) continue;
-      for (const dupId of unknownIds) {
-        eventsRemoved += await this.mergeInstallation(dupId, knownIds[0]!);
-        installsMerged++;
-      }
-    }
+    // Limitation: without stored IPs, snapshot-less fragments that predate
+    // dedupe can only be merged via machine_key/session/snapshot/alias, not by
+    // a shared address.
     return { events_removed: eventsRemoved, installs_merged: installsMerged };
   }
 
   async forgetInstall(installId: string): Promise<boolean> {
+    const ids = new Set<string>([installId]);
+    for (let pass = 0; pass < 10; pass++) {
+      const current = [...ids];
+      const placeholders = current.map(() => "?").join(",");
+      const { results } = await this.db
+        .prepare(
+          `SELECT install_id, canonical_install_id FROM install_aliases
+           WHERE install_id IN (${placeholders}) OR canonical_install_id IN (${placeholders})`,
+        )
+        .bind(...current, ...current)
+        .all<Record<string, unknown>>();
+      let added = false;
+      for (const row of results) {
+        for (const value of [row.install_id, row.canonical_install_id]) {
+          if (typeof value === "string" && !ids.has(value)) {
+            ids.add(value);
+            added = true;
+          }
+        }
+      }
+      if (!added) break;
+    }
+    const allIds = [...ids];
     const before = await this.db
-      .prepare("SELECT COUNT(*) AS n FROM installations WHERE install_id = ?")
-      .bind(installId)
+      .prepare(`SELECT COUNT(*) AS n FROM installations WHERE install_id IN (${allIds.map(() => "?").join(",")})`)
+      .bind(...allIds)
       .first<Record<string, unknown>>();
-    await this.db.batch([
-      this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(installId),
-      this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(installId),
-      this.db.prepare("DELETE FROM feedback WHERE install_id = ?").bind(installId),
-      this.db.prepare("DELETE FROM feedback_replies WHERE install_id = ?").bind(installId),
-      this.db
-        .prepare("DELETE FROM install_aliases WHERE install_id = ? OR canonical_install_id = ?")
-        .bind(installId, installId),
-    ]);
+    const statements: D1Prepared[] = [];
+    for (const id of allIds) {
+      statements.push(
+        this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(id),
+        this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(id),
+        this.db.prepare("DELETE FROM feedback WHERE install_id = ?").bind(id),
+        this.db.prepare("DELETE FROM feedback_replies WHERE install_id = ?").bind(id),
+        this.db
+          .prepare("DELETE FROM install_aliases WHERE install_id = ? OR canonical_install_id = ?")
+          .bind(id, id),
+        this.db.prepare("DELETE FROM rate_limits WHERE bucket_key IN (?, ?)").bind(`i:${id}`, `fb:${id}`),
+      );
+    }
+    await this.db.batch(statements);
     return num(before, "n") > 0;
   }
 
@@ -944,7 +932,7 @@ export class D1Store implements Store {
       .prepare(
         `SELECT i.install_id, i.first_seen_at, i.last_seen_at, i.last_heartbeat_at,
                 i.app_version, i.os, i.arch, i.account_count_last,
-                i.last_ip, i.ip_country, i.last_ip_at, i.snapshot_at, i.snapshot_json,
+                i.ip_country, i.ip_country_at, i.snapshot_at, i.snapshot_json,
                 COALESCE(a.events, 0) AS events,
                 COALESCE(a.started, 0) AS recordings_started,
                 COALESCE(a.completed, 0) AS recordings_completed,
@@ -996,9 +984,8 @@ export class D1Store implements Store {
         recording_seconds_total: num(r, "recording_seconds_total"),
         errors: num(r, "errors"),
         account_count_last: asNum(r.account_count_last),
-        last_ip: (r.last_ip as string | null) ?? null,
         ip_country: (r.ip_country as string | null) ?? null,
-        last_ip_at: asNum(r.last_ip_at),
+        ip_country_at: asNum(r.ip_country_at),
         snapshot_at: asNum(r.snapshot_at),
         snapshot: parseSnapshot(r.snapshot_json),
       })),
@@ -1075,7 +1062,31 @@ export class D1Store implements Store {
         cdn_index_avg: typeof cdnRow?.cdn_avg === "number" ? cdnRow.cdn_avg : null,
       },
       top_creators: await this.topCreators(),
+      geography: await this.countryGeography(now),
     };
+  }
+
+  private async countryGeography(now: number): Promise<Insights["geography"]> {
+    const { results } = await this.db
+      .prepare(
+        `SELECT COALESCE(ip_country, '') AS country, COUNT(*) AS installs,
+                COALESCE(SUM(last_seen_at >= ?), 0) AS active_30d
+         FROM installations GROUP BY country ORDER BY installs DESC, country ASC`,
+      )
+      .bind(now - 30 * DAY_S)
+      .all<Record<string, unknown>>();
+    const countries: Insights["geography"]["countries"] = [];
+    let unknownInstalls = 0;
+    for (const row of results) {
+      const code = String(row.country ?? "");
+      const installs = num(row, "installs");
+      if (!ISO_COUNTRY_CODES.has(code)) {
+        unknownInstalls += installs;
+        continue;
+      }
+      countries.push({ country: code, installs, active_30d: num(row, "active_30d") });
+    }
+    return { countries, unknown_installs: unknownInstalls };
   }
 
   private async topCreators() {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { handleRequest, pruneStore } from "../src/app";
 import { MemoryStore } from "../src/memory";
-import { hashKey, IP_WINDOW_S, windowStart } from "../src/ratelimit";
+import { ipRateBucket, IP_WINDOW_S, windowStart } from "../src/ratelimit";
 import type { Env, FeedbackItem, ReplyItem } from "../src/types";
 
 const NOW = 1_800_000_000;
@@ -272,9 +272,10 @@ describe("public replies endpoint", () => {
     expect(store.rate.size).toBe(rateBefore);
 
     const ip = "203.0.113.77";
-    const bucket = `ip:${await hashKey(ip, env.ADMIN_TOKEN!)}|${windowStart(NOW, IP_WINDOW_S)}`;
-    store.rate.set(bucket, 3000);
-    const limited = await handleRequest(getReplies(INSTALL_A, { "CF-Connecting-IP": ip }), env, deps);
+    const request = getReplies(INSTALL_A, { "CF-Connecting-IP": ip });
+    const bucket = await ipRateBucket("telemetry", windowStart(NOW, IP_WINDOW_S), request, env.ADMIN_TOKEN!);
+    store.rate.set(`${bucket}|${windowStart(NOW, IP_WINDOW_S)}`, 3000);
+    const limited = await handleRequest(request, env, deps);
     expect(limited.status).toBe(429);
     expect(limited.headers.get("Retry-After")).toBeTruthy();
   });

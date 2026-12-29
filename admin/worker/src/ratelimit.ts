@@ -12,6 +12,22 @@ export const IP_LIMIT_PER_WINDOW = 3000;
 export const LOGIN_WINDOW_S = 900;
 export const LOGIN_LIMIT_PER_WINDOW = 10;
 
+/** Officially assigned ISO 3166-1 alpha-2 codes (excludes XX/T1 and other pseudo codes). */
+export const ISO_COUNTRY_CODES: ReadonlySet<string> = new Set(
+  ("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ " +
+   "BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ " +
+   "CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ " +
+   "DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR " +
+   "GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY " +
+   "HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP " +
+   "KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY " +
+   "MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ " +
+   "NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY " +
+   "QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ " +
+   "TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ " +
+   "VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW").split(" "),
+);
+
 export function windowStart(nowS: number, windowSeconds: number): number {
   return Math.floor(nowS / windowSeconds) * windowSeconds;
 }
@@ -38,47 +54,24 @@ export function clientIp(request: Request): string {
 }
 
 /**
- * Validate a connecting IP for storage on the installation row (admin-only
- * display). Returns the normalized address, or null for anything that is
- * not a well-formed IPv4/IPv6 literal — the raw header value is never
- * stored unchecked. Rate-limit buckets keep using the salted hash instead.
+ * Route- and window-scoped salted IP bucket. Including the route scope and
+ * window start in the hash makes stored `rate_limits` keys unlinkable across
+ * windows and routes while preserving per-window abuse limits.
  */
-export function normalizeClientIp(value: string | null | undefined): string | null {
-  if (!value) return null;
-  const ip = value.trim().toLowerCase();
-  if (ip.length < 3 || ip.length > 45 || ip === "unknown") return null;
-  const isV4 = (text: string): boolean =>
-    /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(text) &&
-    text.split(".").every((octet) => Number(octet) <= 255);
-  if (isV4(ip)) return ip;
-  if (!ip.includes(":")) return null;
-  let body = ip;
-  let v4TailLength = 0; // an embedded IPv4 tail counts as two groups
-  const lastColon = ip.lastIndexOf(":");
-  const tail = ip.slice(lastColon + 1);
-  if (tail.includes(".")) {
-    if (!isV4(tail)) return null;
-    body = ip.slice(0, lastColon);
-    v4TailLength = 2;
-  }
-  const compressed = body.includes("::");
-  if (compressed && (body.match(/::/g) ?? []).length > 1) return null;
-  const groups = body.split(":");
-  if (!groups.every((group) => /^[0-9a-f]{0,4}$/.test(group))) return null;
-  const groupCount = groups.filter((group) => group !== "").length + v4TailLength;
-  if (compressed ? groupCount > 7 : groupCount !== 8) return null;
-  return ip;
+export async function ipRateBucket(
+  scope: string,
+  windowStartS: number,
+  request: Request,
+  pepper: string,
+): Promise<string> {
+  return `ip:${await hashKey(`${scope}:${windowStartS}:${clientIp(request)}`, pepper)}`;
 }
 
-/** Two-letter country code Cloudflare reports for the connecting IP. */
+/** ISO 3166-1 alpha-2 country code Cloudflare reports for the connecting IP. */
 export function clientCountry(request: Request): string | null {
   const fromHeader = request.headers.get("CF-IPCountry");
-  if (fromHeader && /^[A-Z]{2}$/.test(fromHeader) && fromHeader !== "XX" && fromHeader !== "T1") {
-    return fromHeader;
-  }
+  if (fromHeader && ISO_COUNTRY_CODES.has(fromHeader)) return fromHeader;
   const cf = (request as Request & { cf?: { country?: unknown } }).cf;
   const fromCf = cf?.country;
-  return typeof fromCf === "string" && /^[A-Z]{2}$/.test(fromCf) && fromCf !== "XX" && fromCf !== "T1"
-    ? fromCf
-    : null;
+  return typeof fromCf === "string" && ISO_COUNTRY_CODES.has(fromCf) ? fromCf : null;
 }

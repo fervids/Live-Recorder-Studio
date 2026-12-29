@@ -83,10 +83,9 @@ export interface Installation {
   recording_seconds_total: number;
   errors: number;
   account_count_last: number | null;
-  /** Last public IP/country the collector saw (admin-only). */
-  last_ip: string | null;
+  /** Server-derived ISO country code + timestamp (admin-only). */
   ip_country: string | null;
-  last_ip_at: number | null;
+  ip_country_at: number | null;
   snapshot_at: number | null;
   /** Latest heartbeat snapshot: hardware, settings, aggregate counters. */
   snapshot: InstallationSnapshot | null;
@@ -137,6 +136,17 @@ export interface CreatorRow {
   recordings_completed: number;
 }
 
+export interface CountryGeoRow {
+  country: string;
+  installs: number;
+  active_30d: number;
+}
+
+export interface CountryGeography {
+  countries: CountryGeoRow[];
+  unknown_installs: number;
+}
+
 export interface Insights {
   generated_at: number;
   fleet: { total: number; with_snapshot: number; coverage: number; latest_snapshot_at: number | null };
@@ -144,6 +154,7 @@ export interface Insights {
   distributions: Record<string, DistributionRow[]>;
   recordings: { failover_pct: number | null; cdn_index_avg: number | null };
   top_creators: CreatorRow[];
+  geography: CountryGeography;
 }
 
 export type RangeName = "24h" | "7d" | "30d";

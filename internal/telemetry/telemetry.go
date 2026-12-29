@@ -7,8 +7,9 @@
 //
 //   - Events are built field-by-field from an allowlist (see Track); any
 //     other field a caller passes is silently dropped, never sent.
-//   - The on-disk queue is telemetry_state.json with exactly the keys
-//     {"install_id", "queue"}, serialized with Python json.dumps
+//   - The on-disk queue is telemetry_state.json with the keys
+//     {"install_id", "queue"} (plus an optional "forget_pending" flag once
+//     erasure has been attempted), serialized with Python json.dumps
 //     separators (", ", ": ") and no trailing newline.
 //   - Flush payloads are {"events": [...]} POSTed to /api/telemetry and
 //     erasure requests are {"install_id": ...} POSTed to
@@ -73,6 +74,9 @@ const DefaultFlushInterval = 30 * time.Second
 const DefaultNetworkTimeout = 5 * time.Second
 
 const forgetTimeoutS = 2.0 // _forget_best_effort
+
+// forgetMu serializes erasure attempts and their state writes across clients.
+var forgetMu sync.Mutex
 
 var eventTypes = map[string]bool{
 	"app_started":         true,
@@ -145,9 +149,10 @@ func WithOSArch(osName, arch string) Option {
 // Client is the background telemetry sender with a persistent install id
 // and an offline on-disk queue. It is safe for concurrent use.
 type Client struct {
-	mu            sync.Mutex // guards queue/installID/endpoint/provider/running/backoff/errorSeen
+	mu            sync.Mutex // guards queue/installID/forgetPending/endpoint/provider/running/backoff/errorSeen
 	sendMu        sync.Mutex // serializes flushes (Python _send_lock)
 	installID     string
+	forgetPending *bool // nil: no erasure recorded; true: retry needed; false: acknowledged
 	sessionID     string
 	queue         []json.RawMessage
 	statePath     string
@@ -219,7 +224,7 @@ func NewClient(stateFilePath string, enabled func() bool, endpoint string, opts 
 	c.startedAt = c.clock()
 	c.endpoint = resolveEndpoint(endpoint)
 	c.statePath = resolveStatePath(stateFilePath)
-	c.installID, c.queue = c.loadState()
+	c.installID, c.queue, c.forgetPending = c.loadState()
 	c.saveLocked()
 	return c
 }
@@ -406,19 +411,20 @@ func (c *Client) isEnabled() bool {
 	return c.enabledFn()
 }
 
-func (c *Client) loadState() (string, []json.RawMessage) {
+func (c *Client) loadState() (string, []json.RawMessage, *bool) {
 	installID := newUUID()
 	var queue []json.RawMessage
 	data, err := os.ReadFile(c.statePath)
 	if err != nil {
-		return installID, queue
+		return installID, queue, nil
 	}
 	var raw struct {
-		InstallID string            `json:"install_id"`
-		Queue     []json.RawMessage `json:"queue"`
+		InstallID     string            `json:"install_id"`
+		Queue         []json.RawMessage `json:"queue"`
+		ForgetPending *bool             `json:"forget_pending"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
-		return installID, queue
+		return installID, queue, nil
 	}
 	if validUUID(raw.InstallID) {
 		installID = raw.InstallID
@@ -434,7 +440,7 @@ func (c *Client) loadState() (string, []json.RawMessage) {
 	if len(queue) > MaxQueueEvents {
 		queue = queue[len(queue)-MaxQueueEvents:]
 	}
-	return installID, queue
+	return installID, queue, raw.ForgetPending
 }
 
 // saveLocked persists install id + queue atomically. Caller holds c.mu.
@@ -443,7 +449,14 @@ func (c *Client) saveLocked() {
 		return
 	}
 	tmp := c.statePath + ".tmp-" + randomHex8()
-	content := encodeState(c.installID, c.queue)
+	pairs := []kvPair{
+		{k: "install_id", v: c.installID},
+		{k: "queue", v: c.queue},
+	}
+	if c.forgetPending != nil {
+		pairs = append(pairs, kvPair{k: "forget_pending", v: *c.forgetPending})
+	}
+	content := encodeObject(pairs)
 	if err := os.WriteFile(tmp, content, 0o644); err != nil {
 		return
 	}
@@ -531,6 +544,7 @@ func (c *Client) Start() {
 		return
 	}
 	c.running = true
+	c.forgetPending = nil // re-enabling starts a new collection cycle
 	c.stopCh = make(chan struct{})
 	c.doneCh = make(chan struct{})
 	stopCh, doneCh := c.stopCh, c.doneCh
@@ -577,17 +591,82 @@ func (c *Client) Stop(flushTimeoutS float64) {
 // with a 2s timeout (Python uses a daemon thread with the same timeout);
 // all errors are swallowed.
 func (c *Client) Erase() {
+	forgetMu.Lock()
+	defer forgetMu.Unlock()
+	// Wait for any in-flight flush so no batch can be posted after the forget.
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	pending := true
 	c.mu.Lock()
 	c.queue = nil
+	c.forgetPending = &pending
 	install := c.installID
+	ep := c.endpoint
 	c.saveLocked()
 	c.mu.Unlock()
-	ep := c.Endpoint()
-	if ep == "" {
+	if IsTestBuild() || ep == "" {
 		return
 	}
 	payload := encodeObject([]kvPair{{k: "install_id", v: install}})
-	c.postOutcome(c.urlSuffix("/api/telemetry/forget"), payload, forgetTimeoutS)
+	ok := c.postOutcome(c.urlSuffix("/api/telemetry/forget"), payload, forgetTimeoutS) == "ok"
+	ack := !ok
+	c.mu.Lock()
+	// Re-enabling during the request clears the marker; never overwrite it
+	// with an acknowledgement for the old collection cycle.
+	if c.forgetPending != nil {
+		c.forgetPending = &ack
+		c.saveLocked()
+	}
+	c.mu.Unlock()
+}
+
+// ErasePendingIfNeeded attempts POST /api/telemetry/forget for an install id
+// already persisted in stateFilePath when telemetry is disabled. It never
+// constructs a telemetry client, generates an install id, or queues events.
+// The local queue is wiped before the request; a failed attempt persists
+// "forget_pending": true so later launches retry, and an acknowledged request
+// records "forget_pending": false. Test builds never contact the server.
+// It returns true when the server acknowledged erasure.
+func ErasePendingIfNeeded(stateFilePath, endpoint string) bool {
+	forgetMu.Lock()
+	defer forgetMu.Unlock()
+	if IsTestBuild() {
+		return false
+	}
+	path := resolveStatePath(stateFilePath)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var raw struct {
+		InstallID     string            `json:"install_id"`
+		Queue         []json.RawMessage `json:"queue"`
+		ForgetPending *bool             `json:"forget_pending"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return false
+	}
+	if !validUUID(raw.InstallID) {
+		return false
+	}
+	if raw.ForgetPending != nil && !*raw.ForgetPending {
+		return false
+	}
+	pending := true
+	c := &Client{
+		installID:     raw.InstallID,
+		forgetPending: &pending,
+		statePath:     path,
+		endpoint:      resolveEndpoint(endpoint),
+		httpClient:    &http.Client{},
+	}
+	c.saveLocked()
+	payload := encodeObject([]kvPair{{k: "install_id", v: raw.InstallID}})
+	ok := c.postOutcome(c.urlSuffix("/api/telemetry/forget"), payload, forgetTimeoutS) == "ok"
+	ack := !ok
+	c.forgetPending = &ack
+	c.saveLocked()
+	return ok
 }
 
 // Forget asks the server to delete this installation's data (best effort).
@@ -807,6 +886,7 @@ func (c *Client) track(eventType string, fields map[string]any) bool {
 
 	event := c.buildEvent(eventType, clean)
 	c.mu.Lock()
+	c.forgetPending = nil
 	c.queue = append(c.queue, event)
 	if overflow := len(c.queue) - MaxQueueEvents; overflow > 0 {
 		c.queue = append([]json.RawMessage(nil), c.queue[overflow:]...)
@@ -855,6 +935,9 @@ func (c *Client) FlushSync(timeoutS float64) int {
 
 	accepted := 0
 	for batchIter := 0; batchIter < 10; batchIter++ {
+		if !c.isEnabled() {
+			break
+		}
 		c.mu.Lock()
 		if len(c.queue) == 0 {
 			c.mu.Unlock()

@@ -472,6 +472,274 @@ func TestEraseClearsQueueAndForgets(t *testing.T) {
 	}
 }
 
+func forgetRequests(coll *collector) []recordedReq {
+	var out []recordedReq
+	for _, r := range coll.requests() {
+		if r.path == "/api/telemetry/forget" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func writePersistedState(t *testing.T, path, installID string, queued bool) {
+	t.Helper()
+	queue := `[]`
+	if queued {
+		queue = `[{"type": "heartbeat"}]`
+	}
+	data := `{"install_id": "` + installID + `", "queue": ` + queue + `}`
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestErasePendingIfNeededWhenEnvDisabled(t *testing.T) {
+	clearTelemetryEnv(t)
+	coll := newCollector(t)
+	path := statePath(t)
+	const id = "123e4567-e89b-42d3-a456-426614174000"
+	writePersistedState(t, path, id, true)
+
+	t.Setenv("TLR_TELEMETRY", "0")
+	if !ErasePendingIfNeeded(path, coll.url()) {
+		t.Fatal("ErasePendingIfNeeded did not acknowledge forget")
+	}
+	reqs := forgetRequests(coll)
+	if len(reqs) != 1 || reqs[0].method != http.MethodPost ||
+		string(reqs[0].body) != `{"install_id": "`+id+`"}` {
+		t.Fatalf("forget requests = %v, want one POST with install id", reqs)
+	}
+	if len(coll.events(t)) != 0 {
+		t.Errorf("event traffic sent while disabled: %v", coll.events(t))
+	}
+	state, _ := decodeState(t, path)
+	if state["install_id"] != id {
+		t.Errorf("install_id = %v, want %v", state["install_id"], id)
+	}
+	if q, _ := state["queue"].([]any); len(q) != 0 {
+		t.Errorf("local queue not wiped: %v", state["queue"])
+	}
+	if state["forget_pending"] != false {
+		t.Errorf("forget_pending = %v, want false", state["forget_pending"])
+	}
+	// Acknowledged erasure is not retried on later launches.
+	if ErasePendingIfNeeded(path, coll.url()) || len(forgetRequests(coll)) != 1 {
+		t.Errorf("acknowledged forget was sent again")
+	}
+
+	// No state file: no install id generated and no network traffic.
+	missing := statePath(t)
+	if ErasePendingIfNeeded(missing, coll.url()) {
+		t.Error("forget succeeded without a persisted install id")
+	}
+	if _, err := os.Stat(missing); !os.IsNotExist(err) {
+		t.Errorf("state file created by ErasePendingIfNeeded (err = %v)", err)
+	}
+	if len(forgetRequests(coll)) != 1 {
+		t.Errorf("unexpected extra forget requests")
+	}
+}
+
+func TestErasePendingRetriesAfterFailure(t *testing.T) {
+	clearTelemetryEnv(t)
+	coll := newCollector(t)
+	coll.status.Store(500)
+	path := statePath(t)
+	const id = "123e4567-e89b-42d3-a456-426614174000"
+	writePersistedState(t, path, id, true)
+
+	if ErasePendingIfNeeded(path, coll.url()) {
+		t.Fatal("failed forget reported success")
+	}
+	state, _ := decodeState(t, path)
+	if state["forget_pending"] != true {
+		t.Errorf("forget_pending = %v, want true", state["forget_pending"])
+	}
+	if q, _ := state["queue"].([]any); len(q) != 0 {
+		t.Errorf("local queue not wiped on failure: %v", state["queue"])
+	}
+
+	coll.status.Store(0)
+	if !ErasePendingIfNeeded(path, coll.url()) {
+		t.Fatal("pending forget was not retried")
+	}
+	reqs := forgetRequests(coll)
+	if len(reqs) != 2 || string(reqs[1].body) != `{"install_id": "`+id+`"}` {
+		t.Fatalf("forget requests = %v, want 2 retries with same install id", reqs)
+	}
+	state, _ = decodeState(t, path)
+	if state["forget_pending"] != false {
+		t.Errorf("forget_pending = %v, want false after ack", state["forget_pending"])
+	}
+}
+
+func TestErasePendingTestBuildNeverSends(t *testing.T) {
+	clearTelemetryEnv(t)
+	coll := newCollector(t)
+	path := statePath(t)
+	const id = "123e4567-e89b-42d3-a456-426614174000"
+	writePersistedState(t, path, id, true)
+
+	for _, v := range []string{"1", "true", "yes", "on"} {
+		t.Setenv("TLR_TEST_BUILD", v)
+		if ErasePendingIfNeeded(path, coll.url()) {
+			t.Errorf("TLR_TEST_BUILD=%q reported successful forget", v)
+		}
+	}
+	if got := len(coll.requests()); got != 0 {
+		t.Errorf("test build posted %d request(s), want 0", got)
+	}
+	state, _ := decodeState(t, path)
+	if q, _ := state["queue"].([]any); len(q) != 1 {
+		t.Errorf("test build modified persisted queue: %v", state["queue"])
+	}
+}
+
+func TestErasePendingAfterTelemetryReEnabled(t *testing.T) {
+	clearTelemetryEnv(t)
+	coll := newCollector(t)
+	path := statePath(t)
+	const id = "123e4567-e89b-42d3-a456-426614174000"
+	writePersistedState(t, path, id, false)
+
+	if !ErasePendingIfNeeded(path, coll.url()) {
+		t.Fatal("initial forget not acknowledged")
+	}
+	client := NewClient(path, enabledTrue(), coll.url())
+	client.Start()
+	client.Track("heartbeat", nil)
+	client.Stop(1)
+	state, _ := decodeState(t, path)
+	if _, ok := state["forget_pending"]; ok {
+		t.Errorf("re-enabled client kept erasure marker: %v", state)
+	}
+	if !ErasePendingIfNeeded(path, coll.url()) {
+		t.Fatal("forget after re-enabling not sent")
+	}
+	if reqs := forgetRequests(coll); len(reqs) != 2 || string(reqs[1].body) != `{"install_id": "`+id+`"}` {
+		t.Errorf("forget requests = %v, want 2", reqs)
+	}
+}
+
+func TestEraseFailurePersistsPending(t *testing.T) {
+	clearTelemetryEnv(t)
+	coll := newCollector(t)
+	coll.status.Store(500)
+	path := statePath(t)
+	client := NewClient(path, enabledTrue(), coll.url())
+	client.Track("heartbeat", nil)
+	install := client.InstallID()
+
+	client.Erase()
+	if client.Queued() != 0 {
+		t.Fatalf("queue not cleared on failed Erase: %d", client.Queued())
+	}
+	state, _ := decodeState(t, path)
+	if state["forget_pending"] != true {
+		t.Errorf("forget_pending = %v, want true after failed Erase", state["forget_pending"])
+	}
+
+	coll.status.Store(0)
+	client.Erase()
+	state, _ = decodeState(t, path)
+	if state["forget_pending"] != false || state["install_id"] != install {
+		t.Errorf("state after acknowledged Erase = %v", state)
+	}
+	if reqs := forgetRequests(coll); len(reqs) != 2 {
+		t.Errorf("forget requests = %d, want 2 (failed then retry)", len(reqs))
+	}
+}
+
+func TestEraseWaitsForInFlightFlush(t *testing.T) {
+	clearTelemetryEnv(t)
+	path := statePath(t)
+	var enabled atomic.Bool
+	enabled.Store(true)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var mu sync.Mutex
+	var paths []string
+	client := NewClient(path, enabled.Load, "https://collector.test")
+	client.transport = func(rawURL string, _ []byte, _ float64) string {
+		mu.Lock()
+		paths = append(paths, rawURL)
+		mu.Unlock()
+		if strings.HasSuffix(rawURL, "/api/telemetry") {
+			close(started)
+			<-release
+		}
+		return "ok"
+	}
+	client.Track("heartbeat", nil)
+	flushed := make(chan struct{})
+	go func() {
+		client.FlushSync(2)
+		close(flushed)
+	}()
+	<-started
+	enabled.Store(false)
+	erased := make(chan struct{})
+	go func() {
+		client.Erase()
+		close(erased)
+	}()
+	select {
+	case <-erased:
+		t.Fatal("Erase finished while a flush was still in flight")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-flushed
+	<-erased
+	mu.Lock()
+	got := append([]string(nil), paths...)
+	mu.Unlock()
+	if len(got) != 2 || !strings.HasSuffix(got[0], "/api/telemetry") || !strings.HasSuffix(got[1], "/api/telemetry/forget") {
+		t.Fatalf("request order = %v, want telemetry flush before forget", got)
+	}
+	state, _ := decodeState(t, path)
+	if q, _ := state["queue"].([]any); len(q) != 0 {
+		t.Errorf("queue after erase = %v, want empty", state["queue"])
+	}
+}
+
+func TestEraseDoesNotOverwriteReenabledState(t *testing.T) {
+	clearTelemetryEnv(t)
+	path := statePath(t)
+	var enabled atomic.Bool
+	enabled.Store(true)
+	forgetStarted := make(chan struct{})
+	release := make(chan struct{})
+	client := NewClient(path, enabled.Load, "https://collector.test")
+	client.transport = func(rawURL string, _ []byte, _ float64) string {
+		if strings.HasSuffix(rawURL, "/api/telemetry/forget") {
+			close(forgetStarted)
+			<-release
+		}
+		return "ok"
+	}
+	client.Track("heartbeat", nil)
+	enabled.Store(false)
+	erased := make(chan struct{})
+	go func() {
+		client.Erase()
+		close(erased)
+	}()
+	<-forgetStarted
+	enabled.Store(true)
+	client.Track("app_started", nil)
+	close(release)
+	<-erased
+	state, _ := decodeState(t, path)
+	if _, ok := state["forget_pending"]; ok {
+		t.Errorf("re-enabled client kept erase marker: %v", state)
+	}
+	if q, _ := state["queue"].([]any); len(q) != 1 {
+		t.Errorf("queue after re-enable = %v, want the new event", state["queue"])
+	}
+}
+
 func TestClassifyErrorTable(t *testing.T) {
 	cases := []struct {
 		message, stage, wantKind, wantStage, wantDetail string

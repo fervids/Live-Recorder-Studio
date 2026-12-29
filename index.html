@@ -878,7 +878,7 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
         <p><strong>Auto-delete is off by default</strong> (0 means never delete). If you set a retention period such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything.</p>
       </div>
     </div>
-    <p class="priv-foot">The app itself never sends an IP address, but any server necessarily sees your public IP when the app connects. The telemetry collector stores the last-seen public IP and country code on that installation’s record, visible only in the maintainer’s authenticated dashboard, and erased with everything else when you turn telemetry off. Full details are in the <a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">privacy and telemetry wiki page</a>.</p>
+    <p class="priv-foot">The app itself never sends an IP address, but any server necessarily sees your public IP when the app connects. The telemetry collector uses it only transiently in memory to determine your country and compute a short-lived salted rate-limit hash; it stores only the country code (never the IP) on that installation’s record, visible only in the maintainer’s authenticated dashboard, and erased with everything else when you turn telemetry off. Full details are in the <a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">privacy and telemetry wiki page</a>.</p>
   </div>
 </section>
 

@@ -1,6 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, api } from "./api";
 import { ActivityChart, ShareBar } from "./components/charts";
+import { WorldInstallMap } from "./components/worldMap";
+import { countryFlag, countryName } from "./countries";
 import { fmtDateTime, fmtDuration, fmtGb, fmtHours, fmtInt, fmtPct, fmtRelative, fmtSize } from "./format";
 import type {
   DistributionRow,
@@ -298,8 +300,8 @@ function LoginScreen({ onLogin }: { onLogin: () => void }) {
         </button>
         <p className="mt-5 border-t border-line-soft pt-4 text-[11px] leading-relaxed text-ink-muted">
           Telemetry includes tracked creator usernames, recording counts and durations per creator, app version,
-          launch and heartbeat times, coarse error types, coarse hardware details and the public IP and country
-          the collector sees, from opted-in installs. No stream URLs, filenames, cookies or recording content.
+          launch and heartbeat times, coarse error types, coarse hardware details and the country code the collector
+          sees, from opted-in installs. No IP addresses, stream URLs, filenames, cookies or recording content.
         </p>
       </form>
     </main>
@@ -322,6 +324,17 @@ interface DashboardData {
   insights: Insights | null;
 }
 
+function CountryLabel({ code }: { code: string | null }) {
+  const flag = countryFlag(code);
+  if (!flag) return <span className="text-ink-muted">—</span>;
+  return (
+    <span className="inline-flex items-center gap-1.5" title={`${countryName(code)} (${code})`}>
+      <img src={flag} alt="" className="h-3 w-4 shrink-0 rounded-[2px] object-cover" />
+      <span>{countryName(code)}</span>
+    </span>
+  );
+}
+
 function InstallationDetail({ inst }: { inst: Installation }) {
   const snap = inst.snapshot;
   const physical = snapNum(snap, "cpu_physical_cores");
@@ -338,14 +351,13 @@ function InstallationDetail({ inst }: { inst: Installation }) {
   const tracked = snap?.tracked_usernames;
   const trackedList = Array.isArray(tracked) ? tracked : [];
   const yesNo = (v: number | null) => (v === null ? "—" : v ? "on" : "off");
-  const groups: Array<[string, Array<[string, string]>]> = [
+  const groups: Array<[string, Array<[string, React.ReactNode]>]> = [
     [
       "Network and identity",
       [
         ["Install ID", inst.install_id],
-        ["Public IP", inst.last_ip ?? "—"],
-        ["Country", inst.ip_country ?? "—"],
-        ["IP last seen", inst.last_ip_at ? `${fmtRelative(inst.last_ip_at)} · ${fmtDateTime(inst.last_ip_at)}` : "—"],
+        ["Country", <CountryLabel code={inst.ip_country} />],
+        ["Country seen", inst.ip_country_at ? `${fmtRelative(inst.ip_country_at)} · ${fmtDateTime(inst.ip_country_at)}` : "—"],
         ["First seen", `${fmtRelative(inst.first_seen_at)} · ${fmtDateTime(inst.first_seen_at)}`],
         ["Last heartbeat", inst.last_heartbeat_at ? `${fmtRelative(inst.last_heartbeat_at)} · ${fmtDateTime(inst.last_heartbeat_at)}` : "—"],
         ["Snapshot at", inst.snapshot_at ? `${fmtRelative(inst.snapshot_at)} · ${fmtDateTime(inst.snapshot_at)}` : "—"],
@@ -420,7 +432,7 @@ function InstallationDetail({ inst }: { inst: Installation }) {
                 <dt className="shrink-0 text-[11px] text-ink-muted">{label}</dt>
                 <dd
                   className={`min-w-0 text-right text-xs break-words ${label === "Install ID" ? "mono text-[11px] text-ink-soft" : "text-ink"}`}
-                  title={value}
+                  title={typeof value === "string" ? value : undefined}
                 >
                   {value}
                 </dd>
@@ -759,7 +771,7 @@ export default function App() {
   const distRows = ins?.distributions[distKey] ?? [];
   const filteredInstalls = query.trim()
     ? data.installations.filter((inst) =>
-        [inst.install_short, inst.install_id, inst.app_version ?? "", inst.os ?? "", inst.last_ip ?? "", inst.ip_country ?? ""]
+        [inst.install_short, inst.install_id, inst.app_version ?? "", inst.os ?? "", inst.ip_country ?? "", countryName(inst.ip_country)]
           .join(" ")
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
@@ -1106,6 +1118,16 @@ export default function App() {
                     )}
                   </Panel>
 
+                  <Panel
+                    title="Where installs are"
+                    subtitle="Active installs by country (last 30 days) · hover or focus a blob for details"
+                  >
+                    <WorldInstallMap
+                      countries={ins.geography.countries}
+                      unknownInstalls={ins.geography.unknown_installs}
+                    />
+                  </Panel>
+
                   <div className="grid gap-4 lg:grid-cols-3">
                     <Panel title="Configuration" subtitle="Share of installs reporting each setting" className="lg:col-span-2">
                       <div className="seg mb-5 flex flex-wrap gap-0.5" role="group" aria-label="Configuration category">
@@ -1344,7 +1366,7 @@ export default function App() {
                             <th className="px-5 py-3 font-medium">Install</th>
                             <th className="px-3 py-3 font-medium">Version</th>
                             <th className="px-3 py-3 font-medium">Platform</th>
-                            <th className="px-3 py-3 font-medium">IP / country</th>
+                            <th className="px-3 py-3 font-medium">Country</th>
                             <th className="px-3 py-3 font-medium">Hardware</th>
                             <th className="px-3 py-3 font-medium">Last seen</th>
                             <th className="px-3 py-3 text-right font-medium">Events</th>
@@ -1385,20 +1407,7 @@ export default function App() {
                                     )}
                                   </td>
                                   <td className="px-3 py-3 align-top whitespace-nowrap">
-                                    {inst.last_ip ? (
-                                      <>
-                                        <span className="mono text-ink-soft" title={inst.last_ip_at ? `Last seen ${fmtDateTime(inst.last_ip_at)}` : inst.last_ip}>
-                                          {inst.last_ip}
-                                        </span>
-                                        {inst.ip_country && (
-                                          <span className="badge badge-neutral mono ml-1.5" title="Country from collector IP">
-                                            {inst.ip_country}
-                                          </span>
-                                        )}
-                                      </>
-                                    ) : (
-                                      <span className="text-ink-muted">—</span>
-                                    )}
+                                    <CountryLabel code={inst.ip_country} />
                                   </td>
                                   <td className="px-3 py-3 align-top">
                                     {cpu || hardwareLine2 ? (
@@ -1507,8 +1516,9 @@ export default function App() {
             </Section>
 
             <footer className="border-t border-line-soft pt-6 pb-4 text-[11px] leading-relaxed text-ink-muted">
-              Anonymous telemetry only. Events are retained for 90 days, then pruned daily. The last public IP and
-              country per installation is admin-only and erased on opt-out; no stream URLs or filenames are stored.
+              Anonymous telemetry only. Events are retained for 90 days, then pruned daily. Only a server-derived
+              country code is stored per installation (never an IP address) and erased on opt-out; no stream URLs or
+              filenames are stored.
               Desktop clients have telemetry on by default and can turn it off in Settings or with TLR_TELEMETRY=0.
             </footer>
           </>
