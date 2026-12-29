@@ -6,7 +6,7 @@
 - Website: <https://studio.ianlab.net.eu.org/>
 - TikTok Live Recorder: <https://studio.ianlab.net.eu.org/tiktok-live-recorder/>
 - Latest release: <https://github.com/fervids/Live-Recorder-Studio/releases/latest>
-- License: MIT
+- License: [Live Recorder Studio License](https://github.com/fervids/Live-Recorder-Studio/blob/main/LICENSE) (free for personal and non-commercial use; upstream portions under MIT)
 
 ## What it does
 

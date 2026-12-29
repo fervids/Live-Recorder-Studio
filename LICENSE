@@ -1,7 +1,61 @@
+Live Recorder Studio License
+Version 1.0
+
+Copyright (c) 2026 fervids and contributors
+
+This license applies to the original source code, binaries, assets, and
+documentation in this repository created by fervids and contributors
+("Live Recorder Studio"). Portions derived from the upstream project are
+covered by the MIT notice in section 4 below.
+
+1. Free personal and non-commercial use
+
+You may use, copy, modify, and distribute Live Recorder Studio, in source or
+binary form, free of charge, for personal use or other non-commercial
+purposes, provided you follow every condition in section 2.
+
+2. Conditions
+
+If you copy, modify, or distribute Live Recorder Studio or a derivative work,
+you must:
+
+  (a) include this license and the upstream MIT notice below with every copy
+      or substantial portion of the software;
+  (b) keep all copyright, license, and attribution notices intact;
+  (c) give clear credit to Live Recorder Studio and link to
+      https://github.com/fervids/Live-Recorder-Studio in any public
+      distribution, documentation, or about screen;
+  (d) license your modifications to the Live Recorder Studio code under this
+      same license, free of charge;
+  (e) not sell, rent, sublicense, or otherwise charge money for Live Recorder
+      Studio or a derivative, including paid downloads, subscriptions,
+      credits, bundles, or paid support that includes the software, without a
+      separate written commercial license;
+  (f) not rebrand Live Recorder Studio or remove, obscure, or replace its
+      name, logo, or attribution in distributed builds, or present a
+      derivative as the official Live Recorder Studio release; and
+  (g) not use the Live Recorder Studio name or logo to suggest endorsement of
+      your fork, product, or service without written permission.
+
+3. Commercial use
+
+Any commercial use, including selling, paid distribution, offering the
+software as a paid service, or bundling it into a commercial product, requires
+a separate written license from the copyright holder. Contact the maintainer
+through the project repository.
+
+4. Upstream MIT-licensed portions
+
+Some portions of this repository are derived from
+Michele0303/tiktok-live-recorder
+(https://github.com/Michele0303/tiktok-live-recorder), Copyright (c) 2023
+Michele, and remain available to you under the MIT License reproduced below.
+Nothing in this license limits your rights under the MIT License for those
+portions.
+
 MIT License
 
 Copyright (c) 2023 Michele
-Copyright (c) 2026 fervids and contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -12,6 +66,35 @@ furnished to do so, subject to the following conditions:
 
 The above copyright notice and this permission notice shall be included in all
 copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+5. Third-party components
+
+Bundled third-party software such as FFmpeg, MyGo, WebView2, HLS.js,
+mpegts.js, and the country flag assets are governed by their own licenses and
+notices. See docs/distribution/THIRD-PARTY-NOTICES.txt and
+admin/web/public/flags/LICENSE.
+
+6. Contributions
+
+Unless you state otherwise when submitting a contribution, you agree that
+your contribution is licensed under this license and may be distributed by
+the project under this license.
+
+7. Termination
+
+Your rights under this license end automatically if you violate its terms.
+You must stop using and distributing Live Recorder Studio and destroy or
+delete copies you control.
+
+8. No warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,

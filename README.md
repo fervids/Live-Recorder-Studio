@@ -18,7 +18,7 @@
 
 <p align="center">
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.2.1"></a>
-  <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
+  <a href="LICENSE"><img src="assets/badges/license.svg" width="164" height="32" alt="Live Recorder Studio License"></a>
   <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
   <img src="assets/badges/go.svg" width="110" height="32" alt="Go 1.27+">
   <a href="https://github.com/egoist/mygo"><img src="assets/badges/mygo.svg" width="164" height="32" alt="Built with MyGo"></a>
@@ -36,7 +36,7 @@
 
 I wanted to save streams without signing up for a service or sending my viewing habits to someone's server, so I wrote this. You add the creators you follow, it watches for them to go live, and you can preview the stream and record it to a normal MP4.
 
-Live Recorder Studio is a free, open-source **TikTok Live Recorder** for Windows 10/11. It previews up to 36 streams in Multiview, [auto-records](https://studio.ianlab.net.eu.org/tiktok-live-recorder/#auto-record) every creator you track, and saves original-quality MP4s locally with no subscription, watermark or cloud uploads. Learn more on the [TikTok Live Recorder page](https://studio.ianlab.net.eu.org/tiktok-live-recorder/).
+Live Recorder Studio is a free, source-available **TikTok Live Recorder** for Windows 10/11. It previews up to 36 streams in Multiview, [auto-records](https://studio.ianlab.net.eu.org/tiktok-live-recorder/#auto-record) every creator you track, and saves original-quality MP4s locally with no subscription, watermark or cloud uploads. Learn more on the [TikTok Live Recorder page](https://studio.ianlab.net.eu.org/tiktok-live-recorder/).
 
 The app is built with [MyGo](https://github.com/egoist/mygo), and we are proud to ship on it. MyGo provides the window, the system tray, the installer packaging and the signed updater, so the whole app ships as one Go binary. Everything else, recording, preview, trimming, telemetry, is our own Go code.
 
@@ -131,6 +131,6 @@ Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Record
 
 Built with [MyGo](https://github.com/egoist/mygo). Thank you to the MyGo project for making a single-exe Go release practical.
 
-Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). MIT licensed, see [LICENSE](LICENSE). Copyright (c) 2023 Michele; copyright (c) 2026 fervids and contributors.
+Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). Original portions are MIT licensed, copyright (c) 2023 Michele (notice included in [LICENSE](LICENSE)). Current code and additions are under the Live Recorder Studio License: free for personal and non-commercial use, with no resale or rebranding; commercial use needs a separate written license. Copyright (c) 2026 fervids and contributors.
 
 Not affiliated with or endorsed by TikTok. Use it at your own risk and follow the terms of the platforms you use it with.
