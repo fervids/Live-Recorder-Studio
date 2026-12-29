@@ -5,15 +5,13 @@
 <h1 align="center">TikTok Live Recorder Studio</h1>
 
 <p align="center">
-  Record TikTok lives on your own PC. Preview them, save them as MP4s, trim the parts you care about.
+  Record TikTok LIVE streams on your own PC. Preview them, auto-record the creators you follow, and trim the MP4s you keep.
 </p>
 
 <p align="center">
-  <a href="https://studio.ianlab.net.eu.org/tiktok-live-recorder/">TikTok Live Recorder</a> ·
   <a href="https://studio.ianlab.net.eu.org/">Website</a> ·
-  <a href="https://studio.ianlab.net.eu.org/pricing/">Free vs paid pricing</a> ·
-  <a href="https://studio.ianlab.net.eu.org/how-to-record-tiktok-live/">How to record</a> ·
-  <a href="https://studio.ianlab.net.eu.org/tiktok-live-recorder/#auto-record">Auto-record</a>
+  <a href="https://studio.ianlab.net.eu.org/tiktok-live-recorder/">TikTok Live Recorder</a> ·
+  <a href="wiki/Home.md">Wiki</a>
 </p>
 
 <p align="center">
@@ -26,42 +24,27 @@
   <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi-button.svg" width="196" height="40" alt="Support on Ko-fi"></a>
 </p>
 
-<p align="center">
-  <a href="https://studio.ianlab.net.eu.org/#stats"><img src="https://telemetry.ianlab.net.eu.org/api/stats.svg" width="860" alt="Live recording totals from opted-in installs over the last 7 days"></a>
-</p>
+Live Recorder Studio is a free, open-source **TikTok LIVE recorder** for Windows 10/11. Add the creators you follow, preview up to 36 streams in Multiview, auto-record them when they go live, and save original-quality MP4s locally with no subscription, watermark or cloud uploads.
 
-<p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="960"></p>
+I built it to save streams without a paid service or sending my viewing habits to someone's server. Recordings, accounts and cookies stay on this PC: the built-in server only listens on `127.0.0.1`, and the app opens in its own window.
 
-I wanted to save streams without signing up for a service or sending my viewing habits to someone's server, so I wrote this. You add the creators you follow, it watches for them to go live, and you can preview the stream and record it to a normal MP4.
-
-Live Recorder Studio is a free, open-source **TikTok Live Recorder** for Windows 10/11. It previews up to 36 streams in Multiview, [auto-records](https://studio.ianlab.net.eu.org/tiktok-live-recorder/#auto-record) every creator you track, and saves original-quality MP4s locally with no subscription, watermark or cloud uploads. Learn more on the [TikTok Live Recorder page](https://studio.ianlab.net.eu.org/tiktok-live-recorder/).
-
-The app is built with [MyGo](https://github.com/egoist/mygo), and we are proud to ship on it. MyGo provides the window, the system tray, the installer packaging and the signed updater, so the whole app ships as one Go binary. Everything else, recording, preview, trimming, telemetry, is our own Go code.
+<p align="center"><img src="assets/screenshots/01-studio.png" alt="Live Recorder Studio dashboard with the studio preview, Sessions and Tracked panels" width="960"></p>
 
 ## Features
 
-- Live preview with a multiview grid and HLS proxying, so quality switching just works
-- Auto-record creators the moment they go live, on a roughly 60 second detection window
-- Several recordings at once, saved into per-creator folders
-- Capture that survives CDN reconnects, timestamp jumps and network blips instead of freezing or ending early
+- Live preview with a Multiview grid and HLS proxying, so quality switching works
+- Auto-record every creator you track, with a roughly 60 second detection window
+- Several recordings at once, saved into per-creator folders under `Videos\TikTokRecorder\`
+- Capture that survives CDN reconnects, timestamp jumps and short network blips instead of freezing or ending early
 - Frame-by-frame scrubbing, trim, optimize and repair, without touching the original file
 - Viewer stats, session history and cached avatars, all stored locally
 
-Your recordings, accounts and cookies stay on this PC. The built-in server only listens on `127.0.0.1`, and the app opens in its own window.
-
-## Quick start
-
-1. Install the app (below) and open it. Windows 10/11 with the WebView2 Runtime is all you need. Most machines already have WebView2 because Edge ships with it.
-2. Add a creator by typing `@username`, or pasting a profile or live URL, into the box at the top.
-3. Set up cookies once on the Cookies page (`Alt+3`). The built-in helper opens a private TikTok window, you log in, and the app saves the profile. Without cookies TikTok usually reports accounts as offline even while they are streaming, so this step matters. Details are on the [Cookies page in the wiki](wiki/Cookies.md).
-4. Click a live creator to preview, then hit **Record**. Auto-record is per-account, in Settings.
-5. Stopping saves an MP4 with a thumbnail under **Recordings**, ready to play, trim or export.
-
-<p align="center"><img src="assets/screenshots/03-recordings.png" alt="Recordings page" width="960"></p>
-
 ## Download
 
-Only download from this repo's [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest). Lookalike sites and mirror download buttons are a common way to spread malware.
+**v9.2.1** is the current release. Installers, portable zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest); short notes for every version are in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md).
+
+> [!WARNING]
+> Only download from this repo's [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest). Lookalike sites and mirror download buttons are a common way to spread malware.
 
 - **Installer** (`tiktok-live-recorder-studio-setup-<version>-amd64.exe`): run it, follow the prompts, and the app will offer signed auto-updates from then on.
 - **Portable zip** (`TikTokLiveRecorder-vX.Y.Z-win64.zip`): unzip anywhere, for example `C:\Tools\TikTokLiveRecorder`, and run `TikTokLiveRecorder.exe`. Keep the folder together. FFmpeg is bundled beside the exe, with `licenses\` and a quick-start `README.txt`. Deleting the folder uninstalls it.
@@ -96,15 +79,25 @@ The in-app MyGo updater only talks to GitHub Releases over HTTPS from allow-list
 
 </details>
 
+## Quick start
+
+1. Install the app from [Download](#download) above and open it. Windows 10/11 with the WebView2 Runtime is all you need; most machines already have it because Edge ships with it.
+2. Add a creator by typing `@username`, or pasting a profile or live URL, into the box at the top.
+3. Set up cookies once on the Cookies page (`Alt+3`). The built-in helper opens a private TikTok window, you log in, and the app saves the profile. Without cookies, TikTok usually reports accounts as offline even while they are streaming, so this step matters. Details: [Cookies](wiki/Cookies.md).
+4. Click a live creator to preview, then hit **Record**. Auto-record is per account, in Settings.
+5. Stopping saves an MP4 with a thumbnail under **Recordings**, ready to play, trim or export.
+
 ## Privacy
 
 Recordings, accounts and cookies stay on your PC, and nothing is uploaded unless you set up a webhook yourself.
 
-Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. It sends a random installation ID, app version, launch and heartbeat times, recording counts and durations, tracked creator handles, coarse hardware info and coarse error codes. The server sees your public IP transiently to derive a country code and a short-lived salted rate-limit hash, but stores only the country code (never the IP) alongside the installation ID for country-level analytics; it never receives stream URLs, filenames, cookies, your IP address from the app side, or any recording content. Turn it off in **Settings → Send anonymous telemetry** (or set `TLR_TELEMETRY=0`) to delete the queued events on this PC and ask the server to erase that installation. Full details: [Privacy and telemetry in the wiki](wiki/Privacy-and-Telemetry.md).
+Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. It sends a random installation ID, app version, launch and heartbeat times, recording counts and durations, tracked creator handles, coarse hardware info and coarse error codes. The server sees your public IP transiently to derive a country code and a short-lived salted rate-limit hash, and stores only the country code (never the IP) alongside the installation ID for country-level analytics. It never receives stream URLs, filenames, cookies, your IP address from the app side, or any recording content.
+
+Turn it off in **Settings → Send anonymous telemetry** (or set `TLR_TELEMETRY=0`) to delete the queued events on this PC and ask the server to erase that installation. Full details are in [Privacy and telemetry](wiki/Privacy-and-Telemetry.md).
 
 ## Android
 
-The Android port is paused. It needs a real phone to answer whether TikTok accepts an Android TLS identity, whether a phone survives a long background recording, and whether on-device FLV to MP4 conversion works, and there are no testers right now. The research, spikes and plans are all in the repo if you have a device and want to help: [Android status in the wiki](wiki/Android.md).
+The Android port is paused. It still needs a real phone to test whether TikTok accepts an Android TLS identity, whether a phone survives a long background recording, and whether on-device FLV to MP4 conversion works, and there are no testers right now. The research, spikes and plans are in the repo if you have a device and want to help: [Android status](wiki/Android.md).
 
 ## Development
 
@@ -115,22 +108,20 @@ go run .        # run the app
 go test ./...   # run the test suite
 ```
 
-Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy for tests and scripting. Official releases are packaged with MyGo (`scripts\build-go.ps1` runs `go tool mygo build`), not plain `go build`, because the installer and signed update files come from MyGo. The layout, release process and architecture notes are in the [Development](wiki/Development.md) and [Architecture](wiki/Architecture.md) wiki pages.
+Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy for tests and scripting. Official releases are packaged with [MyGo](https://github.com/egoist/mygo): `scripts\build-go.ps1` runs `go tool mygo build` rather than plain `go build`, because the installer and signed update files come from MyGo. Layout, release process and architecture notes are in the [Development](wiki/Development.md) and [Architecture](wiki/Architecture.md) wiki pages.
 
-## Releases
+## Contributing
 
-**v9.2.1** is the current release. Short notes for it and every earlier version live in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md), and the installers, zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest).
+Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Read [CONTRIBUTING.md](CONTRIBUTING.md), the [Contributor License Agreement](CLA.md) and [SECURITY.md](SECURITY.md) before opening a PR; contributions are accepted only under the CLA.
 
-## Help and contributing
-
-Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Please read [CONTRIBUTING.md](CONTRIBUTING.md), the [Contributor License Agreement](CLA.md), and [SECURITY.md](SECURITY.md) first. Contributions are accepted only under the CLA. The full manual is the [wiki](wiki/Home.md): installation, quick start, every page of the UI, recording, the player and trimming, cookies, settings, Discord Rich Presence, updates and troubleshooting.
+The full manual is in the [wiki](wiki/Home.md): installation, quick start, every page of the UI, recording, the player and trimming, cookies, settings, Discord Rich Presence, updates and troubleshooting.
 
 If Live Recorder Studio is useful to you, you can [support its development on Ko-fi](https://ko-fi.com/jvfrxn).
 
 ## Credits and license
 
-Built with [MyGo](https://github.com/egoist/mygo). Thank you to the MyGo project for making a single-exe Go release practical.
+Built with [MyGo](https://github.com/egoist/mygo), which provides the window, system tray, installer packaging and signed updater; the recorder, preview, trimming and telemetry are our own Go code. Thank you to the MyGo project for making a single-exe Go release practical.
 
 Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). MIT licensed, see [LICENSE](LICENSE). Copyright (c) 2023 Michele; copyright (c) 2026 fervids and contributors. Contributions are accepted under the [CLA](CLA.md).
 
-Not affiliated with or endorsed by TikTok. Use it at your own risk and follow the terms of the platforms you use it with.
+Not affiliated with or endorsed by TikTok. Record only with permission, and follow TikTok's terms and your local law. Use at your own risk.
