@@ -22,6 +22,7 @@
   <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
   <img src="assets/badges/go.svg" width="110" height="32" alt="Go 1.27+">
   <a href="https://github.com/egoist/mygo"><img src="assets/badges/mygo.svg" width="164" height="32" alt="Built with MyGo"></a>
+  <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi.svg" width="154" height="32" alt="Support on Ko-fi"></a>
 </p>
 
 <p align="center">
@@ -126,6 +127,8 @@ Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy 
 ## Help and contributing
 
 Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Please read [CONTRIBUTING.md](CONTRIBUTING.md), the [Contributor License Agreement](CLA.md), and [SECURITY.md](SECURITY.md) first. Contributions are accepted only under the CLA. The full manual is the [wiki](wiki/Home.md): installation, quick start, every page of the UI, recording, the player and trimming, cookies, settings, Discord Rich Presence, updates and troubleshooting.
+
+If Live Recorder Studio is useful to you, you can [support its development on Ko-fi](https://ko-fi.com/jvfrxn).
 
 ## Credits and license
 

@@ -45,6 +45,9 @@ svg{display:block;max-width:100%}
 .site-foot{background:var(--deep);border-top:1px solid var(--line-dark);padding:44px 0 28px;color:var(--muted);font-size:.93rem}
 .foot-grid{display:grid;grid-template-columns:1.6fr 1fr 1fr;gap:36px}
 .foot-brand p{margin-top:12px;max-width:36ch}
+.foot-kofi{display:inline-flex;align-items:center;gap:8px;margin-top:14px;padding:7px 13px;border-radius:999px;background:rgba(255,94,91,.1);border:1px solid rgba(255,94,91,.45);color:var(--paper);font-weight:700;font-size:.87rem;text-decoration:none;transition:background .15s ease,border-color .15s ease}
+.foot-kofi:hover{background:rgba(255,94,91,.2);border-color:#FF5E5B;color:var(--paper)}
+.foot-kofi svg{width:15px;height:15px;color:#FF5E5B;flex:none}
 .foot-col h3{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--paper);margin-bottom:10px}
 .foot-col ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}
 .foot-col a{text-decoration:none;color:var(--muted)}
