@@ -35,6 +35,20 @@ All tests must pass before a pull request can be merged. Tests use temporary app
 - If you change the web UI, check the affected flow in the app and update the relevant Go tests where API routes or state are involved.
 - If you change user-facing behaviour, update the README.
 
+## Commit messages
+
+Use Conventional Commits for every commit:
+
+- Subject: `type(scope): short imperative summary`, lowercase, no trailing period, up to 72 characters.
+- Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`.
+- Scope is optional but preferred where it helps (`admin`, `web`, `site`, `recorder`, `telemetry`).
+- Body: explain why the change was needed rather than repeating the diff; wrap at 72 characters.
+
+Examples:
+
+- `fix(admin): keep snapshot-less telemetry events on canonical installs`
+- `feat(site): add TikTok Live Recorder landing page`
+
 ## Pull requests
 
 1. Fork the repository and create a branch from `main`.
