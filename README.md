@@ -20,8 +20,6 @@
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.2.1"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="164" height="32" alt="Live Recorder Studio License"></a>
   <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
-  <img src="assets/badges/go.svg" width="110" height="32" alt="Go 1.27+">
-  <a href="https://github.com/egoist/mygo"><img src="assets/badges/mygo.svg" width="164" height="32" alt="Built with MyGo"></a>
   <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi.svg" width="154" height="32" alt="Support on Ko-fi"></a>
 </p>
 
