@@ -131,6 +131,6 @@ Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Record
 
 Built with [MyGo](https://github.com/egoist/mygo). Thank you to the MyGo project for making a single-exe Go release practical.
 
-Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). MIT licensed, see [LICENSE](LICENSE). Copyright (c) 2023 Michele.
+Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). MIT licensed, see [LICENSE](LICENSE). Copyright (c) 2023 Michele; copyright (c) 2026 fervids and contributors.
 
 Not affiliated with or endorsed by TikTok. Use it at your own risk and follow the terms of the platforms you use it with.
