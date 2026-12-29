@@ -48,6 +48,12 @@ spikes/**/*.exe
 # Tooling scratch dirs
 .bug-hunter/
 
+# Local agent instructions/tooling and live stress-test pack
+.opencode/
+AGENTS.md
+docs/stress-test-*
+scripts/stress-test-live.ps1
+
 # Editor / OS
 .env
 .idea/
