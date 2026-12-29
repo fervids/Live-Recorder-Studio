@@ -1,5 +1,13 @@
 # Changelog
 
+## 9.2.0
+
+- **Updates can install themselves while the window is hidden.** After an update downloads and the app has been idle in the tray with no recording running for about 10 seconds, it restarts into the new version by itself and stays in the tray. Showing the window or starting a recording resets the countdown. It checks for active recordings again right before restarting and waits while any recording is running. A silent update skips the "What's new" popup; the notes stay under Settings -> What's new. Normal updates still show them once after restarting.
+- **Telemetry keeps your country and drops your IP.** The collector reads the country from the connection so the private dashboard can show where the app is used, then stores only the two-letter country code with the installation ID. The raw IP stays in memory for rate limiting and is discarded after that. Turning telemetry off now retries the server-side delete if the request fails, and removes the installation, country, feedback, replies, and related rate-limit rows.
+- **The telemetry dashboard shows countries and a world map.** Installations show a flag and full country name instead of an IP address. A new "Where installs are" panel plots soft blobs on a world map using installs active in the last 30 days by country, with a country list and counts below it.
+- **Stalled previews recover on their own.** Preview tiles wait for the first video bytes before reporting success, so a dead CDN URL returns an error and the player retries another cached stream. A tile that sits on its loading letter for 15 seconds gets a fresh preview attempt. When TikTok rate limits a resolve, previews use a cached alternate stream first.
+- **Reinstalls stay one installation in the dashboard.** Snapshot-less events from a session now follow the merged install instead of creating a second row.
+
 ## 9.1.0
 
 - **Multiview just went big: up to 36 live previews at once.** The grid ceiling jumps from 9 to 36 tiles, and 16 tiles autoplay by default. Feeds are spread across extra local connections so huge grids stay smooth, tile controls react instantly, and dense layouts switch to compact overlays. Installs still on the old default move to 16 automatically; custom values are kept.
