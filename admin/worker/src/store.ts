@@ -62,31 +62,69 @@ export class D1Store implements Store {
     if (!events.length) return { accepted: 0, duplicates: 0, installs_merged: 0 };
 
     // A machine that regenerates its local install UUID (reinstall, cleared
-    // app data, opt-out) would otherwise show up as a second installation.
-    // Merge into the oldest installation with the same machine fingerprint.
-    const canonical = new Map<string, string>();
-    const keysToCheck = new Set<string>();
+    // app data, opt-out or portable runs) would otherwise show up as a second
+    // installation. Merge into the oldest installation with the same machine
+    // fingerprint and remember the alias: only app_started/heartbeat carry a
+    // snapshot, so other events from the same install must resolve to the
+    // canonical id too.
+    const rawIds = [...new Set(events.map((e) => e.install_id))];
+    const aliasMap = await this.resolveAliases(rawIds);
+    const installKeys = new Map<string, string>();
     for (const e of events) {
       const key = machineKey(e.snapshot);
-      if (key) keysToCheck.add(key);
+      if (key) installKeys.set(e.install_id, key);
     }
-    for (const key of keysToCheck) {
+    const keysToCheck = [...new Set(installKeys.values())];
+    const canonicalByKey = new Map<string, string>();
+    if (keysToCheck.length) {
       const { results } = await this.db
         .prepare(
-          "SELECT install_id FROM installations WHERE machine_key = ? ORDER BY first_seen_at ASC, install_id ASC LIMIT 1",
+          `SELECT install_id, machine_key FROM installations
+           WHERE machine_key IN (${keysToCheck.map(() => "?").join(",")})
+           ORDER BY first_seen_at ASC, install_id ASC`,
         )
-        .bind(key)
+        .bind(...keysToCheck)
         .all<Record<string, unknown>>();
-      const canonicalId = typeof results[0]?.install_id === "string" ? results[0].install_id : null;
-      if (!canonicalId) continue;
-      for (const e of events) {
-        if (e.install_id !== canonicalId && machineKey(e.snapshot) === key) {
-          canonical.set(e.install_id, canonicalId);
+      for (const row of results) {
+        const key = row.machine_key;
+        const id = row.install_id;
+        if (typeof key === "string" && typeof id === "string" && !canonicalByKey.has(key)) {
+          canonicalByKey.set(key, id);
         }
+      }
+    }
+    const canonical = new Map<string, string>();
+    const newlyAliased = new Set<string>();
+    for (const rawId of rawIds) {
+      const existingAlias = aliasMap.get(rawId);
+      if (existingAlias) {
+        canonical.set(rawId, existingAlias);
+        continue;
+      }
+      const key = installKeys.get(rawId);
+      if (!key) continue;
+      let target = canonicalByKey.get(key);
+      if (!target) {
+        target = rawId;
+        canonicalByKey.set(key, rawId);
+      }
+      if (target !== rawId) {
+        canonical.set(rawId, target);
+        newlyAliased.add(rawId);
       }
     }
 
     const statements: D1Prepared[] = [];
+    for (const dupId of newlyAliased) {
+      statements.push(
+        this.db
+          .prepare(
+            `INSERT INTO install_aliases (install_id, canonical_install_id) VALUES (?, ?)
+             ON CONFLICT(install_id) DO UPDATE SET canonical_install_id = excluded.canonical_install_id`,
+          )
+          .bind(dupId, canonical.get(dupId)),
+      );
+    }
     const eventIndexes: number[] = [];
     const seenEventIds = new Set<string>();
     const seenKeys = new Set<string>();
@@ -107,7 +145,7 @@ export class D1Store implements Store {
       eventIndexes.push(statements.length - 1);
     }
     if (!statements.length) {
-      return { accepted: 0, duplicates: batchDuplicates, installs_merged: canonical.size };
+      return { accepted: 0, duplicates: batchDuplicates, installs_merged: newlyAliased.size };
     }
 
     const results = await this.db.batch(statements);
@@ -118,21 +156,182 @@ export class D1Store implements Store {
       else dbDuplicates++;
     }
 
-    // Re-key any older events of merged installs before deleting the rows.
-    for (const [dupId, canonicalId] of canonical) {
-      await this.db
-        .prepare("UPDATE OR IGNORE events SET install_id = ? WHERE install_id = ?")
-        .bind(canonicalId, dupId)
-        .run();
-      await this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(dupId).run();
-      await this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(dupId).run();
+    // Fold any rows/events that were written under the duplicate id before
+    // the snapshot identified the machine into the canonical installation.
+    for (const dupId of newlyAliased) {
+      await this.mergeInstallation(dupId, canonical.get(dupId)!);
     }
 
     return {
       accepted,
       duplicates: batchDuplicates + dbDuplicates,
-      installs_merged: canonical.size,
+      installs_merged: newlyAliased.size,
     };
+  }
+
+  private async resolveAliases(rawIds: string[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    if (!rawIds.length) return out;
+    const { results } = await this.db
+      .prepare(
+        `SELECT a.install_id, a.canonical_install_id
+         FROM install_aliases a
+         JOIN installations i ON i.install_id = a.canonical_install_id
+         WHERE a.install_id IN (${rawIds.map(() => "?").join(",")})`,
+      )
+      .bind(...rawIds)
+      .all<Record<string, unknown>>();
+    for (const row of results) {
+      const id = row.install_id;
+      const canonical = row.canonical_install_id;
+      if (typeof id === "string" && typeof canonical === "string" && id !== canonical) {
+        out.set(id, canonical);
+      }
+    }
+    return out;
+  }
+
+  private async mergeInstallation(dupId: string, canonicalId: string): Promise<number> {
+    if (dupId === canonicalId) return 0;
+    const { results: dupEvents } = await this.db
+      .prepare(
+        `SELECT id, install_id, event_type, occurred_at, error_kind, error_stage,
+                error_detail, username, recording_seconds, file_size_mb, automatic
+         FROM events WHERE install_id = ?`,
+      )
+      .bind(dupId)
+      .all<Record<string, unknown>>();
+    const dup = await this.db
+      .prepare(
+        `SELECT first_seen_at, last_seen_at, last_heartbeat_at, app_version, os, arch,
+                account_count_last, snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at,
+                machine_key
+         FROM installations WHERE install_id = ?`,
+      )
+      .bind(dupId)
+      .first<Record<string, unknown>>();
+    const statements: D1Prepared[] = [];
+    for (const r of dupEvents) {
+      const key = eventDedupeKey({
+        install_id: canonicalId,
+        type: r.event_type as ValidEvent["type"],
+        occurred_at: num(r, "occurred_at"),
+        error_kind: (r.error_kind as string | null) ?? null,
+        error_stage: (r.error_stage as string | null) ?? null,
+        error_detail: (r.error_detail as string | null) ?? null,
+        username: (r.username as string | null) ?? null,
+        recording_seconds: typeof r.recording_seconds === "number" ? r.recording_seconds : null,
+        file_size_mb: typeof r.file_size_mb === "number" ? r.file_size_mb : null,
+        automatic: typeof r.automatic === "number" ? r.automatic : null,
+      } as ValidEvent);
+      const id = num(r, "id");
+      // Remove the moved event if the canonical install already has the same
+      // logical event, then re-key the rest so future retries still dedupe.
+      statements.push(
+        this.db
+          .prepare(
+            `DELETE FROM events WHERE id = ?
+               AND EXISTS (SELECT 1 FROM events WHERE dedupe_key = ? AND id <> ?)`,
+          )
+          .bind(id, key, id),
+        this.db
+          .prepare("UPDATE OR IGNORE events SET install_id = ?, dedupe_key = ? WHERE id = ?")
+          .bind(canonicalId, key, id),
+        this.db.prepare("DELETE FROM events WHERE id = ? AND install_id = ?").bind(id, dupId),
+      );
+    }
+    if (dup) {
+      statements.push(
+        this.db
+          .prepare(
+            `UPDATE installations SET
+               first_seen_at = MIN(first_seen_at, ?),
+               last_seen_at = MAX(last_seen_at, ?),
+               last_heartbeat_at = CASE
+                 WHEN ? IS NULL THEN last_heartbeat_at
+                 ELSE MAX(COALESCE(last_heartbeat_at, 0), ?)
+               END,
+               app_version = CASE
+                 WHEN last_seen_at >= ? THEN app_version
+                 ELSE COALESCE(?, app_version)
+               END,
+               os = COALESCE(?, os),
+               arch = COALESCE(?, arch),
+               account_count_last = COALESCE(?, account_count_last),
+               snapshot_json = CASE
+                 WHEN ? IS NULL THEN snapshot_json
+                 WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
+                 ELSE snapshot_json
+               END,
+               snapshot_at = CASE
+                 WHEN ? IS NULL THEN snapshot_at
+                 WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
+                 ELSE snapshot_at
+               END,
+               last_ip = CASE
+                 WHEN ? IS NULL THEN last_ip
+                 WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
+                 ELSE last_ip
+               END,
+               ip_country = CASE
+                 WHEN ? IS NULL THEN ip_country
+                 WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
+                 ELSE ip_country
+               END,
+               last_ip_at = CASE
+                 WHEN ? IS NULL THEN last_ip_at
+                 ELSE MAX(COALESCE(last_ip_at, 0), ?)
+               END,
+               machine_key = COALESCE(machine_key, ?)
+             WHERE install_id = ?`,
+          )
+          .bind(
+            num(dup, "first_seen_at"),
+            num(dup, "last_seen_at"),
+            typeof dup.last_heartbeat_at === "number" ? dup.last_heartbeat_at : null,
+            typeof dup.last_heartbeat_at === "number" ? dup.last_heartbeat_at : null,
+            num(dup, "last_seen_at"),
+            (dup.app_version as string | null) ?? null,
+            (dup.os as string | null) ?? null,
+            (dup.arch as string | null) ?? null,
+            typeof dup.account_count_last === "number" ? dup.account_count_last : null,
+            (dup.snapshot_json as string | null) ?? null,
+            typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
+            (dup.snapshot_json as string | null) ?? null,
+            typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
+            typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
+            typeof dup.snapshot_at === "number" ? dup.snapshot_at : null,
+            (dup.last_ip as string | null) ?? null,
+            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
+            (dup.last_ip as string | null) ?? null,
+            (dup.ip_country as string | null) ?? null,
+            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
+            (dup.ip_country as string | null) ?? null,
+            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
+            typeof dup.last_ip_at === "number" ? dup.last_ip_at : null,
+            (dup.machine_key as string | null) ?? null,
+            canonicalId,
+          ),
+      );
+    }
+    statements.push(
+      this.db
+        .prepare(
+          `INSERT INTO install_aliases (install_id, canonical_install_id) VALUES (?, ?)
+           ON CONFLICT(install_id) DO UPDATE SET canonical_install_id = excluded.canonical_install_id`,
+        )
+        .bind(dupId, canonicalId),
+      this.db
+        .prepare("UPDATE install_aliases SET canonical_install_id = ? WHERE canonical_install_id = ?")
+        .bind(canonicalId, dupId),
+      this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(dupId),
+    );
+    const out = await this.db.batch(statements);
+    let removed = 0;
+    for (let i = 0; i < dupEvents.length; i++) {
+      removed += changesOf(out[i * 3]) + changesOf(out[i * 3 + 2]);
+    }
+    return removed;
   }
 
   private installationUpsert(e: ValidEvent, mKey: string | null) {
@@ -267,9 +466,7 @@ export class D1Store implements Store {
 
     const { results: installs } = await this.db
       .prepare(
-        `SELECT install_id, first_seen_at, last_seen_at, last_heartbeat_at,
-                last_session_id, app_version, os, arch, account_count_last,
-                snapshot_json, snapshot_at, last_ip, ip_country, last_ip_at, machine_key
+        `SELECT install_id, first_seen_at, snapshot_json, machine_key
          FROM installations ORDER BY first_seen_at ASC, install_id ASC`,
       )
       .all<Record<string, unknown>>();
@@ -292,76 +489,98 @@ export class D1Store implements Store {
       }
       const dupId = String(row.install_id);
       const canonId = String(canonical.install_id);
-      await this.db.prepare("UPDATE OR IGNORE events SET install_id = ? WHERE install_id = ?")
-        .bind(canonId, dupId).run();
-      await this.db.prepare("DELETE FROM events WHERE install_id = ?").bind(dupId).run();
-      await this.db
-        .prepare(
-          `UPDATE installations SET
-             first_seen_at = MIN(first_seen_at, ?),
-             last_seen_at = MAX(last_seen_at, ?),
-             last_heartbeat_at = CASE
-               WHEN ? IS NULL THEN last_heartbeat_at
-               ELSE MAX(COALESCE(last_heartbeat_at, 0), ?)
-             END,
-             app_version = COALESCE(?, app_version),
-             os = COALESCE(?, os),
-             arch = COALESCE(?, arch),
-             account_count_last = COALESCE(?, account_count_last),
-             snapshot_json = CASE
-               WHEN ? IS NULL THEN snapshot_json
-               WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
-               ELSE snapshot_json
-             END,
-             snapshot_at = CASE
-               WHEN ? IS NULL THEN snapshot_at
-               WHEN snapshot_at IS NULL OR ? >= snapshot_at THEN ?
-               ELSE snapshot_at
-             END,
-             last_ip = CASE
-               WHEN ? IS NULL THEN last_ip
-               WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
-               ELSE last_ip
-             END,
-             ip_country = CASE
-               WHEN ? IS NULL THEN ip_country
-               WHEN last_ip_at IS NULL OR ? >= last_ip_at THEN ?
-               ELSE ip_country
-             END,
-             last_ip_at = CASE
-               WHEN ? IS NULL THEN last_ip_at
-               ELSE MAX(COALESCE(last_ip_at, 0), ?)
-             END
-           WHERE install_id = ?`,
-        )
-        .bind(
-          num(row, "first_seen_at"),
-          num(row, "last_seen_at"),
-          typeof row.last_heartbeat_at === "number" ? row.last_heartbeat_at : null,
-          typeof row.last_heartbeat_at === "number" ? row.last_heartbeat_at : null,
-          (row.app_version as string | null) ?? null,
-          (row.os as string | null) ?? null,
-          (row.arch as string | null) ?? null,
-          typeof row.account_count_last === "number" ? row.account_count_last : null,
-          (row.snapshot_json as string | null) ?? null,
-          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
-          (row.snapshot_json as string | null) ?? null,
-          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
-          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
-          typeof row.snapshot_at === "number" ? row.snapshot_at : null,
-          (row.last_ip as string | null) ?? null,
-          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
-          (row.last_ip as string | null) ?? null,
-          (row.ip_country as string | null) ?? null,
-          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
-          (row.ip_country as string | null) ?? null,
-          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
-          typeof row.last_ip_at === "number" ? row.last_ip_at : null,
-          canonId,
-        )
-        .run();
-      await this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(dupId).run();
+      eventsRemoved += await this.mergeInstallation(dupId, canonId);
       installsMerged++;
+    }
+
+    // Rows split by the old ingest bug share a session with their canonical
+    // install (events from one app session must never span two install ids).
+    const { results: sessionInstalls } = await this.db
+      .prepare(
+        `SELECT e.session_id, e.install_id
+         FROM events e
+         JOIN installations i ON i.install_id = e.install_id
+         WHERE e.session_id IN (
+           SELECT session_id FROM events WHERE session_id IS NOT NULL
+           GROUP BY session_id HAVING COUNT(DISTINCT install_id) > 1
+         )
+         GROUP BY e.session_id, e.install_id`,
+      )
+      .all<Record<string, unknown>>();
+    if (sessionInstalls.length) {
+      const parent = new Map<string, string>();
+      const find = (id: string): string => {
+        let root = id;
+        while (parent.has(root)) root = parent.get(root)!;
+        let current = id;
+        while (parent.has(current)) {
+          const next = parent.get(current)!;
+          parent.set(current, root);
+          current = next;
+        }
+        return root;
+      };
+      const sessions = new Map<string, string[]>();
+      for (const row of sessionInstalls) {
+        if (typeof row.session_id !== "string" || typeof row.install_id !== "string") continue;
+        const ids = sessions.get(row.session_id) ?? [];
+        ids.push(row.install_id);
+        sessions.set(row.session_id, ids);
+      }
+      for (const ids of sessions.values()) {
+        if (ids.length < 2) continue;
+        // Installs are ordered oldest first in `installs`; union toward the
+        // oldest id so the original installation stays canonical.
+        const rank = new Map(installs.map((row, i) => [String(row.install_id), i]));
+        const sorted = ids
+          .filter((id) => rank.has(id))
+          .sort((a, b) => rank.get(a)! - rank.get(b)!);
+        for (let i = 1; i < sorted.length; i++) {
+          const older = find(sorted[0]!);
+          const newer = find(sorted[i]!);
+          if (older !== newer) parent.set(newer, older);
+        }
+      }
+      for (const dupId of [...parent.keys()]) {
+        const canonId = find(dupId);
+        if (dupId === canonId) continue;
+        eventsRemoved += await this.mergeInstallation(dupId, canonId);
+        installsMerged++;
+      }
+    }
+
+    // Bare rows with no snapshot and no machine key are fragments left by
+    // split sessions. Merge them only when there is exactly one identified
+    // machine on the same public IP + OS + arch (ambiguity leaves them alone).
+    const { results: rows } = await this.db
+      .prepare(
+        `SELECT install_id, last_ip, os, arch, snapshot_json, machine_key
+         FROM installations ORDER BY first_seen_at ASC, install_id ASC`,
+      )
+      .all<Record<string, unknown>>();
+    const unknownByGroup = new Map<string, string[]>();
+    const knownByGroup = new Map<string, string[]>();
+    for (const row of rows) {
+      const ip = typeof row.last_ip === "string" ? row.last_ip : "";
+      if (!ip || typeof row.install_id !== "string") continue;
+      const group = `${ip}\x1f${String(row.os ?? "")}\x1f${String(row.arch ?? "")}`;
+      if (!row.snapshot_json && !row.machine_key) {
+        const ids = unknownByGroup.get(group) ?? [];
+        ids.push(row.install_id);
+        unknownByGroup.set(group, ids);
+      } else if (typeof row.machine_key === "string" && row.machine_key) {
+        const ids = knownByGroup.get(group) ?? [];
+        ids.push(row.install_id);
+        knownByGroup.set(group, ids);
+      }
+    }
+    for (const [group, unknownIds] of unknownByGroup) {
+      const knownIds = knownByGroup.get(group) ?? [];
+      if (knownIds.length !== 1) continue;
+      for (const dupId of unknownIds) {
+        eventsRemoved += await this.mergeInstallation(dupId, knownIds[0]!);
+        installsMerged++;
+      }
     }
     return { events_removed: eventsRemoved, installs_merged: installsMerged };
   }
@@ -376,6 +595,9 @@ export class D1Store implements Store {
       this.db.prepare("DELETE FROM installations WHERE install_id = ?").bind(installId),
       this.db.prepare("DELETE FROM feedback WHERE install_id = ?").bind(installId),
       this.db.prepare("DELETE FROM feedback_replies WHERE install_id = ?").bind(installId),
+      this.db
+        .prepare("DELETE FROM install_aliases WHERE install_id = ? OR canonical_install_id = ?")
+        .bind(installId, installId),
     ]);
     return num(before, "n") > 0;
   }

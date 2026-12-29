@@ -84,6 +84,7 @@ export class MemoryStore implements Store {
   private eventIds = new Set<string>();
   private eventKeys = new Set<string>();
   machineKeys = new Map<string, string>();
+  aliases = new Map<string, string>();
 
   async ping(): Promise<boolean> {
     return true;
@@ -93,45 +94,73 @@ export class MemoryStore implements Store {
     let accepted = 0;
     let duplicates = 0;
     let installsMerged = 0;
-    for (const incoming of events) {
-      const mKey = machineKey(incoming.snapshot);
-      let installId = incoming.install_id;
-      if (mKey) {
-        const canonical = this.machineKeys.get(mKey);
-        if (canonical && canonical !== installId) {
-          installId = canonical;
-          installsMerged++;
-          const old = this.installs.get(incoming.install_id);
-          if (old) {
-            const target = this.installs.get(canonical);
-            if (target) {
-              target.first_seen_at = Math.min(target.first_seen_at, old.first_seen_at);
-              target.last_seen_at = Math.max(target.last_seen_at, old.last_seen_at);
-              if (old.last_heartbeat_at !== null) {
-                target.last_heartbeat_at = Math.max(target.last_heartbeat_at ?? 0, old.last_heartbeat_at);
-              }
-              target.app_version = target.app_version ?? old.app_version;
-              target.os = target.os ?? old.os;
-              target.arch = target.arch ?? old.arch;
-              if (old.snapshot && (target.snapshot_at === null || old.snapshot_at! >= target.snapshot_at)) {
-                target.snapshot = old.snapshot;
-                target.snapshot_at = old.snapshot_at;
-              }
-              if (old.last_ip && (target.last_ip_at === null || old.last_ip_at! >= target.last_ip_at)) {
-                target.last_ip = old.last_ip;
-                target.ip_country = old.ip_country;
-                target.last_ip_at = old.last_ip_at;
-              }
-            }
-          }
-          this.installs.delete(incoming.install_id);
-          this.events = this.events.map((e) =>
-            e.install_id === incoming.install_id ? { ...e, install_id: canonical } : e,
-          );
-        } else if (!canonical) {
-          this.machineKeys.set(mKey, installId);
+    const rawIds = [...new Set(events.map((e) => e.install_id))];
+    const keysByInstall = new Map<string, string>();
+    for (const e of events) {
+      const key = machineKey(e.snapshot);
+      if (key) keysByInstall.set(e.install_id, key);
+    }
+    const canonical = new Map<string, string>();
+    const newlyAliased: string[] = [];
+    for (const rawId of rawIds) {
+      const existingAlias = this.aliases.get(rawId);
+      if (existingAlias && this.installs.has(existingAlias)) {
+        canonical.set(rawId, existingAlias);
+        continue;
+      }
+      const key = keysByInstall.get(rawId);
+      if (!key) continue;
+      let target = this.machineKeys.get(key);
+      if (!target) {
+        target = rawId;
+        this.machineKeys.set(key, rawId);
+      }
+      if (target !== rawId) {
+        canonical.set(rawId, target);
+        this.aliases.set(rawId, target);
+        newlyAliased.push(rawId);
+      }
+    }
+    for (const dupId of newlyAliased) {
+      const targetId = canonical.get(dupId)!;
+      const old = this.installs.get(dupId);
+      const target = this.installs.get(targetId);
+      if (old && target) {
+        target.first_seen_at = Math.min(target.first_seen_at, old.first_seen_at);
+        target.last_seen_at = Math.max(target.last_seen_at, old.last_seen_at);
+        if (old.last_heartbeat_at !== null) {
+          target.last_heartbeat_at = Math.max(target.last_heartbeat_at ?? 0, old.last_heartbeat_at);
+        }
+        target.app_version = target.app_version ?? old.app_version;
+        target.os = target.os ?? old.os;
+        target.arch = target.arch ?? old.arch;
+        if (old.snapshot && (target.snapshot_at === null || old.snapshot_at! >= target.snapshot_at)) {
+          target.snapshot = old.snapshot;
+          target.snapshot_at = old.snapshot_at;
+        }
+        if (old.last_ip && (target.last_ip_at === null || old.last_ip_at! >= target.last_ip_at)) {
+          target.last_ip = old.last_ip;
+          target.ip_country = old.ip_country;
+          target.last_ip_at = old.last_ip_at;
         }
       }
+      this.installs.delete(dupId);
+      this.eventIds.clear();
+      this.eventKeys.clear();
+      const kept: ValidEvent[] = [];
+      for (const ev of this.events) {
+        const moved = ev.install_id === dupId ? { ...ev, install_id: targetId } : ev;
+        const key = eventDedupeKey(moved);
+        if (this.eventIds.has(moved.event_id) || this.eventKeys.has(key)) continue;
+        this.eventIds.add(moved.event_id);
+        this.eventKeys.add(key);
+        kept.push(moved);
+      }
+      this.events = kept;
+      installsMerged++;
+    }
+    for (const incoming of events) {
+      const installId = canonical.get(incoming.install_id) ?? incoming.install_id;
       const e: ValidEvent = installId === incoming.install_id ? incoming : { ...incoming, install_id: installId };
       const existing = this.installs.get(e.install_id);
       const rec: InstallRec = existing ?? {
@@ -191,6 +220,9 @@ export class MemoryStore implements Store {
 
   async forgetInstall(installId: string): Promise<boolean> {
     const existed = this.installs.delete(installId);
+    for (const [alias, canonical] of [...this.aliases]) {
+      if (alias === installId || canonical === installId) this.aliases.delete(alias);
+    }
     this.events = this.events.filter((e) => {
       if (e.install_id === installId) {
         this.eventIds.delete(e.event_id);

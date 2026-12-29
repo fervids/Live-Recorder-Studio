@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import type { Client, InStatement, ResultSet } from "@libsql/client/web";
+import { eventDedupeKey } from "../src/dedupe";
 import { D1Store } from "../src/store";
 import { TursoDatabase, createStore } from "../src/turso";
 import type { Env, ValidEvent } from "../src/types";
@@ -307,6 +308,133 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     const overview = await store.overview(NOW);
     expect(overview.installs.total).toBe(1);
     expect(overview.events_24h).toBe(2);
+  });
+
+  it("keeps later snapshot-less events on the canonical install via alias", async () => {
+    const { store, client } = openStore();
+    const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    await store.ingest([event({ event_id: "00000000-0000-4000-8000-000000000010" })]);
+
+    const started = await store.ingest([
+      event({
+        event_id: "00000000-0000-4000-8000-000000000011",
+        install_id: other,
+        type: "app_started",
+        occurred_at: NOW - 90,
+        received_at: NOW - 90,
+      }),
+    ]);
+    expect(started).toEqual({ accepted: 1, duplicates: 0, installs_merged: 1 });
+
+    // recording_started has no snapshot: it must still resolve through the
+    // alias instead of creating a second installation row.
+    const recording = await store.ingest([
+      event({
+        event_id: "00000000-0000-4000-8000-000000000012",
+        install_id: other,
+        type: "recording_started",
+        occurred_at: NOW - 30,
+        received_at: NOW - 30,
+        snapshot: null,
+        username: "alice",
+      }),
+    ]);
+    expect(recording).toEqual({ accepted: 1, duplicates: 0, installs_merged: 0 });
+
+    const installs = await client.execute("SELECT install_id FROM installations");
+    expect(installs.rows.map((r) => r[0])).toEqual([INSTALL_A]);
+    const events = await client.execute("SELECT DISTINCT install_id FROM events");
+    expect(events.rows.map((r) => r[0])).toEqual([INSTALL_A]);
+    const alias = await client.execute({
+      sql: "SELECT canonical_install_id FROM install_aliases WHERE install_id = ?",
+      args: [other],
+    });
+    expect(alias.rows[0]?.[0]).toBe(INSTALL_A);
+  });
+
+  it("merges session-split installs, drops duplicate events and stores the alias", async () => {
+    const { store, client } = openStore();
+    const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const first = event({ event_id: "00000000-0000-4000-8000-000000000030" });
+    await store.ingest([first]);
+
+    const dup = event({
+      event_id: "00000000-0000-4000-8000-000000000031",
+      install_id: other,
+    });
+    await client.execute({
+      sql: `INSERT INTO installations (
+              install_id, first_seen_at, last_seen_at, app_version, os, arch, account_count_last)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      args: [other, NOW - 60, NOW - 60, "8.3.0", "windows", "x86_64", 1],
+    });
+    await client.execute({
+      sql: `INSERT INTO events (
+              event_id, install_id, event_type, occurred_at, received_at,
+              app_version, session_id, dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        dup.event_id,
+        other,
+        dup.type,
+        dup.occurred_at,
+        dup.received_at,
+        dup.app_version,
+        dup.session_id,
+        eventDedupeKey(dup),
+      ],
+    });
+
+    const result = await store.dedupeInstalls();
+    expect(result).toEqual({ events_removed: 1, installs_merged: 1 });
+
+    const installs = await client.execute("SELECT install_id FROM installations");
+    expect(installs.rows.map((r) => r[0])).toEqual([INSTALL_A]);
+    const events = await client.execute("SELECT install_id FROM events");
+    expect(events.rows.map((r) => r[0])).toEqual([INSTALL_A]);
+    const alias = await client.execute({
+      sql: "SELECT canonical_install_id FROM install_aliases WHERE install_id = ?",
+      args: [other],
+    });
+    expect(alias.rows[0]?.[0]).toBe(INSTALL_A);
+  });
+
+  it("merges snapshot-less fragments into the only identified machine on the same IP", async () => {
+    const { store, client } = openStore();
+    const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    await store.ingest([event({ event_id: "00000000-0000-4000-8000-000000000040" })]);
+    const dup = event({
+      event_id: "00000000-0000-4000-8000-000000000041",
+      install_id: other,
+      occurred_at: NOW - 60,
+      received_at: NOW - 60,
+      session_id: "00000000-0000-4000-8000-000000000098",
+    });
+    await client.execute({
+      sql: `INSERT INTO installations (
+              install_id, first_seen_at, last_seen_at, app_version, os, arch,
+              account_count_last, last_ip, ip_country, last_ip_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [other, NOW - 60, NOW - 60, "8.3.0", "windows", "x86_64", 1, "203.0.113.10", "SG", NOW - 60],
+    });
+    await client.execute({
+      sql: `INSERT INTO events (
+              event_id, install_id, event_type, occurred_at, received_at,
+              app_version, session_id, dedupe_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      args: [
+        dup.event_id, other, dup.type, dup.occurred_at, dup.received_at,
+        dup.app_version, dup.session_id, eventDedupeKey(dup),
+      ],
+    });
+
+    const result = await store.dedupeInstalls();
+    expect(result).toEqual({ events_removed: 0, installs_merged: 1 });
+
+    const installs = await client.execute("SELECT install_id FROM installations");
+    expect(installs.rows.map((r) => r[0])).toEqual([INSTALL_A]);
+    const events = await client.execute("SELECT DISTINCT install_id FROM events");
+    expect(events.rows.map((r) => r[0])).toEqual([INSTALL_A]);
   });
 
   it("merges existing duplicate installations and re-keys their events via dedupeInstalls()", async () => {

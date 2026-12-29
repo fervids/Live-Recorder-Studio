@@ -288,15 +288,21 @@ Migration `0005_dedupe.sql` adds two server-side fingerprints:
   payload identity. Retries or overlapping clients that generate a fresh
   `event_id` for the same logical event are ignored by the unique index, and
   `/api/telemetry` reports how many were dropped (`duplicates_dropped`).
-- `installations.machine_key` hashes the collector-seen public IP plus the
-  hardware snapshot. If a PC gets a new `install_id` (reinstall, cleared app
-  data, opt-out), its events are merged into the oldest installation for that
-  machine instead of creating a second row in the dashboard.
+- `installations.machine_key` hashes the hardware snapshot (CPU model, core
+  counts, RAM, OS version/release, locale) without the public IP, so dual-stack
+  and dynamic-address PCs stay one installation. If a PC gets a new
+  `install_id` (reinstall, cleared app data, opt-out), its events are merged
+  into the oldest installation for that machine instead of creating a second
+  row in the dashboard.
+- `install_aliases` remembers merged `install_id`s, so later snapshot-less
+  events from the same session map to the canonical installation too. The
+  cleanup endpoint also folds session-split rows and stray snapshot-less
+  fragments into their identified machine.
 
 Existing rows are cleaned up with "Clean duplicates now" on the dashboard,
 which calls `POST /api/admin/dedupe` (cookie auth also needs the
-`X-TLR-Admin: 1` header). Run `npm run db:migrate:remote` before deploying the
-new Worker.
+`X-TLR-Admin: 1` header). On Turso run `npm run db:migrate:turso` (or
+`db:migrate:remote` on D1) before deploying the new Worker.
 
 The header indicator reflects real ingestion health. `API healthy` means
 events are arriving without an elevated client error rate. `Elevated client
