@@ -1,6 +1,6 @@
 # Contributing
 
-Bug reports, ideas and PRs all go in [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). See [CONTRIBUTING.md](../CONTRIBUTING.md), the [Contributor License Agreement](../CLA.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) and [SECURITY.md](../SECURITY.md). Contributions are accepted only under the CLA.
+Bug reports, ideas and PRs all go in [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). See [CONTRIBUTING.md](../CONTRIBUTING.md), the [Contributor License Agreement](../CLA.md), [CODE_OF_CONDUCT.md](../CODE_OF_CONDUCT.md) and [SECURITY.md](../SECURITY.md). Contributions are accepted under the MIT License and the CLA.
 
 ## Development setup
 

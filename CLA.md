@@ -1,5 +1,5 @@
 Live Recorder Studio Contributor License Agreement (CLA)
-Version 1.0
+Version 1.1
 Effective date: December 30, 2026
 
 This Contributor License Agreement ("Agreement") governs contributions to
@@ -18,21 +18,17 @@ state otherwise in writing at the time of submission.
 documentation, tests, assets, or other material, that You intentionally submit
 to the Project for inclusion in or use with the Project.
 
-"Project License" means the Live Recorder Studio License, Version 1.1 or a
-later version published by the Project Owner, together with the Upstream MIT
-Notice and third-party notices included in the repository.
+"Project License" means the MIT License in the repository's LICENSE file,
+together with the notices included with the Project.
 
-2. Copyright License
+2. License to the Project
 
 You retain all ownership of copyright in Your Contribution. You grant the
-Project Owner a perpetual, worldwide, non-exclusive, royalty-free, irrevocable,
-transferable, and sublicensable license to reproduce, modify, prepare
-Derivative Works of, publicly display, publicly perform, distribute, and
-otherwise use Your Contribution, in source and binary form, and to license or
-relicense Your Contribution under the Project License or under separate
-commercial or other license terms, with or without attribution. This license
-includes the right to authorize others to exercise those rights on the Project
-Owner's behalf.
+Project Owner and recipients of the Project a perpetual, worldwide,
+non-exclusive, royalty-free, irrevocable license to use, copy, modify, merge,
+publish, distribute, sublicense, and sell copies of Your Contribution as part
+of the Project under the Project License. This is the same MIT license grant
+that applies to the rest of the Project.
 
 3. Patent License
 

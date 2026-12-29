@@ -5,15 +5,15 @@ Thanks for wanting to help! This project is a Windows desktop app: a single Go b
 ## Before you start
 
 - Read the [README](README.md) for the user-facing overview.
-- Read the [Live Recorder Studio License](LICENSE) and the [Contributor License Agreement](CLA.md).
+- Read the [MIT License](LICENSE) and the [Contributor License Agreement](CLA.md).
 - Search existing issues and pull requests - someone may already be working on your idea.
 - For security vulnerabilities, use the private reporting link in [SECURITY.md](SECURITY.md) instead of a public issue.
 
 ## Contributions and license
 
-Contributions are accepted only under the [Contributor License Agreement](CLA.md). By opening a pull request or submitting a patch, commit, or attachment, you agree to the CLA for that contribution and confirm you have the right to grant the licenses it describes. You keep copyright in your contribution; the CLA gives the project owner the rights needed to distribute it under the Live Recorder Studio License and under separate commercial licenses.
+Contributions are accepted only under the [Contributor License Agreement](CLA.md). By opening a pull request or submitting a patch, commit, or attachment, you agree to the CLA for that contribution and confirm you have the right to grant the licenses it describes. You keep copyright in your contribution; the CLA confirms that contributions are licensed under the project's MIT License.
 
-Do not submit code, assets, or other material you cannot license this way. Third-party material must be compatible with the project license and properly attributed. The upstream MIT notice is in [LICENSE](LICENSE).
+Do not submit code, assets, or other material you cannot license this way. Third-party material must be compatible with the MIT project license and properly attributed. See [LICENSE](LICENSE) for the project and upstream notices.
 
 ## Set up a development environment
 

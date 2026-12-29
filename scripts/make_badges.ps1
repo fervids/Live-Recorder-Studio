@@ -61,7 +61,7 @@ $labelX = $padL + $icon + $iconGap   # 34
 
 $badges = @(
     @{ File = 'release.svg'; Icon = 'tag';     Text = 'RELEASE';    Value = "v$version"; Color = '#4AC26B' }
-    @{ File = 'license.svg'; Icon = 'doc';     Text = 'LICENSE';    Value = 'CUSTOM';    Color = '#6CB6FF' }
+    @{ File = 'license.svg'; Icon = 'doc';     Text = 'LICENSE';    Value = 'MIT';       Color = '#6CB6FF' }
     @{ File = 'windows.svg'; Icon = 'window';  Text = 'WINDOWS';    Value = '10 / 11';   Color = '#8AB4F8' }
     @{ File = 'go.svg';      Icon = 'orbit';   Text = 'GO';         Value = '1.27+';     Color = '#5DD0DB' }
     @{ File = 'mygo.svg';    Icon = 'layers';  Text = 'BUILT WITH'; Value = 'MYGO';      Color = '#B692F6' }

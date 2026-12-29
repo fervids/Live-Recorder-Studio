@@ -38,7 +38,7 @@ The usual cause is missing cookies — see [Cookies](Cookies.md). Also try a VPN
 
 ## Antivirus or sandbox tools flag the app
 
-Behavioral sandboxes (for example Recorded Future Triage) and some antivirus heuristics score this app highly even though its source is available for inspection. The behaviors they flag are the app's normal features, seen without context:
+Behavioral sandboxes (for example Recorded Future Triage) and some antivirus heuristics score this app highly even though it is open source. The behaviors they flag are the app's normal features, seen without context:
 
 - **Downloads and executes programs** — the signed self-updater downloads a verified update from GitHub Releases, swaps it in, and relaunches; `ffmpeg.exe`/`ffprobe.exe` run beside the app for recording conversion; the window runs inside Microsoft's WebView2 browser (`msedgewebview2.exe`), which spawns its own helper processes and registry probes.
 - **Browser/cookie access** — the opt-in cookie helper (Cookies page) launches a private Edge window with remote debugging on loopback only and reads TikTok cookies from it after you log in. Nothing runs unless you start it.

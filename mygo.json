@@ -5,7 +5,7 @@
   "version": "9.2.1",
   "copyright": "© 2026 fervids",
   "publisher": "fervids",
-  "license": "Custom",
+  "license": "MIT",
   "out": "build",
   "main": ".",
   "updates": {
