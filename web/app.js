@@ -115,6 +115,7 @@ const state = {
   // Cleared on teardown, pause, view change, logout/navigation and app hide.
   tileRetryTimers: {},
   tileStableTimers: {},
+  tileStartTimers: {},
   toastHistory: [],
   cookieToken: 0,
   cookieProfiles: [],
@@ -1226,6 +1227,7 @@ function destroyPlayer() {
 const PREVIEW_RETRY_BASE_MS = 800;
 const PREVIEW_RETRY_MAX_MS = 28000;
 const PREVIEW_STABLE_MS = 30000; // uninterrupted playback resets the backoff
+const PREVIEW_FIRST_PLAY_MS = 15000; // silent/hung stream gets a fresh preview URL
 
 function accountHash(name, salt = 0) {
   const key = `${userKey(name)}:${salt}`;
@@ -1671,6 +1673,10 @@ function clearTileTimers(username) {
     clearTimeout(state.tileStableTimers[key]);
     delete state.tileStableTimers[key];
   }
+  if (state.tileStartTimers[key]) {
+    clearTimeout(state.tileStartTimers[key]);
+    delete state.tileStartTimers[key];
+  }
 }
 
 function destroyGridPlayers() {
@@ -1685,6 +1691,7 @@ function destroyGridPlayers() {
   state.tileControllers = {};
   Object.keys(state.tileRetryTimers || {}).forEach(clearTileTimers);
   Object.keys(state.tileStableTimers || {}).forEach(clearTileTimers);
+  Object.keys(state.tileStartTimers || {}).forEach(clearTileTimers);
 }
 
 // The number of Multiview tiles allowed to *autoplay* at once. Every player
@@ -2268,12 +2275,11 @@ function forceRetryGridTile(acc, video, tile) {
 async function startTilePlayer(acc, video, tile, retries = 0) {
   if (!studioVisible()) return;
   const key = userKey(acc.username);
-  const gen = gridSignature;
   // At most one pending retry (and one preview fetch) per tile at any time.
   clearTileTimers(key);
   const controller = new AbortController();
   state.tileControllers[acc.username] = controller;
-  const current = () => state.tileControllers[acc.username] === controller && gen === gridSignature;
+  const current = () => state.tileControllers[acc.username] === controller;
   const live = () => {
     const a = findAccount(acc.username);
     return !!(a && a.live);
@@ -2295,6 +2301,7 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
     const previous = state.tileRetryTimers[key];
     if (previous) { clearTimeout(previous); delete state.tileRetryTimers[key]; }
     if (state.tileStableTimers[key]) { clearTimeout(state.tileStableTimers[key]); delete state.tileStableTimers[key]; }
+    if (state.tileStartTimers[key]) { clearTimeout(state.tileStartTimers[key]); delete state.tileStartTimers[key]; }
     if (!current() || !tile.isConnected || !studioVisible() || !live()) {
       tile.classList.remove("is-reconnecting", "is-error");
       const badge = tile.querySelector(".tile-badge");
@@ -2316,6 +2323,16 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
     }, delay);
   };
 
+  // A silent upstream or stalled loader can leave the tile on its fallback
+  // letter with no player error event; force a fresh preview attempt instead.
+  state.tileStartTimers[key] = setTimeout(() => {
+    delete state.tileStartTimers[key];
+    if (!current() || !tile.isConnected || !studioVisible() || !live()) return;
+    if (tile.classList.contains("is-reconnecting") || tile.classList.contains("is-error")) return;
+    try { controller.abort(); } catch (_) {}
+    scheduleRetry(false, "reconnecting…");
+  }, PREVIEW_FIRST_PLAY_MS);
+
   on("loadedmetadata", () => {
     if (video.videoWidth && video.videoHeight) {
       tile.classList.toggle("portrait", video.videoHeight > video.videoWidth * 1.05);
@@ -2324,6 +2341,7 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
   on("playing", () => {
     if (!current()) return;
     if (state.tileStableTimers[key]) clearTimeout(state.tileStableTimers[key]);
+    if (state.tileStartTimers[key]) { clearTimeout(state.tileStartTimers[key]); delete state.tileStartTimers[key]; }
     const stableGen = state.tileControllers[acc.username];
     // A sustained healthy stream restores the fast-retry budget.
     state.tileStableTimers[key] = setTimeout(() => {
@@ -2342,6 +2360,9 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
     // The strip may have been rebuilt while the preview request was in flight.
     if (!current() || !tile.isConnected) return;
     if (res.error) throw new Error(res.error);
+    if (!res || typeof res.mode !== "string" || typeof res.url !== "string" || !res.url) {
+      throw new Error("Invalid preview response");
+    }
     if (res.mode === "hls") {
       if (window.Hls && Hls.isSupported()) {
         const hls = new Hls(hlsPreviewConfig({ compact: true }));

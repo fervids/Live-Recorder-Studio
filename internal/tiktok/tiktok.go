@@ -259,7 +259,7 @@ func (a *API) isShutdown() bool {
 	}
 }
 
-func (a *API) waitForGap(context string) {
+func (a *API) waitForGap(context string) bool {
 	delay := a.client.Pause(context)
 	// Commit immediately after claiming (Python commits after sleeping so the
 	// timestamp anchors at send time; net effect identical for spacing).
@@ -268,9 +268,10 @@ func (a *API) waitForGap(context string) {
 	}
 	// If another caller observed a throttle while we slept, wait out the
 	// extension (bounded so a long cooldown never turns into a multi-minute
-	// stall) before issuing the request.
-	a.waitOutSharedGuard()
+	// stall); when it is still active, skip sending instead of walking into it.
+	ok := a.waitOutSharedGuard()
 	a.client.Commit(context)
+	return ok
 }
 
 // waitOutSharedGuard keeps a caller from firing inside a process-wide
@@ -417,7 +418,12 @@ func (a *API) getBrowser(ctx context.Context, rawURL, kind, referer string, para
 		rawURL = rawURL + sep + params.Encode()
 	}
 	headers := a.client.HeadersFor(kind, rawURL, referer)
-	a.waitForGap("api")
+	if !a.waitForGap("api") {
+		return nil, &RateLimitedError{
+			Msg:    "TikTok rate-limit cooldown is still active.",
+			Status: http.StatusTooManyRequests,
+		}
+	}
 	client := a.newBrowserClient(allowRedirects)
 	attempt := 0
 	for {
@@ -551,7 +557,12 @@ func (a *API) getThirdParty(ctx context.Context, rawURL string, extraHeaders map
 	for k, v := range extraHeaders {
 		headers[k] = v
 	}
-	a.waitForGap("api")
+	if !a.waitForGap("api") {
+		return nil, &RateLimitedError{
+			Msg:    "TikTok rate-limit cooldown is still active.",
+			Status: http.StatusTooManyRequests,
+		}
+	}
 	if timeoutS <= 0 {
 		timeoutS = a.connectS + a.readS
 	}

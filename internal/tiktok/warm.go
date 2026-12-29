@@ -36,7 +36,9 @@ func (a *API) ProbeCookies(ctx context.Context) (string, error) {
 		defer cancel()
 	}
 	rawURL := BaseURL + "/foryou"
-	a.waitForGap("api")
+	if !a.waitForGap("api") {
+		return "blocked", nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "unknown", err

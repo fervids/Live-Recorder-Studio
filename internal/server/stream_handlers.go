@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -23,6 +25,10 @@ import (
 // _preview/_stream/_hls).
 
 var urlTokenRe = regexp.MustCompile(`\b[A-Za-z][A-Za-z0-9+.-]*://[^\s<>"']+`)
+
+// First preview bytes should arrive within a couple of seconds; a silent CDN
+// connection otherwise leaves the tile on its fallback letter forever.
+var previewFirstByteTimeout = 12 * time.Second
 
 func scrubLogText(text string) string {
 	return urlTokenRe.ReplaceAllString(httpclient.Redact(text), "<url>")
@@ -140,10 +146,17 @@ func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name str
 	}
 	q := r.URL.Query()
 	force := q.Get("refresh") == "1" || strings.EqualFold(q.Get("force"), "true")
-	if s.State.PreviewNeedsRefresh(name, force) {
+	requested := clampIdx(parseQ(r), len(streams))
+	idx := s.State.PickPreviewCandidate(name, streams, requested)
+	// A cached alternate candidate avoids spending a TikTok resolve while
+	// throttled; refresh only when the requested candidate is the only one left
+	// or a refresh was explicitly requested.
+	if s.State.PreviewNeedsRefresh(name, force) && (force || idx == requested) {
 		res := s.State.RefreshPreviewStreams(r.Context(), name, force)
 		if res.Refreshed && len(res.Streams) > 0 {
 			streams = res.Streams
+			requested = clampIdx(parseQ(r), len(streams))
+			idx = s.State.PickPreviewCandidate(name, streams, requested)
 		} else if res.Err != nil &&
 			!errors.Is(res.Err, state.ErrPreviewRefreshCooldown) &&
 			!errors.Is(res.Err, state.ErrPreviewRefreshThrottled) &&
@@ -160,7 +173,6 @@ func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name str
 		s.writeError(w, r, "No stream available — check the account first", 409)
 		return
 	}
-	idx := clampIdx(parseQ(r), len(streams))
 	sel := streams[idx]
 	s.State.NotePreview(username)
 	quoted := url.PathEscape(username)
@@ -207,9 +219,29 @@ func (s *Server) streamHandler(w http.ResponseWriter, r *http.Request, name stri
 		s.writeError(w, r, "No stream", 409)
 		return
 	}
-	write, _ := s.chunkStart(w, r, "video/x-flv")
-	var gone atomic.Bool
+	var gone, stalled atomic.Bool
+	streamCtx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+	var firstMu sync.Mutex
+	started := false
+	var write func([]byte) error
+	timer := time.AfterFunc(previewFirstByteTimeout, func() {
+		firstMu.Lock()
+		if !started {
+			stalled.Store(true)
+			cancel()
+		}
+		firstMu.Unlock()
+	})
+	defer timer.Stop()
 	writeChunk := func(b []byte) error {
+		firstMu.Lock()
+		if !started {
+			started = true
+			timer.Stop()
+			write, _ = s.chunkStart(w, r, "video/x-flv")
+		}
+		firstMu.Unlock()
 		if err := write(b); err != nil {
 			gone.Store(true)
 			return err
@@ -217,14 +249,32 @@ func (s *Server) streamHandler(w http.ResponseWriter, r *http.Request, name stri
 		return nil
 	}
 	fetcher := s.State.StreamFetcherFor(cookieIdx)
-	err := fetcher.PipeFLV(r.Context(), rawURL, writeChunk,
+	err := fetcher.PipeFLV(streamCtx, rawURL, writeChunk,
 		func() bool { return gone.Load() },
 		func(n int) {
 			s.State.Log("info", fmt.Sprintf("Preview: repaired %d timestamp jump(s) — live picture stays continuous.", n))
 		},
 		true)
+	timer.Stop()
+	cancel()
+	firstMu.Lock()
+	wasStarted := started
+	firstMu.Unlock()
+	if err == nil && !wasStarted && stalled.Load() && !gone.Load() {
+		err = &stream.UpstreamError{
+			StatusCode: http.StatusGatewayTimeout,
+			Retryable:  true,
+			Attempts:   1,
+			URL:        rawURL,
+		}
+	}
 	if err != nil && !gone.Load() {
-		s.notePreviewFailure(name, err)
+		cooldown := s.notePreviewFailure(name, err)
+		s.State.NotePreviewCandidateFailure(name, rawURL)
+		if !wasStarted {
+			setRetryAfter(w, cooldown)
+			s.writeError(w, r, "Live preview unavailable", http.StatusBadGateway)
+		}
 		s.State.Log("error", "Live preview stream failed: "+s.scrubText(err.Error()))
 	}
 }
@@ -269,6 +319,7 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 		if err != nil {
 			s.State.Log("error", "Playlist fetch failed for "+name+": "+s.scrubText(fmt.Sprintf("%T: %s", err, err.Error())))
 			cooldown := s.notePreviewFailure(name, err)
+			s.State.NotePreviewCandidateFailure(name, rawURL)
 			setRetryAfter(w, cooldown)
 			s.writeError(w, r, "Playlist unavailable", 502)
 			return
@@ -324,6 +375,9 @@ func (s *Server) hlsHandler(w http.ResponseWriter, r *http.Request, fullPath str
 		err := fetcher.PipeAsset(r.Context(), target, writeChunk, func() bool { return gone.Load() })
 		if err != nil && !gone.Load() {
 			s.notePreviewFailure(name, err)
+			if !started && len(streams) > 0 {
+				s.State.NotePreviewCandidateFailure(name, streams[idx].URL)
+			}
 			s.State.Log("error", "HLS asset stream failed: "+s.scrubText(err.Error()))
 			if !started {
 				s.writeError(w, r, "HLS asset unavailable", 502)

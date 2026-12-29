@@ -73,6 +73,25 @@ func TestPauseRespectsGuardFromAnotherClient(t *testing.T) {
 	}
 }
 
+func TestThrottleRemainingDoesNotConsumeGuardJitter(t *testing.T) {
+	defer pacing.ResetGlobalGuardForTest()
+	guard := pacing.NewGuard()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	guard.SetClockForTest(func() time.Time { return now })
+	p := pacing.NewDefaultPacer()
+	p.SetGuardForTest(guard)
+	c := NewClient("", nil, "", nil, p, 10, 30)
+	defer c.Close()
+
+	h := map[string][]string{"Retry-After": {"10"}}
+	guard.ReportThrottle(429, h, true, 1800, 1)
+	first := c.ThrottleRemaining()
+	second := c.ThrottleRemaining()
+	if first != second || first != 10 {
+		t.Fatalf("ThrottleRemaining = %v then %v, want raw 10s both times", first, second)
+	}
+}
+
 func TestInvalidateSessionsSingleFlightAndDebounce(t *testing.T) {
 	c := NewClient("", nil, "", fingerprint.DefaultProfile(), pacing.NewDefaultPacer(), 10, 30)
 	defer c.Close()

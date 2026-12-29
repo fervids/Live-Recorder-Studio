@@ -36,6 +36,7 @@ const (
 	previewFailureCooldownMax   = 45 * time.Second
 	previewFailureBackoffStep   = 30 * time.Second
 	previewFailureBackoffMax    = 3
+	previewCandidateFailTTL     = 2 * time.Minute
 )
 
 var (
@@ -80,6 +81,7 @@ type previewRefreshCoordinator struct {
 	failUntil    map[string]time.Time
 	needRefresh  map[string]bool
 	failStreak   map[string]int
+	badCandidate map[string]map[string]time.Time
 	nextGlobal   time.Time
 	minGlobalGap time.Duration
 	resolve      func(ctx context.Context, username, roomID string, cookieIdx *int64) liveinfo.Info
@@ -96,6 +98,7 @@ func newPreviewRefreshCoordinator() *previewRefreshCoordinator {
 		failUntil:    map[string]time.Time{},
 		needRefresh:  map[string]bool{},
 		failStreak:   map[string]int{},
+		badCandidate: map[string]map[string]time.Time{},
 		minGlobalGap: previewRefreshMinGlobalGap,
 		sem:          make(chan struct{}, previewRefreshMaxConcurrent),
 	}
@@ -137,6 +140,7 @@ func (s *State) ResetPreviewRefreshForTest() {
 	c.failUntil = map[string]time.Time{}
 	c.needRefresh = map[string]bool{}
 	c.failStreak = map[string]int{}
+	c.badCandidate = map[string]map[string]time.Time{}
 	c.nextGlobal = time.Time{}
 	c.mu.Unlock()
 }
@@ -208,6 +212,62 @@ func (s *State) NotePreviewUpstreamFailure(name string, status int, retryAfter t
 		pacing.GlobalGuard().ReportThrottle(effective, hdr, true, 300, 1)
 	}
 	return cooldown
+}
+
+// NotePreviewCandidateFailure remembers that one cached CDN URL failed so the
+// next /api/preview can switch to another cached candidate without spending a
+// TikTok API resolve while rate-limited.
+func (s *State) NotePreviewCandidateFailure(name, rawURL string) {
+	if rawURL == "" {
+		return
+	}
+	c := s.previewRefresher()
+	key := previewKey(name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m := c.badCandidate[key]
+	if m == nil {
+		m = map[string]time.Time{}
+		c.badCandidate[key] = m
+	}
+	m[rawURL] = time.Now().Add(previewCandidateFailTTL)
+}
+
+// PickPreviewCandidate returns requested unless that cached URL recently
+// failed, in which case it returns the first other candidate still fresh.
+func (s *State) PickPreviewCandidate(name string, streams []tiktok.Stream, requested int) int {
+	if len(streams) < 2 || requested < 0 || requested >= len(streams) {
+		return requested
+	}
+	c := s.previewRefresher()
+	key := previewKey(name)
+	now := time.Now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	bad := c.badCandidate[key]
+	isBad := func(u string) bool {
+		if bad == nil || u == "" {
+			return false
+		}
+		until, ok := bad[u]
+		if !ok {
+			return false
+		}
+		if !now.Before(until) {
+			delete(bad, u)
+			return false
+		}
+		return true
+	}
+	if !isBad(streams[requested].URL) {
+		return requested
+	}
+	for i := range streams {
+		if i != requested && !isBad(streams[i].URL) {
+			return i
+		}
+	}
+	return requested
 }
 
 func jitterPreviewDelay(base time.Duration) time.Duration {
@@ -422,6 +482,7 @@ func (s *State) RefreshPreviewStreams(ctx context.Context, name string, force bo
 		c.mu.Lock()
 		c.needRefresh[key] = false
 		delete(c.failUntil, key)
+		delete(c.badCandidate, key)
 		c.failStreak[key] = 0
 		c.lastSuccess[key] = time.Now()
 		c.mu.Unlock()

@@ -3,7 +3,9 @@ package tiktok
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"html"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -51,7 +53,14 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (string, 
 	endpoints := []string{APIURL, WebcastURL + "/webcast/user/room/"}
 	for _, endpoint := range endpoints {
 		resp, err := a.getBrowser(ctx, endpoint, fingerprint.KindXHR, BaseURL+"/@"+user, params, true, true)
-		if err != nil || resp.Status != 200 {
+		if err != nil {
+			var rl *RateLimitedError
+			if errors.As(err, &rl) {
+				return "", err
+			}
+			continue
+		}
+		if resp.Status != 200 {
 			continue
 		}
 		data, jerr := resp.JSONMap()
@@ -128,9 +137,16 @@ func (a *API) tikrecSignedURL(ctx context.Context, user string) (string, error) 
 	params.Set("unique_id", user)
 	resp, err := a.getThirdParty(ctx, TikrecAPI+"/tiktok/room/api/sign", nil, params, 10)
 	if err != nil {
+		var rl *RateLimitedError
+		if errors.As(err, &rl) {
+			return "", err
+		}
 		return "", &TikRecUnavailableError{Msg: "tikrec signing service is unreachable: " + err.Error()}
 	}
 	if resp.Status != 200 {
+		if resp.Status == http.StatusTooManyRequests || resp.Status == http.StatusForbidden {
+			return "", &RateLimitedError{Msg: "tikrec signing service is throttling requests.", Status: resp.Status}
+		}
 		return "", &TikRecUnavailableError{Msg: "tikrec signing service is unreachable: HTTP " + strconv.Itoa(resp.Status)}
 	}
 	data, jerr := resp.JSONMap()
@@ -151,9 +167,16 @@ func (a *API) oldGetRoomIDFromUser(ctx context.Context, user string) (string, er
 	params.Set("giftInfo", "false")
 	resp, err := a.getThirdParty(ctx, EulerAPI+"/webcast/room_info", map[string]string{"x-api-key": ""}, params, 0)
 	if err != nil {
+		var rl *RateLimitedError
+		if errors.As(err, &rl) {
+			return "", err
+		}
 		return "", &UserLiveError{Msg: MsgRoomIDError}
 	}
 	if resp.Status != 200 {
+		if resp.Status == http.StatusTooManyRequests || resp.Status == http.StatusForbidden {
+			return "", &RateLimitedError{Msg: "Euler room lookup is throttling requests.", Status: resp.Status}
+		}
 		return "", &UserLiveError{Msg: MsgRoomIDError}
 	}
 	data, jerr := resp.JSONMap()
@@ -184,16 +207,27 @@ func (a *API) legacyRoomID(ctx context.Context, user string) (string, error) {
 
 // GetRoomIDFromUser mirrors get_room_id_from_user.
 func (a *API) GetRoomIDFromUser(ctx context.Context, user string) (string, error) {
-	if roomID, _ := a.getRoomIDFromTikTokAPI(ctx, user); roomID != "" {
+	roomID, err := a.getRoomIDFromTikTokAPI(ctx, user)
+	if roomID != "" {
 		return roomID, nil
+	}
+	var rl *RateLimitedError
+	if errors.As(err, &rl) {
+		return "", err
 	}
 	if a.useTikrec {
 		signedURL, err := a.tikrecSignedURL(ctx, user)
 		if err != nil {
+			if errors.As(err, &rl) {
+				return "", err
+			}
 			return a.legacyRoomID(ctx, user)
 		}
 		resp, gerr := a.getBrowser(ctx, signedURL, fingerprint.KindXHR, "", nil, true, true)
 		if gerr != nil {
+			if errors.As(gerr, &rl) {
+				return "", gerr
+			}
 			return a.legacyRoomID(ctx, user)
 		}
 		content := resp.Text()

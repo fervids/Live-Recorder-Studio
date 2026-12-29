@@ -590,14 +590,15 @@ func (c *Client) Pause(context string) float64 {
 	return d
 }
 
-// ThrottleRemaining returns the staggered wait still required by the shared
-// throttle guard (0 when no cooldown is active). Callers that sleep Pause's
-// delay can re-check this to catch cooldowns extended while they were sleeping.
+// ThrottleRemaining returns the raw shared guard cooldown still remaining
+// (0 when none is active). It must not claim a staggered slot: callers poll
+// this to decide whether a cooldown has cleared, and claiming jitter on every
+// poll would keep it looking active forever.
 func (c *Client) ThrottleRemaining() float64 {
 	if c.Pacer == nil {
 		return 0
 	}
-	d := c.Pacer.ClaimGuardDelay()
+	d := c.Pacer.Guard().Remaining().Seconds()
 	if d < 0 {
 		return 0
 	}

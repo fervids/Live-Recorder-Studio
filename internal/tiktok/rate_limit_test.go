@@ -160,6 +160,50 @@ func TestGetBrowser429HonorsRetryAfterAndRecovers(t *testing.T) {
 	}
 }
 
+func TestGetBrowserSkipsNetworkWhileGuardActive(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		_, _ = io.WriteString(w, `{"status_code":0,"data":{}}`)
+	}))
+	defer srv.Close()
+
+	clock := newFakeGuardClock()
+	guard := pacing.NewGuard()
+	guard.SetClockForTest(clock.nowFunc)
+	api := rateLimitTestAPI(t, guard, clock)
+	api.sleepFn = func(float64) {} // frozen clock: cooldown never elapses
+	h := http.Header{}
+	h.Set("Retry-After", "60")
+	guard.ReportThrottle(http.StatusTooManyRequests, h, true, 1800, 1)
+
+	_, err := api.getBrowser(context.Background(), srv.URL+"/api", fingerprint.KindXHR, "", nil, true, true)
+	var rl *RateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("err = %v, want *RateLimitedError while guard active", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Errorf("requests during active guard = %d, want 0", got)
+	}
+}
+
+func TestGetRoomIDFromUserPropagatesRateLimit(t *testing.T) {
+	clock := newFakeGuardClock()
+	guard := pacing.NewGuard()
+	guard.SetClockForTest(clock.nowFunc)
+	api := rateLimitTestAPI(t, guard, clock)
+	api.sleepFn = func(float64) {}
+	h := http.Header{}
+	h.Set("Retry-After", "60")
+	guard.ReportThrottle(http.StatusTooManyRequests, h, true, 1800, 1)
+
+	_, err := api.GetRoomIDFromUser(context.Background(), "alice")
+	var rl *RateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("err = %v, want *RateLimitedError (must not fall through to fallback lookups)", err)
+	}
+}
+
 func TestGetBrowserConcurrentThrottleNoStampede(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

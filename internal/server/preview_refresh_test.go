@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
@@ -171,5 +172,82 @@ func TestStreamHandlerCooldownAfterUpstream403(t *testing.T) {
 	streams, _, _, _ := appState.PreviewAccount("alice")
 	if len(streams) != 1 || !strings.Contains(streams[0].URL, "fresh.flv") {
 		t.Errorf("fresh URL not installed: %+v", streams)
+	}
+}
+
+func TestStreamHandlerReturnsErrorBeforeHeadersAndFailsOver(t *testing.T) {
+	pacing.ResetGlobalGuardForTest()
+	ts, appState := newPreviewRefreshEnv(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "gone", http.StatusNotFound)
+	}))
+	defer upstream.Close()
+
+	appState.AddAccount("alice")
+	appState.SetStreamsForTest("alice", []tiktok.Stream{
+		{Label: "SD", URL: upstream.URL + "/bad.flv", Format: "flv"},
+		{Label: "HD", URL: "https://cdn.example/good.m3u8", Format: "hls"},
+	})
+	var resolveCalls int
+	appState.SetPreviewResolverForTest(func(context.Context, string, string, *int64) liveinfo.Info {
+		resolveCalls++
+		return liveinfo.Info{IsUnknown: true, Error: "unavailable"}
+	})
+	t.Cleanup(func() { appState.SetPreviewResolverForTest(nil) })
+
+	resp, err := ts.Client().Get(ts.URL + "/stream/alice?q=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("dead upstream status = %d, want 502 (headers must wait for first byte)", resp.StatusCode)
+	}
+
+	// The next preview lookup uses the alternate cached candidate without
+	// needing a successful TikTok resolve.
+	code, out, _ := call(t, ts, "GET", "/api/preview/alice?q=0", "")
+	if code != 200 || out["mode"] != "hls" || out["url"] != "/hls/alice/playlist.m3u8?q=1" {
+		t.Fatalf("failover preview = %d %v", code, out)
+	}
+	if resolveCalls != 0 {
+		t.Errorf("failover spent %d TikTok resolves, want 0 (cached candidate first)", resolveCalls)
+	}
+}
+
+func TestStreamHandlerTimesOutBeforeFirstByte(t *testing.T) {
+	pacing.ResetGlobalGuardForTest()
+	oldTimeout := previewFirstByteTimeout
+	previewFirstByteTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { previewFirstByteTimeout = oldTimeout })
+
+	ts, appState := newPreviewRefreshEnv(t)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/x-flv")
+		w.WriteHeader(http.StatusOK)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer upstream.Close()
+
+	appState.AddAccount("alice")
+	appState.SetStreamsForTest("alice", []tiktok.Stream{
+		{Label: "SD", URL: upstream.URL + "/stall.flv", Format: "flv"},
+	})
+	started := time.Now()
+	resp, err := ts.Client().Get(ts.URL + "/stream/alice?q=0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("stalled upstream status = %d, want 502", resp.StatusCode)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("stalled upstream took %s, want bounded timeout", elapsed)
 	}
 }
