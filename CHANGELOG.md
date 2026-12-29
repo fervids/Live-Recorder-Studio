@@ -1,5 +1,9 @@
 # Changelog
 
+## 9.2.1
+
+- **Reveal in folder works again on Windows.** The Recordings menu's Reveal in folder action now opens File Explorer with the recording selected, including paths that contain spaces.
+
 ## 9.2.0
 
 - **Updates can install themselves while the window is hidden.** After an update downloads and the app has been idle in the tray with no recording running for about 10 seconds, it restarts into the new version by itself and stays in the tray. Showing the window or starting a recording resets the countdown. It checks for active recordings again right before restarting and waits while any recording is running. A silent update skips the "What's new" popup; the notes stay under Settings -> What's new. Normal updates still show them once after restarting.
