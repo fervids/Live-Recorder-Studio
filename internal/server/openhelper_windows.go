@@ -10,9 +10,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func revealCommandLine(path string) string {
+	return `explorer.exe /select,"` + path + `"`
+}
+
 func revealInFolder(path string) {
-	cmd := exec.Command("explorer", "/select,", path)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	cmd := exec.Command("explorer.exe")
+	// Explorer's /select, switch requires the quoted path immediately after the comma.
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: revealCommandLine(path)}
 	_ = cmd.Start()
 }
 
