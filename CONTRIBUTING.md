@@ -5,8 +5,15 @@ Thanks for wanting to help! This project is a Windows desktop app: a single Go b
 ## Before you start
 
 - Read the [README](README.md) for the user-facing overview.
-- Search existing issues and pull requests — someone may already be working on your idea.
+- Read the [Live Recorder Studio License](LICENSE) and the [Contributor License Agreement](CLA.md).
+- Search existing issues and pull requests - someone may already be working on your idea.
 - For security vulnerabilities, use the private reporting link in [SECURITY.md](SECURITY.md) instead of a public issue.
+
+## Contributions and license
+
+Contributions are accepted only under the [Contributor License Agreement](CLA.md). By opening a pull request or submitting a patch, commit, or attachment, you agree to the CLA for that contribution and confirm you have the right to grant the licenses it describes. You keep copyright in your contribution; the CLA gives the project owner the rights needed to distribute it under the Live Recorder Studio License and under separate commercial licenses.
+
+Do not submit code, assets, or other material you cannot license this way. Third-party material must be compatible with the project license and properly attributed. The upstream MIT notice is in [LICENSE](LICENSE).
 
 ## Set up a development environment
 
@@ -53,8 +60,8 @@ Examples:
 
 1. Fork the repository and create a branch from `main`.
 2. Make your change and run the tests.
-3. Fill in the pull request template: what changed, why, and how you tested it.
-4. Be responsive to review feedback — maintainers may ask for adjustments.
+3. Fill in the pull request template, including the CLA checkbox: what changed, why, and how you tested it.
+4. Be responsive to review feedback - maintainers may ask for adjustments.
 
 ## Reporting bugs
 

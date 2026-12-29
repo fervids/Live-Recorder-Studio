@@ -14,6 +14,7 @@
 
 ## Checklist
 
+- [ ] I have read and agree to the [Contributor License Agreement](CLA.md) for this contribution
 - [ ] Docs/README updated where needed
 - [ ] No cookies, tokens, webhook URLs or other secrets added
 - [ ] Version bumped if this changes user-facing behaviour

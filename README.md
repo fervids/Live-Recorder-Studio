@@ -125,12 +125,12 @@ Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy 
 
 ## Help and contributing
 
-Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Please read [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md) first. The full manual is the [wiki](wiki/Home.md): installation, quick start, every page of the UI, recording, the player and trimming, cookies, settings, Discord Rich Presence, updates and troubleshooting.
+Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Please read [CONTRIBUTING.md](CONTRIBUTING.md), the [Contributor License Agreement](CLA.md), and [SECURITY.md](SECURITY.md) first. Contributions are accepted only under the CLA. The full manual is the [wiki](wiki/Home.md): installation, quick start, every page of the UI, recording, the player and trimming, cookies, settings, Discord Rich Presence, updates and troubleshooting.
 
 ## Credits and license
 
 Built with [MyGo](https://github.com/egoist/mygo). Thank you to the MyGo project for making a single-exe Go release practical.
 
-Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). Original portions are MIT licensed, copyright (c) 2023 Michele (notice included in [LICENSE](LICENSE)). Current code and additions are under the Live Recorder Studio License: free for personal and non-commercial use, with no resale or rebranding; commercial use needs a separate written license. Copyright (c) 2026 fervids and contributors.
+Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tiktok-live-recorder). Original portions are MIT licensed, copyright (c) 2023 Michele (notice included in [LICENSE](LICENSE)). Current code and additions are under the Live Recorder Studio License v1.1: free for personal and non-commercial use, with no resale or rebranding; commercial use needs a separate written license. Contributions require the [CLA](CLA.md). Copyright (c) 2026 fervids and contributors.
 
 Not affiliated with or endorsed by TikTok. Use it at your own risk and follow the terms of the platforms you use it with.

@@ -1,56 +1,112 @@
 Live Recorder Studio License
-Version 1.0
+Version 1.1
+Effective date: December 30, 2026
 
 Copyright (c) 2026 fervids and contributors
 
-This license applies to the original source code, binaries, assets, and
+This License applies to the original source code, binaries, assets, and
 documentation in this repository created by fervids and contributors
-("Live Recorder Studio"). Portions derived from the upstream project are
-covered by the MIT notice in section 4 below.
+("Live Recorder Studio"). It does not limit any rights in the Upstream
+MIT Portions described in section 5 or the Third-Party Components described
+in section 6.
 
-1. Free personal and non-commercial use
+1. Definitions
 
-You may use, copy, modify, and distribute Live Recorder Studio, in source or
-binary form, free of charge, for personal use or other non-commercial
-purposes, provided you follow every condition in section 2.
+"Licensor" means fervids, the Live Recorder Studio project owner, acting on
+behalf of contributors who have granted rights under the Contributor License
+Agreement (CLA.md).
 
-2. Conditions
+"You" means any person or entity exercising rights under this License.
 
-If you copy, modify, or distribute Live Recorder Studio or a derivative work,
-you must:
+"Software" means the original Live Recorder Studio source code, binaries,
+assets, and documentation licensed under this License, excluding Upstream
+MIT Portions and Third-Party Components.
 
-  (a) include this license and the upstream MIT notice below with every copy
-      or substantial portion of the software;
-  (b) keep all copyright, license, and attribution notices intact;
-  (c) give clear credit to Live Recorder Studio and link to
+"Derivative Work" means any work based on or incorporating the Software,
+including modifications, translations, adaptations, and forks, to the extent
+protected by copyright or similar rights.
+
+"Commercial Use" means any use, possession, or Distribution of the Software
+or a Derivative Work that is primarily intended for or directed toward
+commercial advantage or monetary compensation. This includes:
+  (a) selling, renting, licensing, or charging money for the Software or a
+      Derivative Work;
+  (b) paid downloads, subscriptions, credits, commercial bundles, or paid
+      support that includes the Software;
+  (c) incorporating the Software or a Derivative Work into a product or
+      service offered for a fee; and
+  (d) use by a for-profit organization in its business operations.
+
+"Non-Commercial Use" means any use that is not Commercial Use, including
+personal projects and non-commercial research, education, or hobby projects.
+Whether a use is Commercial Use depends on the purpose and nature of the use,
+not only on whether money changes hands.
+
+"Distribution" means providing the Software or a Derivative Work to any other
+person or entity, whether by download, physical media, network service, or
+otherwise.
+
+"Corresponding Source" means the complete source code and build scripts
+needed to generate, install, and run a Derivative Work, including the
+modifications made by You.
+
+2. Grant of Rights
+
+Subject to the terms of this License, the Licensor grants You a non-exclusive,
+worldwide, royalty-free, non-transferable license to use, copy, modify, and
+Distribute the Software for Non-Commercial Use. This grant includes a
+non-exclusive, royalty-free patent license, limited to patent claims owned or
+controlled by the Licensor that are necessarily infringed by Your exercise of
+the rights granted in this section, solely for Non-Commercial Use. This
+patent license terminates if You assert a patent claim against the Licensor or
+any contributor alleging that the Software or a contribution infringes a
+patent.
+
+3. Conditions
+
+If You copy, modify, or Distribute the Software or a Derivative Work, You
+must:
+  (a) include this License, the Upstream MIT Notice in section 5, and the
+      applicable Third-Party Component notices and licenses with every copy
+      or substantial portion of the Software or Derivative Work;
+  (b) keep all copyright, license, attribution, and trademark notices intact;
+  (c) give clear credit to Live Recorder Studio and include a link to
       https://github.com/fervids/Live-Recorder-Studio in any public
-      distribution, documentation, or about screen;
-  (d) license your modifications to the Live Recorder Studio code under this
-      same license, free of charge;
-  (e) not sell, rent, sublicense, or otherwise charge money for Live Recorder
-      Studio or a derivative, including paid downloads, subscriptions,
-      credits, bundles, or paid support that includes the software, without a
-      separate written commercial license;
-  (f) not rebrand Live Recorder Studio or remove, obscure, or replace its
-      name, logo, or attribution in distributed builds, or present a
-      derivative as the official Live Recorder Studio release; and
-  (g) not use the Live Recorder Studio name or logo to suggest endorsement of
-      your fork, product, or service without written permission.
+      Distribution, documentation, or about screen;
+  (d) license Your modifications to the Software under this same License,
+      Version 1.1 (or a later version published by the Licensor), free of
+      charge; if You Distribute a modified binary or executable, You must
+      also make the Corresponding Source for Your modifications available to
+      recipients under this License at no charge and clearly describe how
+      recipients can obtain it;
+  (e) not engage in Commercial Use, including selling, renting, licensing for
+      a fee, or charging money for the Software or a Derivative Work, or
+      sublicensing it for commercial purposes; free Non-Commercial
+      redistribution under this License is permitted;
+  (f) not rebrand the Software, remove or obscure its name, logo, or
+      attribution notices in unmodified copies, or present a Derivative Work
+      as the official Live Recorder Studio release; a fork may truthfully
+      state that it is "based on Live Recorder Studio" with a link to the
+      project and must clearly identify its modifications; and
+  (g) not impose legal terms or technical measures that restrict a recipient's
+      rights under this License or the Upstream MIT Notice.
 
-3. Commercial use
+4. Commercial Licensing
 
-Any commercial use, including selling, paid distribution, offering the
-software as a paid service, or bundling it into a commercial product, requires
-a separate written license from the copyright holder. Contact the maintainer
-through the project repository.
+Commercial Use requires a separate written commercial license from the
+Licensor. A commercial license may cover the Software and contributions
+licensed to the Licensor under the Contributor License Agreement, but it does
+not cover Upstream MIT Portions or Third-Party Components. Contact the
+maintainer through https://github.com/fervids/Live-Recorder-Studio for
+commercial licensing terms.
 
-4. Upstream MIT-licensed portions
+5. Upstream MIT Notice
 
 Some portions of this repository are derived from
 Michele0303/tiktok-live-recorder
 (https://github.com/Michele0303/tiktok-live-recorder), Copyright (c) 2023
-Michele, and remain available to you under the MIT License reproduced below.
-Nothing in this license limits your rights under the MIT License for those
+Michele, and remain available to You under the MIT License reproduced below.
+Nothing in this License limits Your rights under the MIT License for those
 portions.
 
 MIT License
@@ -75,31 +131,67 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-5. Third-party components
+6. Third-Party Components
 
-Bundled third-party software such as FFmpeg, MyGo, WebView2, HLS.js,
-mpegts.js, and the country flag assets are governed by their own licenses and
-notices. See docs/distribution/THIRD-PARTY-NOTICES.txt and
-admin/web/public/flags/LICENSE.
+Bundled third-party components, such as FFmpeg, MyGo, WebView2, HLS.js,
+mpegts.js, flag SVGs, country data, and any other dependencies, are governed
+by their own licenses and notices. See docs/distribution/THIRD-PARTY-NOTICES.txt
+and the license files included with the relevant components.
 
-6. Contributions
+7. Contributions
 
-Unless you state otherwise when submitting a contribution, you agree that
-your contribution is licensed under this license and may be distributed by
-the project under this license.
+Contributions are accepted only under the Contributor License Agreement in
+CLA.md. By submitting a contribution, You agree to that agreement. You retain
+copyright in Your Contribution and grant the Licensor the rights described in
+CLA.md, including the right to distribute the Contribution under this License
+and under separate commercial licenses. Do not submit a contribution if You
+do not have the right to grant those rights.
 
-7. Termination
+8. Trademarks
 
-Your rights under this license end automatically if you violate its terms.
-You must stop using and distributing Live Recorder Studio and destroy or
-delete copies you control.
+This License does not grant permission to use the Live Recorder Studio name or
+logo as the name or branding of a product or service, or to suggest
+endorsement or affiliation. You may use the name and logo as necessary to
+provide the attribution required by section 3(c) and to make truthful,
+descriptive statements about the origin of a Derivative Work.
 
-8. No warranty
+9. Termination
+
+Your rights under this License terminate automatically if You breach any of
+its terms. If a breach is curable and You cure it within 30 days after
+receiving written notice from the Licensor, Your rights are reinstated. On
+termination, You must stop using and Distributing the Software and Derivative
+Works and destroy or delete copies You control. Sections 5, 6, 9, 10, 11, and
+12 survive termination.
+
+10. Disclaimer of Warranty
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+11. Limitation of Liability
+
+TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, IN NO EVENT SHALL THE
+LICENSOR OR CONTRIBUTORS BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL,
+CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR FOR LOSS OF PROFITS, DATA, OR GOODWILL,
+ARISING OUT OF OR RELATED TO THE SOFTWARE OR THIS LICENSE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGES.
+
+12. General
+
+This License is governed by the laws of the jurisdiction in which the Licensor
+maintains its principal place of business, without regard to conflict-of-laws
+rules. The courts located in that jurisdiction have exclusive venue for
+disputes arising out of or relating to this License. If any provision is held
+unenforceable, it will be limited or removed to the minimum extent necessary,
+and the remaining provisions remain in effect. Failure to enforce a provision
+is not a waiver. You may not assign this License without the Licensor's prior
+written consent; the Licensor may assign it to a successor maintainer. This
+License and the documents it references are the entire agreement between You
+and the Licensor regarding the Software and supersede prior understandings on
+that subject. Headings are for convenience only.
