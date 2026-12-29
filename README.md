@@ -19,12 +19,11 @@
 <p align="center">
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.2.1"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
-  <img src="assets/badges/windows.svg" width="157" height="32" alt="Windows 10/11">
-  <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi.svg" width="154" height="32" alt="Support on Ko-fi"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/download.svg" width="249" height="40" alt="Download for Windows"></a>
+  <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi-button.svg" width="196" height="40" alt="Support on Ko-fi"></a>
 </p>
 
 <p align="center">

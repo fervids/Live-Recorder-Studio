@@ -62,17 +62,11 @@ $labelX = $padL + $icon + $iconGap   # 34
 $badges = @(
     @{ File = 'release.svg'; Icon = 'tag';     Text = 'RELEASE';    Value = "v$version"; Color = '#4AC26B' }
     @{ File = 'license.svg'; Icon = 'doc';     Text = 'LICENSE';    Value = 'MIT';       Color = '#6CB6FF' }
-    @{ File = 'windows.svg'; Icon = 'window';  Text = 'WINDOWS';    Value = '10 / 11';   Color = '#8AB4F8' }
-    @{ File = 'go.svg';      Icon = 'orbit';   Text = 'GO';         Value = '1.27+';     Color = '#5DD0DB' }
-    @{ File = 'mygo.svg';    Icon = 'layers';  Text = 'BUILT WITH'; Value = 'MYGO';      Color = '#B692F6' }
 )
 
 $icons = @{
     tag    = '<path d="M2.2 2.2h4.4L12 7.6 6.6 13H2.2Z"/><circle cx="4.7" cy="4.7" r="0.95" fill="ACCENT" stroke="none"/>'
     doc    = '<path d="M3.2 1.8h4.8l2.8 2.8v7.6H3.2Z"/><path d="M8 1.8v2.8h2.8M5.4 7.4h3.2M5.4 9.8h3.2"/>'
-    window = '<rect x="2.2" y="2.2" width="4.2" height="4.2" rx="0.7" fill="ACCENT" stroke="none"/><rect x="7.6" y="2.2" width="4.2" height="4.2" rx="0.7" fill="ACCENT" stroke="none"/><rect x="2.2" y="7.6" width="4.2" height="4.2" rx="0.7" fill="ACCENT" stroke="none"/><rect x="7.6" y="7.6" width="4.2" height="4.2" rx="0.7" fill="ACCENT" stroke="none"/>'
-    orbit  = '<circle cx="7" cy="7" r="4.5"/><circle cx="7" cy="7" r="1.25" fill="ACCENT" stroke="none"/><circle cx="11.2" cy="2.8" r="1.05" fill="ACCENT" stroke="none"/>'
-    layers = '<path d="M7 2.2 12.6 5 7 7.8 1.4 5Z"/><path d="m1.8 8.4 5.2 2.6 5.2-2.6"/>'
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -120,3 +114,26 @@ $dl = @"
 "@
 [System.IO.File]::WriteAllText((Join-Path $outDir 'download.svg'), $dl, $utf8NoBom)
 "wrote download.svg (${dlWc}x40)"
+
+# Ko-fi pill: sits next to Download, one label so fallback fonts cannot collide.
+$kfText = 'SUPPORT ON KO-FI'
+$kfTextW = Measure-Text $kfText 12.5 0.8
+$kfPadL = 18; $kfIcon = 16; $kfGap = 10; $kfPadR = 18
+$kfTextX = $kfPadL + $kfIcon + $kfGap
+$kfW = [math]::Ceiling($kfTextX + $kfTextW + $kfPadR)
+$kf = @"
+<svg xmlns="http://www.w3.org/2000/svg" width="$kfW" height="40" viewBox="0 0 $kfW 40" role="img" aria-label="Support on Ko-fi">
+  <defs>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0.5" y="0.5" width="$($kfW - 1)" height="39" rx="19.5" fill="#FF5E5B" stroke="#D9443F"/>
+  <rect x="1" y="1" width="$($kfW - 2)" height="19" rx="19" fill="url(#sheen)"/>
+  <g transform="translate($kfPadL 12) scale(0.67)" fill="#0B0F14"><path d="M11.351 2.715c-2.7 0-4.986.025-6.83.26C2.078 3.285 0 5.154 0 8.61c0 3.506.182 6.13 1.585 8.493 1.584 2.701 4.233 4.182 7.662 4.182h.83c4.209 0 6.494-2.234 7.637-4a9.5 9.5 0 0 0 1.091-2.338C21.792 14.688 24 12.22 24 9.208v-.415c0-3.247-2.13-5.507-5.792-5.87-1.558-.156-2.65-.208-6.857-.208m0 1.947c4.208 0 5.09.052 6.571.182 2.624.311 4.13 1.584 4.13 4v.39c0 2.156-1.792 3.844-3.87 3.844h-.935l-.156.649c-.208 1.013-.597 1.818-1.039 2.546-.909 1.428-2.545 3.064-5.922 3.064h-.805c-2.571 0-4.831-.883-6.078-3.195-1.09-2-1.298-4.155-1.298-7.506 0-2.181.857-3.402 3.012-3.714 1.533-.233 3.559-.26 6.39-.26m6.547 2.287c-.416 0-.65.234-.65.546v2.935c0 .311.234.545.65.545 1.324 0 2.051-.754 2.051-2s-.727-2.026-2.052-2.026m-10.39.182c-1.818 0-3.013 1.48-3.013 3.142 0 1.533.858 2.857 1.949 3.897.727.701 1.87 1.429 2.649 1.896a1.47 1.47 0 0 0 1.507 0c.78-.467 1.922-1.195 2.623-1.896 1.117-1.039 1.974-2.364 1.974-3.897 0-1.662-1.247-3.142-3.039-3.142-1.065 0-1.792.545-2.338 1.298-.493-.753-1.246-1.298-2.312-1.298"/></g>
+  <text x="$kfTextX" y="20.5" dominant-baseline="central" $font font-size="12.5" font-weight="650" letter-spacing="0.8" fill="#0B0F14">$kfText</text>
+</svg>
+"@
+[System.IO.File]::WriteAllText((Join-Path $outDir 'kofi-button.svg'), $kf, $utf8NoBom)
+"wrote kofi-button.svg (${kfW}x40)"
