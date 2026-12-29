@@ -1,5 +1,6 @@
 ### Navigation
 
+- [TikTok Live Recorder](https://studio.ianlab.net.eu.org/tiktok-live-recorder/)
 - [Home](Home.md)
 - [Installation](Installation.md)
 - [Quick start](Quick-Start.md)

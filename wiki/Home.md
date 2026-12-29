@@ -3,6 +3,8 @@
 **TikTok Live Recorder Studio** is a Windows desktop app for recording TikTok lives. It runs locally, needs no account, and binds its helper server to `127.0.0.1` only.
 
 - Repo: <https://github.com/fervids/Live-Recorder-Studio>
+- Website: <https://studio.ianlab.net.eu.org/>
+- TikTok Live Recorder: <https://studio.ianlab.net.eu.org/tiktok-live-recorder/>
 - Latest release: <https://github.com/fervids/Live-Recorder-Studio/releases/latest>
 - License: MIT
 

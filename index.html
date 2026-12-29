@@ -3,25 +3,25 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TikTok Live Recorder Studio: preview and record TikTok LIVE on your PC</title>
-<meta name="description" content="Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.">
+<title>Free TikTok Live Recorder for Windows PC | Live Recorder Studio</title>
+<meta name="description" content="Free, open-source TikTok LIVE recorder for Windows. Preview up to 36 streams, auto-record multiple creators, and trim MP4s locally with no watermark or subscription.">
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://studio.ianlab.net.eu.org/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TikTok Live Recorder Studio">
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://studio.ianlab.net.eu.org/">
-<meta property="og:title" content="TikTok Live Recorder Studio: preview and record TikTok LIVE on your PC">
-<meta property="og:description" content="Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.">
+<meta property="og:title" content="Free TikTok Live Recorder for Windows | Live Recorder Studio">
+<meta property="og:description" content="Preview up to 36 TikTok LIVE streams, auto-record multiple creators, and trim MP4s locally. Free, open source, no watermark, no subscription.">
 <meta property="og:image" content="https://studio.ianlab.net.eu.org/assets/screenshots/01-studio.png">
-<meta property="og:image:alt" content="TikTok Live Recorder Studio desktop app showing the live preview player, Sessions and Watchlist panels, and Start recording control">
+<meta property="og:image:alt" content="TikTok Live Recorder Studio desktop app showing the live preview player, Sessions and Tracked panels, and Start recording control">
 <meta property="og:image:width" content="1784">
 <meta property="og:image:height" content="961">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="TikTok Live Recorder Studio: preview and record TikTok LIVE on your PC">
-<meta name="twitter:description" content="Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.">
+<meta name="twitter:title" content="Free TikTok Live Recorder for Windows | Live Recorder Studio">
+<meta name="twitter:description" content="Preview up to 36 TikTok LIVE streams, auto-record multiple creators, and trim MP4s locally. Free, open source, no watermark, no subscription.">
 <meta name="twitter:image" content="https://studio.ianlab.net.eu.org/assets/screenshots/01-studio.png">
-<meta name="twitter:image:alt" content="TikTok Live Recorder Studio desktop app showing the live preview player, Sessions and Watchlist panels, and Start recording control">
+<meta name="twitter:image:alt" content="TikTok Live Recorder Studio desktop app showing the live preview player, Sessions and Tracked panels, and Start recording control">
 <meta name="theme-color" content="#1B2129">
 <meta name="google-site-verification" content="lROBKn6CA1KrFoximXHDUXkyG8Otj577GEGQiMPX48g" />
 <link rel="icon" type="image/svg+xml" href="assets/live-recorder-studio-logo.svg">
@@ -32,10 +32,12 @@
   "@id": "https://studio.ianlab.net.eu.org/#software",
   "name": "TikTok Live Recorder Studio",
   "url": "https://studio.ianlab.net.eu.org/",
-  "description": "Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.",
+  "description": "Free, open-source TikTok LIVE recorder for Windows 10/11. Preview up to 36 streams, auto-record multiple creators, and trim MP4s locally with no watermark or subscription.",
   "applicationCategory": "UtilitiesApplication",
   "operatingSystem": "Windows 10, Windows 11",
+  "softwareRequirements": "Windows 10 or 11, WebView2 Runtime",
   "softwareVersion": "9.1.0",
+  "isAccessibleForFree": true,
   "license": "https://opensource.org/licenses/MIT",
   "downloadUrl": "https://github.com/fervids/Live-Recorder-Studio/releases/latest",
   "offers": {
@@ -48,9 +50,10 @@
   },
   "screenshot": "https://studio.ianlab.net.eu.org/assets/screenshots/01-studio.png",
   "featureList": [
+    "Free and open source with no subscription or watermark",
     "Track TikTok creators by @username or profile URL",
-    "Preview live streams before recording",
-    "Auto-record tracked creators when they go live",
+    "Preview up to 36 live streams in Multiview",
+    "Auto-record every tracked creator when they go live",
     "Record multiple concurrent streams into per-creator folders",
     "Save MP4 recordings and thumbnails on your PC",
     "Built-in player and trim editor with precise and fast export",
@@ -76,7 +79,7 @@
       "@id": "https://studio.ianlab.net.eu.org/#website",
       "url": "https://studio.ianlab.net.eu.org/",
       "name": "TikTok Live Recorder Studio",
-      "description": "Free, MIT-licensed Windows 10/11 app to preview and record TikTok LIVE streams as MP4s on your PC. Auto-record multiple creators and trim clips locally.",
+      "description": "Free, open-source TikTok LIVE recorder for Windows 10/11. Preview up to 36 streams, auto-record multiple creators, and trim MP4s locally with no watermark or subscription.",
       "inLanguage": "en",
       "publisher": { "@id": "https://studio.ianlab.net.eu.org/#organization" },
       "sameAs": ["https://github.com/fervids/Live-Recorder-Studio"]
@@ -102,7 +105,15 @@
       "name": "Is it free? Do I need an account?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes, it is free and MIT-licensed, and the app itself needs no account. For reliable live detection you do set up a TikTok cookie profile once, using the built-in helper. The profile is a login session stored on your PC, and the app never displays it."
+        "text": "Yes. Live Recorder Studio is free and MIT-licensed, with no subscription, watermark or monthly recording credits. The app itself needs no account. For reliable live detection you set up a TikTok cookie profile once using the built-in helper. The profile is a login session stored on your PC, and the app never displays it."
+      }
+    },
+    {
+      "@type": "Question",
+      "name": "Does it delete old recordings automatically?",
+      "acceptedAnswer": {
+        "@type": "Answer",
+        "text": "No. The Auto-delete recordings after setting is off by default (0 means never delete). If you turn it on and set a number of days, such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything."
       }
     },
     {
@@ -432,8 +443,26 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
 .foot-legal{margin-top:52px;padding-top:24px;border-top:1px solid var(--line-dark);display:grid;gap:9px;color:var(--steel-on-dark);font-size:.9rem;max-width:96ch}
 .foot-legal strong{color:var(--paper)}
 
+/* Free vs paid */
+.value-sec{padding:76px 0 84px}
+.value-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:36px}
+.value-card{display:flex;flex-direction:column;background:#fff;border:1px solid var(--line-light);border-radius:var(--radius);padding:26px 26px 24px;color:var(--slate)}
+.value-card.is-free{border:2px solid var(--green-text-light);box-shadow:0 12px 32px rgba(27,33,41,.12)}
+.value-card h3{font-size:1.25rem;font-weight:800}
+.value-price{font-family:Archivo,sans-serif;font-weight:900;font-size:2.2rem;line-height:1.1;margin:12px 0 16px;color:var(--green-text-light)}
+.value-card.is-paid .value-price{color:var(--red-text-light)}
+.value-price span{font-family:"Source Sans 3",sans-serif;font-size:.92rem;font-weight:600;color:#51606F}
+.value-card ul{list-style:none;margin:0 0 20px;padding:0;display:grid;gap:8px;color:#3C4A5A;font-size:.98rem}
+.value-card li{display:flex;gap:9px;align-items:baseline}
+.value-card li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green-text-light);flex:none;transform:translateY(-1px)}
+.value-card.is-paid li::before{background:var(--steel-on-light)}
+.value-note{font-size:.85rem;color:#51606F;margin:0 0 18px}
+.value-card .btn{align-self:flex-start;margin-top:auto}
+.value-link{display:inline-block;margin-top:18px;font-weight:700;color:var(--ink,var(--slate));text-decoration-color:rgba(27,33,41,.35);text-underline-offset:3px}
+
 @media (max-width:1080px){
   .hero-grid{grid-template-columns:1fr;gap:36px}
+  .value-grid{grid-template-columns:1fr}
   .hero-copy{padding-top:6px}
   .hero h1{max-width:16ch}
   .wall{max-width:640px}
@@ -494,12 +523,13 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
       <span>Live Recorder <span class="brand-tail">Studio</span></span>
     </a>
     <nav class="main-nav" aria-label="Page sections">
+      <a href="/tiktok-live-recorder/">TikTok Live Recorder</a>
       <a href="#how">How it works</a>
       <a href="#multiview">Multiview</a>
       <a href="#trim">Trim</a>
-      <a href="#privacy">Privacy</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
+      <a href="/pricing/">Pricing</a>
     </nav>
     <span class="head-dl"><a class="btn btn-primary btn-small" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a></span>
   </div>
@@ -510,8 +540,8 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
 <section class="hero" id="top" aria-labelledby="hero-heading">
   <div class="wrap hero-grid">
     <div class="hero-copy">
-      <h1 id="hero-heading">Never miss a live you meant to save</h1>
-      <p class="lede">TikTok Live Recorder Studio watches the creators you add, previews them when they go live, and saves recordings as MP4s on your own PC.</p>
+      <h1 id="hero-heading">Free TikTok LIVE recorder for Windows</h1>
+      <p class="lede">Never miss a live you meant to save. Preview up to 36 streams, auto-record multiple creators, and keep finished MP4s on your own PC — no subscription, no watermark, no cloud required.</p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">
           <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -520,8 +550,8 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
         <a class="btn btn-quiet" href="https://github.com/fervids/Live-Recorder-Studio">View source on GitHub</a>
       </div>
       <ul class="hero-facts">
-        <li>Free and MIT-licensed, for Windows 10 and 11</li>
-        <li>Recordings stay on this PC. The app never uploads them</li>
+        <li>Free and MIT-licensed for Windows 10 and 11 — no subscription or monthly credits</li>
+        <li>Recordings stay on this PC. The app never uploads them, and there is no watermark</li>
         <li>Needs the internet to check and capture lives, and a cookie profile for reliable detection</li>
       </ul>
     </div>
@@ -792,6 +822,45 @@ input[type=range]{width:100%;accent-color:var(--paper);height:28px;margin:0;curs
   </div>
 </section>
 
+<!-- Free vs paid -->
+<section class="light-sec value-sec" id="free" aria-labelledby="value-heading">
+  <div class="wrap">
+    <div class="sec-head">
+      <p class="sec-label">Free vs paid cloud recorders</p>
+      <h2 id="value-heading">Your recordings, your PC, $0 a month</h2>
+      <p>Some cloud TikTok recorders charge $4.99–$29.99 every month, cap how many LIVEs you can save, and delete files after 7 or 30 days. Studio is free, open source, and saves every MP4 on your own drive.</p>
+    </div>
+    <div class="value-grid">
+      <div class="value-card is-free">
+        <h3>Live Recorder Studio</h3>
+        <p class="value-price">$0 <span>forever</span></p>
+        <ul>
+          <li>Unlimited local MP4 recordings, no monthly credits</li>
+          <li>Up to 36-tile Multiview preview; 9 concurrent recordings by default</li>
+          <li>Auto-record every creator you track</li>
+          <li>Built-in player, trim editor, optimize and repair</li>
+          <li>Files stay on your PC — no expiry and no watermark</li>
+        </ul>
+        <a class="btn btn-dark" href="/pricing/">See the full pricing comparison</a>
+      </div>
+      <div class="value-card is-paid">
+        <h3>Typical paid cloud recorder</h3>
+        <p class="value-price">$4.99–$29.99 <span>per month</span></p>
+        <ul>
+          <li>Monthly LIVE credits: 10, 30 or 100 on paid plans</li>
+          <li>3-hour or 6-hour caps per recording; 1–6 concurrent streams</li>
+          <li>Auto-record 1, 10 or 50 creators depending on plan</li>
+          <li>Cloud storage kept 7 or 30 days, then deleted</li>
+          <li>Works in a browser on any device with no install</li>
+        </ul>
+        <p class="value-note">Based on TokLiveRecorder's public pricing and plan details checked December 29, 2026. Prices and terms can change.</p>
+        <a class="btn btn-quiet" href="/pricing/" style="color:var(--slate);border-color:var(--line-light)">Compare the plans</a>
+      </div>
+    </div>
+    <p class="value-link"><a href="/tiktok-live-recorder/">TikTok Live Recorder</a> · <a href="/how-to-record-tiktok-live/">How to record TikTok LIVE on PC</a> · <a href="/auto-record-tiktok-live/">Auto-record TikTok LIVE</a> · <a href="/free-tiktok-live-recorder/">Free TikTok recorder for Windows</a></p>
+  </div>
+</section>
+
 <!-- Install -->
 <section class="light-sec install-sec" id="install" aria-labelledby="install-heading">
   <div class="wrap">
@@ -878,7 +947,11 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
       </details>
       <details>
         <summary>Is it free? Do I need an account?</summary>
-        <div class="a"><p>Yes, it is free and MIT-licensed, and the app itself needs no account. For reliable live detection you do set up a TikTok cookie profile once, using the built-in helper. The profile is a login session stored on your PC, and the app never displays it.</p></div>
+        <div class="a"><p>Yes. Live Recorder Studio is free and MIT-licensed, with no subscription, watermark or monthly recording credits. The app itself needs no account. For reliable live detection you set up a TikTok cookie profile once using the built-in helper. The profile is a login session stored on your PC, and the app never displays it.</p></div>
+      </details>
+      <details>
+        <summary>Does it delete old recordings automatically?</summary>
+        <div class="a"><p>No. The <strong>Auto-delete recordings after</strong> setting is off by default (0 means never delete). If you turn it on and set a number of days, such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything.</p></div>
       </details>
       <details>
         <summary>Why does SmartScreen say “Unknown publisher”?</summary>
@@ -927,10 +1000,13 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
       <nav class="foot-col" aria-label="Guides">
         <h3>Guides</h3>
         <ul>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">Wiki home</a></li>
+          <li><a href="/tiktok-live-recorder/">TikTok Live Recorder</a></li>
+          <li><a href="/how-to-record-tiktok-live/">How to record TikTok LIVE</a></li>
+          <li><a href="/auto-record-tiktok-live/">Auto-record TikTok LIVE</a></li>
+          <li><a href="/free-tiktok-live-recorder/">Free TikTok recorder</a></li>
+          <li><a href="/pricing/">Pricing comparison</a></li>
           <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Installation">Installation guide</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Cookies">Cookies setup guide</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">Privacy and telemetry</a></li>
+          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">All wiki pages</a></li>
         </ul>
       </nav>
       <nav class="foot-col" aria-label="On this page">
@@ -939,6 +1015,7 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
           <li><a href="#how">How it works</a></li>
           <li><a href="#multiview">Multiview</a></li>
           <li><a href="#trim">Trim</a></li>
+          <li><a href="#free">Free vs paid</a></li>
           <li><a href="#install">Install</a></li>
         </ul>
       </nav>
