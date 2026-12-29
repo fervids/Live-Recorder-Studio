@@ -25,6 +25,7 @@ const (
 	ReleasesURL              = "https://github.com/" + Repo + "/releases"
 	checkCooldownS           = 60
 	DefaultAutoCheckInterval = 15 * time.Minute
+	DefaultAutoApplyDelay    = 10 * time.Second
 )
 
 var versionRe = regexp.MustCompile(`^v?(\d+)\.(\d+)\.(\d+)$`)
@@ -114,11 +115,11 @@ type Manager struct {
 	notes         string
 	notesVersion  string
 
-	autoMu           sync.Mutex
-	autoCheckEnabled bool
+	autoMu            sync.Mutex
+	autoCheckEnabled  bool
 	autoCheckInterval time.Duration
-	autoStop         chan struct{}
-	autoRunning      bool
+	autoStop          chan struct{}
+	autoRunning       bool
 
 	// Hooks (set by the app; nil-safe).
 	OnBroadcast        func(kind string, payload map[string]any)
@@ -126,6 +127,11 @@ type Manager struct {
 	OnSaveUpdateField  func(key, value string)
 	OnActiveRecordings func() []string
 	OnInstalled        func() // app relaunches after a successful install
+	// OnWindowHidden reports whether the main window exists and is hidden.
+	// OnSilentRelaunch quits and relaunches into the staged update without
+	// showing anything. Both are nil in headless builds, disabling auto-apply.
+	OnWindowHidden   func() bool
+	OnSilentRelaunch func(version string)
 
 	// Signed updater hooks (wired to mygo.Updater by main; nil in
 	// development builds and tests, where Enabled reports false).
@@ -135,6 +141,13 @@ type Manager struct {
 
 	// ReleaseNotes loads notes bundled with this build for a given version.
 	ReleaseNotes func(version string) string
+
+	// Silent auto-apply state (hidden + idle after a fresh stage this session).
+	applyMu         sync.Mutex
+	autoApplyVer    string
+	autoApplyActive bool
+	autoApplySeq    int
+	autoApplyDelay  time.Duration // 0 uses DefaultAutoApplyDelay; tests override
 
 	// apiURL is overridable in tests.
 	apiURL string
@@ -524,7 +537,6 @@ func withBase(base, extra map[string]any) map[string]any {
 	return out
 }
 
-
 // fetchLatestForChannel selects the appropriate release for the configured
 // channel. Stable uses GitHub's "latest" endpoint (non-prereleases only);
 // beta scans the recent releases list and picks the highest SemVer, including
@@ -695,6 +707,158 @@ func (m *Manager) maybeAutoStage() {
 	go func() { _ = m.Stage(context.Background()) }()
 }
 
+// autoApplySupported reports whether silent auto-apply has its desktop hooks
+// and automatic checks enabled. Visibility and recordings are checked separately.
+func (m *Manager) autoApplySupported() bool {
+	return m.AutoCheckEnabled() && m.OnWindowHidden != nil && m.OnSilentRelaunch != nil
+}
+
+// autoApplyContextOK reports whether silent auto-apply is allowed by settings,
+// desktop hooks and window visibility. Active recordings are checked separately.
+func (m *Manager) autoApplyContextOK() bool {
+	return m.autoApplySupported() && m.OnWindowHidden()
+}
+
+// AutoApplyAllowed reports whether a silent auto-relaunch may proceed right
+// now: an update was freshly staged in this session, automatic checks are on,
+// the main window is hidden, and no recording is active.
+func (m *Manager) AutoApplyAllowed() bool {
+	m.applyMu.Lock()
+	armed := m.autoApplyVer != ""
+	m.applyMu.Unlock()
+	return armed && m.autoApplyContextOK() && len(m.activeRecordings()) == 0
+}
+
+// startAutoApply arms a silent relaunch after a fresh in-process stage. A
+// visible window only delays it until it is hidden and idle.
+func (m *Manager) startAutoApply(version string) {
+	if version == "" {
+		return
+	}
+	if !m.autoApplySupported() {
+		m.cancelAutoApply()
+		return
+	}
+	m.applyMu.Lock()
+	if m.autoApplyVer == version {
+		m.applyMu.Unlock()
+		return
+	}
+	m.autoApplyVer = version
+	m.autoApplyActive = true
+	m.autoApplySeq++
+	seq := m.autoApplySeq
+	delay := m.autoApplyDelay
+	if delay <= 0 {
+		delay = DefaultAutoApplyDelay
+	}
+	m.applyMu.Unlock()
+	go m.autoApplyLoop(version, seq, delay)
+}
+
+// RetryAutoApply re-arms the scheduler after an auto relaunch was cancelled
+// because a recording had just started or the window was reopened.
+func (m *Manager) RetryAutoApply() {
+	if !m.autoApplySupported() {
+		m.cancelAutoApply()
+		return
+	}
+	m.applyMu.Lock()
+	if m.autoApplyVer == "" || m.autoApplyActive {
+		m.applyMu.Unlock()
+		return
+	}
+	m.autoApplyActive = true
+	m.autoApplySeq++
+	seq := m.autoApplySeq
+	version := m.autoApplyVer
+	delay := m.autoApplyDelay
+	if delay <= 0 {
+		delay = DefaultAutoApplyDelay
+	}
+	m.applyMu.Unlock()
+	go m.autoApplyLoop(version, seq, delay)
+}
+
+// CancelAutoApply stops an armed or pending silent auto-apply.
+func (m *Manager) CancelAutoApply() {
+	m.cancelAutoApply()
+}
+
+func (m *Manager) autoApplyCurrent(version string, seq int) bool {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	return m.autoApplyVer == version && m.autoApplyActive && m.autoApplySeq == seq
+}
+
+func (m *Manager) claimAutoApply(version string, seq int) bool {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	if m.autoApplyVer != version || !m.autoApplyActive || m.autoApplySeq != seq {
+		return false
+	}
+	m.autoApplyActive = false
+	return true
+}
+
+func (m *Manager) clearAutoApply(version string, seq int) {
+	m.applyMu.Lock()
+	if m.autoApplyVer == version && m.autoApplySeq == seq {
+		m.autoApplyVer = ""
+		m.autoApplyActive = false
+		m.autoApplySeq++
+	}
+	m.applyMu.Unlock()
+}
+
+func (m *Manager) cancelAutoApply() {
+	m.applyMu.Lock()
+	m.autoApplyVer = ""
+	m.autoApplyActive = false
+	m.autoApplySeq++
+	m.applyMu.Unlock()
+}
+
+// autoApplyLoop waits until the window has been hidden with no active
+// recordings continuously for the idle delay, then relaunches. Visibility or
+// a recording resets the idle window but keeps the update armed; disabling
+// automatic checks or removing the desktop hooks cancels it permanently.
+func (m *Manager) autoApplyLoop(version string, seq int, delay time.Duration) {
+	poll := delay / 4
+	if poll <= 0 {
+		poll = time.Millisecond
+	}
+	if poll > time.Second {
+		poll = time.Second
+	}
+	idleSince := time.Now()
+	timer := time.NewTimer(poll)
+	defer timer.Stop()
+	for {
+		<-timer.C
+		if !m.autoApplyCurrent(version, seq) {
+			return
+		}
+		if !m.autoApplySupported() {
+			m.clearAutoApply(version, seq)
+			return
+		}
+		if !m.OnWindowHidden() || len(m.activeRecordings()) > 0 {
+			idleSince = time.Time{}
+		} else if idleSince.IsZero() {
+			idleSince = time.Now()
+		}
+		if !idleSince.IsZero() && time.Since(idleSince) >= delay {
+			if !m.claimAutoApply(version, seq) {
+				return
+			}
+			m.OnSilentRelaunch(version)
+			return
+		}
+		timer.Reset(poll)
+	}
+}
+
 // Install applies the signed update staged by the last signed check.
 // It returns ErrInstallUnavailable when this build has no signed updater.
 // The caller decides when to relaunch (NotifyInstalled) so the UI can first
@@ -711,6 +875,9 @@ func (m *Manager) Stage(ctx context.Context) error {
 }
 
 func (m *Manager) install(ctx context.Context, userInitiated bool) error {
+	if userInitiated {
+		m.cancelAutoApply()
+	}
 	m.mu.Lock()
 	if m.installing {
 		m.mu.Unlock()
@@ -764,11 +931,15 @@ func (m *Manager) install(ctx context.Context, userInitiated bool) error {
 		"staged_version": latest, "error": "",
 	})
 	m.broadcast("update_ready", map[string]any{"update": m.Status()})
+	if !userInitiated {
+		m.startAutoApply(latest)
+	}
 	return nil
 }
 
 // NotifyInstalled runs the app's post-install hook (relaunch).
 func (m *Manager) NotifyInstalled() {
+	m.cancelAutoApply()
 	if m.OnInstalled != nil {
 		m.OnInstalled()
 	}

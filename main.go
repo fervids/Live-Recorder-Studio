@@ -114,8 +114,28 @@ func appRoot() string {
 	return paths.ExeDir()
 }
 
+// takeSilentRelaunchMarker reads and clears the markers set before a post-update
+// relaunch; a silent one starts tray-only and skips What's New.
+func takeSilentRelaunchMarker() (silent, relaunch bool) {
+	silent = os.Getenv("TLR_AUTO_UPDATE") == "1"
+	relaunch = os.Getenv("TLR_RELAUNCH") == "1"
+	_ = os.Unsetenv("TLR_AUTO_UPDATE")
+	_ = os.Unsetenv("TLR_RELAUNCH")
+	return silent, relaunch
+}
+
+// silentRelaunchStale reports whether a silently relaunched process came back
+// without a new version, so the update did not apply and it must not try to
+// auto-relaunch again.
+func silentRelaunchStale(silent bool, seenVersion, current string) bool {
+	return silent && (seenVersion == "" || seenVersion == current)
+}
+
 func main() {
 	log.SetFlags(log.LstdFlags)
+
+	headless := os.Getenv("TLR_HEADLESS") == "1"
+	silentRelaunch, relaunchRequested := takeSilentRelaunchMarker()
 
 	dataDir := paths.EnsureAppDataDir()
 	// Single instance per data dir: a second launch signals the running
@@ -128,8 +148,7 @@ func main() {
 		releaseLock, acquired = nil, false
 	}
 	if releaseLock == nil && !acquired && lockErr == nil {
-		if os.Getenv("TLR_RELAUNCH") == "1" {
-			_ = os.Unsetenv("TLR_RELAUNCH")
+		if relaunchRequested {
 			deadline := time.Now().Add(10 * time.Second)
 			for time.Now().Before(deadline) && !acquired {
 				time.Sleep(250 * time.Millisecond)
@@ -153,13 +172,15 @@ func main() {
 	appState := state.New(st, dataDir, paths.CookiesPath())
 	// Test builds never contribute telemetry to the production collector.
 	appState.SetTelemetryDisabledByBuild(testBuild())
+	seenVersion := appState.SettingString("update_last_seen_version")
+	staleSilentRelaunch := silentRelaunchStale(silentRelaunch, seenVersion, state.Version)
 	webFS, err := fs.Sub(webEmbed, "web")
 	if err != nil {
 		log.Fatalf("web assets: %v", err)
 	}
 	srv := server.New(appState, webFS, testBuild(), appRoot())
 	var showWindowFn func()
-	if os.Getenv("TLR_HEADLESS") != "1" {
+	if !headless {
 		srv.OnShowWindow = func() {
 			if showWindowFn != nil {
 				showWindowFn()
@@ -174,6 +195,43 @@ func main() {
 	upd.OnSaveUpdateField = appState.SetUpdateMeta
 	upd.OnActiveRecordings = srv.ActiveRecordingNames
 	upd.ReleaseNotes = loadReleaseNotes
+	var mainWin *mygo.Window
+	var windowMu sync.RWMutex
+	var relaunchMu sync.Mutex
+	autoRelaunchPending := false // guarded by relaunchMu
+	userQuitting := false        // guarded by relaunchMu
+	clearAutoMarkersLocked := func() {
+		_ = os.Unsetenv("TLR_AUTO_UPDATE")
+		_ = os.Unsetenv("TLR_RELAUNCH")
+	}
+	clearAutoMarkers := func() {
+		relaunchMu.Lock()
+		clearAutoMarkersLocked()
+		relaunchMu.Unlock()
+	}
+	if !headless && !staleSilentRelaunch {
+		upd.OnWindowHidden = func() bool {
+			windowMu.RLock()
+			w := mainWin
+			windowMu.RUnlock()
+			return w != nil && !w.IsVisible()
+		}
+		upd.OnSilentRelaunch = func(string) {
+			// Decide on the UI thread so a tray Quit click and this relaunch
+			// can't interleave.
+			mygo.RunOnMain(func() {
+				relaunchMu.Lock()
+				defer relaunchMu.Unlock()
+				if userQuitting {
+					return
+				}
+				_ = os.Setenv("TLR_AUTO_UPDATE", "1")
+				_ = os.Setenv("TLR_RELAUNCH", "1")
+				autoRelaunchPending = true
+				mygo.App.Relaunch()
+			})
+		}
+	}
 	srv.ReleaseNotes = loadReleaseNotes
 	srv.OnSettingsSaved = func(settings map[string]any) {
 		upd.SetAutoCheckEnabled(settings["update_check_enabled"] != false)
@@ -214,12 +272,16 @@ func main() {
 		pendingMu.Unlock()
 		return nil
 	}
-	headless := os.Getenv("TLR_HEADLESS") == "1"
 	upd.OnInstalled = func() {
 		if !headless {
+			// A manual install/restart is never vetoed by the auto-apply guard.
+			relaunchMu.Lock()
+			autoRelaunchPending = false
+			_ = os.Unsetenv("TLR_AUTO_UPDATE")
 			// The relaunched instance may start before this process has
 			// released the single-instance lock; the marker tells it to wait.
 			_ = os.Setenv("TLR_RELAUNCH", "1")
+			relaunchMu.Unlock()
 			mygo.App.Relaunch()
 		}
 	}
@@ -287,8 +349,11 @@ func main() {
 	log.Printf("TikTok Live Recorder UI running at %s", url)
 	appState.Start()
 	// Show release notes once after a version change (an update was applied).
-	seenVersion := appState.SettingString("update_last_seen_version")
-	if seenVersion == "" {
+	if silentRelaunch {
+		// The update applied itself in the background; don't ambush the user
+		// later with the popup. Notes stay under Settings -> What's new.
+		appState.SetUpdateMeta("update_last_seen_version", state.Version)
+	} else if seenVersion == "" {
 		appState.SetUpdateMeta("update_last_seen_version", state.Version)
 	} else if seenVersion != state.Version {
 		appState.SetUpdateMeta("update_last_seen_version", state.Version)
@@ -298,12 +363,16 @@ func main() {
 			"notes":            upd.NotesFor(state.Version),
 		})
 	}
-	if appState.SettingBool("update_check_enabled", true) {
-		upd.StartAutoCheck()
+	autoCheckEnabled := appState.SettingBool("update_check_enabled", true)
+	// Sync the saved setting before checks start so silent auto-apply honors it.
+	upd.SetAutoCheckEnabled(autoCheckEnabled)
+	if autoCheckEnabled {
+		// SetAutoCheckEnabled(true) already starts the ticker and, because
+		// NewManager defaults to on, skips the immediate check.
 		upd.StartCheck(state.Version, true)
 	}
 
-	if os.Getenv("TLR_HEADLESS") == "1" {
+	if headless {
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		<-ctx.Done()
@@ -327,7 +396,11 @@ func main() {
 			MinWidth:        900,
 			MinHeight:       600,
 			BackgroundColor: "#101827",
+			Hidden:          silentRelaunch,
 		})
+		windowMu.Lock()
+		mainWin = win
+		windowMu.Unlock()
 		showWindowFn = func() { win.Show(); win.Focus() }
 		quitting := false
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -343,11 +416,37 @@ func main() {
 		// does nothing, and the old version keeps running in the tray
 		// with the new binary sitting unlaunched on disk. A cancelled
 		// quit restores hide-on-close.
-		mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+			if e.SessionEnding {
+				relaunchMu.Lock()
+				autoRelaunchPending = false
+				relaunchMu.Unlock()
+				quitting = true
+				return
+			}
+			// An auto relaunch re-checks right before quitting: a recording
+			// that just started (or a window the user reopened) cancels the
+			// quit, and the updater retries once hidden and idle again.
+			relaunchMu.Lock()
+			pending := autoRelaunchPending
+			autoRelaunchPending = false
+			userQuit := userQuitting
+			relaunchMu.Unlock()
+			if pending && !userQuit && !quitting && !upd.AutoApplyAllowed() {
+				clearAutoMarkers()
+				e.PreventDefault()
+				go upd.RetryAutoApply()
+				return
+			}
 			quitting = true
 		})
 		mygo.App.OnQuitCanceled(func() {
 			quitting = false
+			relaunchMu.Lock()
+			autoRelaunchPending = false
+			userQuitting = false
+			clearAutoMarkersLocked()
+			relaunchMu.Unlock()
 		})
 		tray, err := mygo.NewTray(mygo.TrayOptions{
 			Icon:    trayIconPNG,
@@ -357,6 +456,12 @@ func main() {
 				mygo.Separator(),
 				{Label: "Quit", Click: func(item *mygo.MenuItem, w *mygo.Window) {
 					quitting = true
+					relaunchMu.Lock()
+					userQuitting = true
+					autoRelaunchPending = false
+					clearAutoMarkersLocked()
+					relaunchMu.Unlock()
+					upd.CancelAutoApply()
 					mygo.App.Quit()
 				}},
 			}),
@@ -365,6 +470,11 @@ func main() {
 			log.Println("tray:", err)
 		} else {
 			tray.OnClick(func() { win.Show(); win.Focus() })
+		}
+		if silentRelaunch {
+			// A tray-only start may never show a window, so confirm the update
+			// here instead of letting MyGo roll it back on the next start.
+			mygo.Updater.ConfirmStart()
 		}
 		mygo.App.OnQuit(func() {
 			appState.Shutdown()
