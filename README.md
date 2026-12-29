@@ -28,6 +28,10 @@
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/download.svg" width="249" height="40" alt="Download for Windows"></a>
 </p>
 
+<p align="center">
+  <a href="https://studio.ianlab.net.eu.org/#stats"><img src="https://telemetry.ianlab.net.eu.org/api/stats.svg" width="860" alt="Live recording totals from opted-in installs over the last 7 days"></a>
+</p>
+
 <p align="center"><img src="assets/screenshots/01-studio.png" alt="Studio dashboard" width="960"></p>
 
 I wanted to save streams without signing up for a service or sending my viewing habits to someone's server, so I wrote this. You add the creators you follow, it watches for them to go live, and you can preview the stream and record it to a normal MP4.

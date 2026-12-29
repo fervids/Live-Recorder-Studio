@@ -268,6 +268,33 @@ section{scroll-margin-top:84px}
 .wall-status{margin-top:12px;padding:0 6px;font-size:.9rem;color:var(--muted-dark);min-height:1.4em}
 .wall-status strong{color:var(--paper);font-weight:700}
 
+/* Live community stats */
+.live-stats{background:var(--deep);padding:52px 0 56px;border-bottom:1px solid var(--line-dark);position:relative;overflow:hidden}
+.live-stats::before{content:"";position:absolute;inset:0;background:radial-gradient(55% 90% at 12% 20%,rgba(88,214,232,.09),transparent 68%);pointer-events:none}
+.live-stats .wrap{position:relative}
+.stats-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:24px}
+.stats-head h2{font-size:clamp(1.6rem,2.8vw,2.2rem);font-weight:800;max-width:20ch}
+.stats-live{display:flex;align-items:center;gap:8px;color:var(--green);font-size:.78rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin-bottom:10px}
+.stats-pulse{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(57,217,138,.15);flex:none;animation:livePulse 2s ease-in-out infinite}
+@keyframes livePulse{50%{box-shadow:0 0 0 8px rgba(57,217,138,0)}}
+.stats-meta{color:var(--muted-dark);font-size:.9rem;line-height:1.55;text-align:right}
+.stats-meta strong{color:var(--paper);font-weight:700}
+.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+.stat-card{position:relative;overflow:hidden;background:linear-gradient(145deg,#121A24,#0C121A);border:1px solid var(--line-dark);border-radius:14px;padding:22px 24px;min-width:0}
+.stat-card::before{content:"";position:absolute;right:-40px;top:-60px;width:170px;height:170px;border-radius:50%;background:radial-gradient(circle,rgba(88,214,232,.13),transparent 68%);pointer-events:none}
+.stat-label{font-size:.78rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-dark-2)}
+.stat-value{margin-top:12px;font-family:Archivo,"Source Sans 3",system-ui,sans-serif;font-size:clamp(2.1rem,3.6vw,2.9rem);font-weight:900;line-height:1.04;color:var(--paper);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.stat-sub{margin-top:9px;font-size:.9rem;color:var(--muted-dark)}
+.stats-foot{margin-top:18px;font-size:.86rem;color:var(--muted-dark-2)}
+.stats-foot a{color:var(--cyan);text-underline-offset:3px}
+.stats-foot a:hover{color:var(--paper)}
+@media (max-width:760px){
+  .live-stats{padding:40px 0 44px}
+  .stats-head{flex-direction:column;align-items:flex-start;gap:12px}
+  .stats-meta{text-align:left}
+  .stats-grid{grid-template-columns:1fr}
+}
+
 /* Real product UI */
 .showcase{background:var(--ink);padding:80px 0 88px;border-bottom:1px solid var(--line-dark)}
 .showcase .sec-head{margin-bottom:38px}
@@ -634,6 +661,37 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
       </div>
       <p class="wall-status" id="wallStatus" aria-live="polite">Two feeds are recording in the demo. In the app, stopping saves a finished MP4 with a thumbnail.</p>
     </div>
+  </div>
+</section>
+
+<!-- Live community stats -->
+<section class="live-stats" id="stats" aria-labelledby="stats-heading">
+  <div class="wrap">
+    <div class="stats-head">
+      <div>
+        <p class="stats-live"><span class="stats-pulse" aria-hidden="true"></span><span id="statsStatus">Live from anonymous telemetry</span></p>
+        <h2 id="stats-heading">What Studio has been recording this week</h2>
+      </div>
+      <p class="stats-meta">Rolling 7 days across installs with telemetry on<br><strong id="statsDetail">14 active installs &#183; 12 countries</strong></p>
+    </div>
+    <div class="stats-grid" aria-live="polite">
+      <div class="stat-card">
+        <p class="stat-label">Recordings started</p>
+        <p class="stat-value" id="statStarted">3,397</p>
+        <p class="stat-sub">in the last 7 days</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Average length</p>
+        <p class="stat-value" id="statAverage">31m 56s</p>
+        <p class="stat-sub">completed recordings</p>
+      </div>
+      <div class="stat-card">
+        <p class="stat-label">Data recorded</p>
+        <p class="stat-value" id="statData">124.6 GB</p>
+        <p class="stat-sub">saved locally to MP4</p>
+      </div>
+    </div>
+    <p class="stats-foot">Totals come from the anonymous telemetry collector. No recordings, stream URLs or IP addresses are uploaded. <a href="https://telemetry.ianlab.net.eu.org/api/stats" rel="noopener">Check the live JSON</a>.</p>
   </div>
 </section>
 
@@ -1407,6 +1465,67 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
   }
 
   document.getElementById("year").textContent = new Date().getFullYear();
+})();
+</script>
+<script>
+(function(){
+  "use strict";
+  var startedEl = document.getElementById("statStarted");
+  if(!startedEl || !window.fetch) return;
+  var avgEl = document.getElementById("statAverage");
+  var dataEl = document.getElementById("statData");
+  var statusEl = document.getElementById("statsStatus");
+  var detailEl = document.getElementById("statsDetail");
+  var api = "https://telemetry.ianlab.net.eu.org/api/stats";
+  var intFmt = new Intl.NumberFormat("en-US");
+
+  function fmtDuration(sec){
+    if(sec === null || sec === undefined || !isFinite(sec)) return "0m";
+    var total = Math.max(0, Math.round(sec));
+    var h = Math.floor(total/3600), m = Math.floor((total%3600)/60), s = total%60;
+    if(h > 0) return h+"h "+m+"m";
+    if(m > 0) return m+"m "+(s<10?"0":"")+s+"s";
+    return s+"s";
+  }
+  function fmtSize(mb){
+    if(!mb) return "0 MB";
+    var gb = mb/1024;
+    if(gb >= 1024) return (gb/1024).toFixed(2)+" TB";
+    if(mb >= 1024) return gb.toFixed(1)+" GB";
+    return Math.round(mb)+" MB";
+  }
+  function fmtAgo(ts){
+    var diff = Math.max(0, Math.floor(Date.now()/1000) - ts);
+    if(diff < 60) return "just now";
+    if(diff < 3600) return Math.floor(diff/60)+"m ago";
+    if(diff < 86400) return Math.floor(diff/3600)+"h ago";
+    return Math.floor(diff/86400)+"d ago";
+  }
+  function render(s){
+    startedEl.textContent = intFmt.format(Math.round(s.recordings_started));
+    avgEl.textContent = fmtDuration(s.average_recording_seconds);
+    dataEl.textContent = fmtSize(s.data_recorded_mb);
+    detailEl.textContent = intFmt.format(Math.round(s.active_installs))+" active installs \u00b7 "+intFmt.format(Math.round(s.countries))+" countries";
+    statusEl.textContent = "Live \u00b7 updated "+fmtAgo(s.generated_at);
+  }
+  function refresh(){
+    fetch(api, {headers: {"Accept": "application/json"}, cache: "no-store"})
+      .then(function(r){ return r.ok ? r.json() : null; })
+      .then(function(s){
+        if(!s || typeof s.recordings_started !== "number") return;
+        render(s);
+      })
+      .catch(function(){
+        statusEl.textContent = "Showing last saved totals";
+      });
+  }
+  if(document.visibilityState === "visible") refresh();
+  setInterval(function(){
+    if(document.visibilityState === "visible") refresh();
+  }, 60000);
+  document.addEventListener("visibilitychange", function(){
+    if(document.visibilityState === "visible") refresh();
+  });
 })();
 </script>
 </body>

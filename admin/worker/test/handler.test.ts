@@ -79,6 +79,63 @@ describe("telemetry ingestion", () => {
     expect(overview.avg_session_seconds_7d).toBe(2700);
   });
 
+  it("serves public aggregate stats JSON and SVG without auth", async () => {
+    const { env, deps } = setup();
+    await handleRequest(
+      post(
+        "/api/telemetry",
+        {
+          events: [
+            event({ type: "app_started", ts: iso(NOW - 2000) }),
+            event({ type: "recording_started", ts: iso(NOW - 1900) }),
+            event({ type: "recording_completed", ts: iso(NOW - 1000), recording_seconds: 600, file_size_mb: 2048 }),
+          ],
+        },
+        { "CF-IPCountry": "DE" },
+      ),
+      env,
+      deps,
+    );
+    await handleRequest(
+      post("/api/telemetry", { events: [event({ install_id: INSTALL_B, ts: iso(NOW - 500) })] }, { "CF-IPCountry": "NL" }),
+      env,
+      deps,
+    );
+    // Outside the public 7-day window.
+    await handleRequest(
+      post("/api/telemetry", { events: [event({ type: "recording_started", ts: iso(NOW - 8 * 86400) })] }, { "CF-IPCountry": "DE" }),
+      env,
+      deps,
+    );
+
+    const res = await handleRequest(new Request("http://worker.test/api/stats"), env, deps);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    expect(res.headers.get("Cache-Control")).toContain("max-age=60");
+    const stats = await res.json();
+    expect(stats).toEqual({
+      generated_at: NOW,
+      window_days: 7,
+      recordings_started: 1,
+      recordings_completed: 1,
+      average_recording_seconds: 600,
+      data_recorded_mb: 2048,
+      active_installs: 2,
+      countries: 2,
+    });
+    expect(JSON.stringify(stats)).not.toContain(INSTALL_A);
+
+    const svgRes = await handleRequest(new Request("http://worker.test/api/stats.svg"), env, deps);
+    expect(svgRes.status).toBe(200);
+    expect(svgRes.headers.get("Content-Type")).toContain("image/svg+xml");
+    const svg = await svgRes.text();
+    expect(svg).toContain("RECORDINGS STARTED");
+    expect(svg).toContain("10m 00s");
+    expect(svg).toContain("2.0 GB");
+    expect(svg).toContain("2 COUNTRIES");
+    expect(svg).not.toContain(INSTALL_A);
+  });
+
   it("rejects forbidden fields but keeps valid events in a mixed batch", async () => {
     const { env, deps, store } = setup();
     const res = await handleRequest(

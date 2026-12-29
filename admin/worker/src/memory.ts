@@ -17,6 +17,7 @@ import type {
   InstallationRow,
   Insights,
   Overview,
+  PublicStats,
   ReplyItem,
   SeriesRow,
   Store,
@@ -298,6 +299,34 @@ export class MemoryStore implements Store {
       avg_session_seconds_7d: sessions7.length
         ? sessions7.reduce((sum, e) => sum + (e.duration_sec ?? 0), 0) / sessions7.length
         : null,
+    };
+  }
+
+  async publicStats(now: number): Promise<PublicStats> {
+    const since = now - 7 * DAY_S;
+    let started = 0, completed = 0, seconds = 0, mb = 0;
+    for (const e of this.events) {
+      if (e.occurred_at < since) continue;
+      if (e.type === "recording_started") started++;
+      else if (e.type === "recording_completed") {
+        completed++;
+        seconds += e.recording_seconds ?? 0;
+        mb += e.file_size_mb ?? 0;
+      }
+    }
+    const active = [...this.installs.values()].filter((i) => i.last_seen_at >= since);
+    const countries = new Set(
+      active.map((i) => i.ip_country).filter((code): code is string => typeof code === "string" && code.length === 2),
+    );
+    return {
+      generated_at: now,
+      window_days: 7,
+      recordings_started: started,
+      recordings_completed: completed,
+      average_recording_seconds: completed > 0 ? Math.round((seconds / completed) * 1000) / 1000 : null,
+      data_recorded_mb: Math.round(mb * 1000) / 1000,
+      active_installs: active.length,
+      countries: countries.size,
     };
   }
 

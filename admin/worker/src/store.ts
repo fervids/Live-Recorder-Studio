@@ -19,6 +19,7 @@ import type {
   InstallationRow,
   Insights,
   Overview,
+  PublicStats,
   ReplyItem,
   SeriesRow,
   Store,
@@ -722,6 +723,41 @@ export class D1Store implements Store {
       errors_24h: day.errors,
       error_rate_24h: day.events ? day.errors / day.events : null,
       avg_session_seconds_7d: typeof avgSession === "number" && Number.isFinite(avgSession) ? avgSession : null,
+    };
+  }
+
+  async publicStats(now: number): Promise<PublicStats> {
+    const since = now - 7 * DAY_S;
+    const events = await this.db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(event_type = 'recording_started'), 0) AS started,
+           COALESCE(SUM(event_type = 'recording_completed'), 0) AS completed,
+           COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN recording_seconds END), 0) AS seconds,
+           COALESCE(SUM(CASE WHEN event_type = 'recording_completed' THEN file_size_mb END), 0) AS mb
+         FROM events WHERE occurred_at >= ?`,
+      )
+      .bind(since)
+      .first<Record<string, unknown>>();
+    const installs = await this.db
+      .prepare(
+        `SELECT COUNT(*) AS active_installs,
+                COUNT(DISTINCT CASE WHEN ip_country IS NOT NULL THEN ip_country END) AS countries
+         FROM installations WHERE last_seen_at >= ?`,
+      )
+      .bind(since)
+      .first<Record<string, unknown>>();
+    const completed = num(events, "completed");
+    const seconds = num(events, "seconds");
+    return {
+      generated_at: now,
+      window_days: 7,
+      recordings_started: num(events, "started"),
+      recordings_completed: completed,
+      average_recording_seconds: completed > 0 ? Math.round((seconds / completed) * 1000) / 1000 : null,
+      data_recorded_mb: Math.round(num(events, "mb") * 1000) / 1000,
+      active_installs: num(installs, "active_installs"),
+      countries: num(installs, "countries"),
     };
   }
 

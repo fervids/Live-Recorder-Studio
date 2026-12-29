@@ -224,6 +224,17 @@ export interface HealthDiag {
   newest_event_at: number | null;
 }
 
+export interface PublicStats {
+  generated_at: number;
+  window_days: number;
+  recordings_started: number;
+  recordings_completed: number;
+  average_recording_seconds: number | null;
+  data_recorded_mb: number;
+  active_installs: number;
+  countries: number;
+}
+
 export interface IngestResult {
   accepted: number;
   duplicates: number;
@@ -242,6 +253,7 @@ export interface Store {
   forgetInstall(installId: string): Promise<boolean>;
   rateHit(key: string, windowStart: number, amount: number): Promise<number>;
   overview(now: number): Promise<Overview>;
+  publicStats(now: number): Promise<PublicStats>;
   versions(): Promise<VersionRow[]>;
   series(since: number, bucketSeconds: number): Promise<SeriesRow[]>;
   recordingStats(since: number): Promise<Overview["recordings_7d"]>;

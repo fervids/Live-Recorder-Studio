@@ -263,6 +263,17 @@ describe("D1Store over TursoDatabase (in-memory SQLite)", () => {
     expect(overview.recordings_24h).toMatchObject({ started: 1, completed: 1, failed: 0 });
     expect(overview.recordings_7d.seconds).toBe(100);
 
+    expect(await store.publicStats(NOW)).toEqual({
+      generated_at: NOW,
+      window_days: 7,
+      recordings_started: 1,
+      recordings_completed: 1,
+      average_recording_seconds: 100,
+      data_recorded_mb: 12.5,
+      active_installs: 1,
+      countries: 1,
+    });
+
     expect(await store.rateHit("ip:test", 1799996400, 1)).toBe(1);
     expect(await store.rateHit("ip:test", 1799996400, 2)).toBe(3);
 

@@ -31,8 +31,9 @@ import {
   retryAfterSeconds,
   windowStart,
 } from "./ratelimit";
+import { buildPublicStatsSvg } from "./publicstats";
 import { createStore } from "./turso";
-import type { Env, Store, ValidEvent } from "./types";
+import type { Env, PublicStats, Store, ValidEvent } from "./types";
 import { MAX_BATCH_EVENTS, MAX_BODY_BYTES, isUuid, validateEvent, validateFeedback, validateReplyBody } from "./validate";
 
 export const EVENT_RETENTION_S = 90 * 86400;
@@ -348,6 +349,24 @@ async function handleRequestInner(request: Request, env: Env, deps: HandlerDeps 
       if (!store) return errorResponse("database not configured", 503);
       const dbOk = await store.ping();
       return jsonResponse({ ok: dbOk, time: nowS }, dbOk ? 200 : 503, cors);
+    }
+
+    if (request.method === "GET" && (path === "/api/stats" || path === "/api/stats.svg")) {
+      if (!store) return errorResponse("database not configured", 503);
+      let stats = deps.cache?.get("public:stats") as PublicStats | null | undefined;
+      if (stats === null || stats === undefined) {
+        stats = await store.publicStats(nowS);
+        deps.cache?.set("public:stats", stats);
+      }
+      const publicHeaders = {
+        "Access-Control-Allow-Origin": "*",
+        "Cache-Control": "public, max-age=60, s-maxage=300",
+      };
+      if (path === "/api/stats") return jsonResponse(stats, 200, publicHeaders);
+      return new Response(buildPublicStatsSvg(stats), {
+        status: 200,
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8", ...publicHeaders },
+      });
     }
 
     if (request.method === "POST" && path === "/api/telemetry") {

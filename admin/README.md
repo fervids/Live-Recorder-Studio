@@ -268,6 +268,8 @@ Public:
 | GET | `/api/telemetry/replies?install_id=` | public, keyed only by the install UUID; 200 `{replies: [...]}` newest first (max 25); `{replies: []}` on test builds; 400 on bad UUID, 429 when rate limited |
 | POST | `/api/telemetry/forget` | `{install_id}` — erases that installation |
 | GET | `/api/health` | `{ok, time}` |
+| GET | `/api/stats` | public 7-day aggregate totals: recordings started/completed, average length, data recorded, active installs, countries (cached 60s, CORS `*`) |
+| GET | `/api/stats.svg` | live SVG stats card built from the same aggregates, used by the README |
 
 Admin (Bearer token or session cookie; mutations need `X-TLR-Admin: 1`):
 
