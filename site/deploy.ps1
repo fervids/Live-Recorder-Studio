@@ -20,7 +20,7 @@ Copy-Item "$PSScriptRoot\assets\pages.css" "$public\assets\pages.css" -Force
 Copy-Item "$PSScriptRoot\pages\*" "$public\" -Recurse -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.svg" "$public\assets\live-recorder-studio-logo.svg" -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.png" "$public\assets\live-recorder-studio-logo.png" -Force
-Copy-Item "$root\assets\screenshots\01-studio.png" "$public\assets\screenshots\01-studio.png" -Force
+Copy-Item "$root\assets\screenshots\*.png" "$public\assets\screenshots\" -Force
 
 if ($NoDeploy) {
     Write-Host "[i] Built site/public/ locally (deploy skipped)."

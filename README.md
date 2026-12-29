@@ -12,7 +12,8 @@
   <a href="https://studio.ianlab.net.eu.org/tiktok-live-recorder/">TikTok Live Recorder</a> ·
   <a href="https://studio.ianlab.net.eu.org/">Website</a> ·
   <a href="https://studio.ianlab.net.eu.org/pricing/">Free vs paid pricing</a> ·
-  <a href="https://studio.ianlab.net.eu.org/how-to-record-tiktok-live/">How to record</a>
+  <a href="https://studio.ianlab.net.eu.org/how-to-record-tiktok-live/">How to record</a> ·
+  <a href="https://studio.ianlab.net.eu.org/tiktok-live-recorder/#auto-record">Auto-record</a>
 </p>
 
 <p align="center">
@@ -31,7 +32,7 @@
 
 I wanted to save streams without signing up for a service or sending my viewing habits to someone's server, so I wrote this. You add the creators you follow, it watches for them to go live, and you can preview the stream and record it to a normal MP4.
 
-Live Recorder Studio is a free, open-source **TikTok Live Recorder** for Windows 10/11. It previews up to 36 streams in Multiview, auto-records every creator you track, and saves original-quality MP4s locally with no subscription, watermark or cloud uploads. Learn more on the [TikTok Live Recorder page](https://studio.ianlab.net.eu.org/tiktok-live-recorder/).
+Live Recorder Studio is a free, open-source **TikTok Live Recorder** for Windows 10/11. It previews up to 36 streams in Multiview, [auto-records](https://studio.ianlab.net.eu.org/tiktok-live-recorder/#auto-record) every creator you track, and saves original-quality MP4s locally with no subscription, watermark or cloud uploads. Learn more on the [TikTok Live Recorder page](https://studio.ianlab.net.eu.org/tiktok-live-recorder/).
 
 The app is built with [MyGo](https://github.com/egoist/mygo), and we are proud to ship on it. MyGo provides the window, the system tray, the installer packaging and the signed updater, so the whole app ships as one Go binary. Everything else, recording, preview, trimming, telemetry, is our own Go code.
 
