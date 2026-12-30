@@ -1,5 +1,9 @@
 # Changelog
 
+## 9.4.0
+
+- **Add name patterns and save clips per creator.** Clips were always written to the output root. Save them beside their source, or in the known creator's folder when the source is loose.
+
 ## 9.3.1
 
 - **Recording no longer fails with "only 0.0 GB free" when the disk has space.** If the recordings folder and the folder above it didn't exist yet, the free-space check read the disk as full and blocked every recording. It now measures the drive the folder will be created on.
