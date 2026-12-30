@@ -1676,11 +1676,7 @@ func expandUserAbs(value string) string {
 // deferred to the ffmpeg phase; Phase 1 reports the configured choice.
 func (s *State) HealthPublic() map[string]any {
 	folder := s.OutputFolder()
-	usageDir := folder
-	if st, err := os.Stat(folder); err != nil || !st.IsDir() {
-		usageDir = filepath.Dir(folder)
-	}
-	free, total := paths.DiskUsage(usageDir)
+	free, total := paths.DiskUsageForNewPath(folder)
 	choice := s.SettingString("encoder")
 	if choice == "" {
 		choice = "auto"

@@ -1233,10 +1233,7 @@ func settingOr(v, def string) string {
 }
 
 func diskFreeBytes(dir string) (uint64, error) {
-	if _, err := os.Stat(dir); err != nil {
-		dir = filepath.Dir(dir)
-	}
-	free, _ := paths.DiskUsage(dir)
+	free, _ := paths.DiskUsageForNewPath(dir)
 	return free, nil
 }
 
