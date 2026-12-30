@@ -1,5 +1,14 @@
 # Changelog
 
+## 9.4.4
+
+- **Interrupted recordings are finished for you.** If the app closed, crashed or lost power before a recording was converted to MP4, it now finishes the job the next time it starts. This includes recordings left behind by earlier versions.
+- **Optimize and Repair can no longer cut an unfinished recording short.** On a recording that was never converted, they could keep only the part before the first reconnect and replace the original. They now refuse these files.
+- **Recordings recover faster when a stream freezes.** The app gave each new connection too little time and could take several tries to pick the stream up again, so more of the live was missed.
+- **Fixes.** The minimum free space setting now also applies to TikTok's backup stream type. Recordings you stop yourself, or that stop at a time or disk space limit, now keep their title, creator and date.
+
+The first start after updating may take a while to convert unfinished recordings. The original capture is deleted only after its conversion succeeds. Your settings and accounts are not changed.
+
 ## 9.4.3
 
 - **Creators show up when they go live, even without auto-record.** The app could keep checking a creator's previous LIVE and show them as offline until you checked by hand. They now appear on their own, usually within 30 minutes. Creators with auto-record on were not affected.
