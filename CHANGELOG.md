@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.4.3
+
+- **Recheck offline creators whose room ID is old.** The rate-limit saver asked only about the cached room, but a new LIVE gets a new room ID, so creators without auto-record could stay offline until a manual check. Do a full check once the last lookup is 15 minutes old.
+- **Detect expired logins and alert once.** The cookie check loaded /foryou, which also opens when signed out, and offline results marked dead cookies as ok. Ask TikTok's account endpoint instead, at launch, every 6 hours and when cookies change, then send one desktop and webhook alert. Private or blocked LIVEs no longer count as expired, and cookie status no longer holds back auto-record.
+- **Check offline creators with one request.** Look up the username first. When TikTok returns the same room as last time and says it has ended, skip the room check. A refused lookup now reports unknown instead of offline, and checks without room data keep the creator's name, picture and title.
+
 ## 9.4.2
 
 - **The app has a new look.** Navy and cyan in the dark and light themes, with a title on every page and a simpler sidebar. Red now only means live or recording.
