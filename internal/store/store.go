@@ -192,6 +192,11 @@ func (s *Store) Load() (Payload, error) {
 		}
 	}
 	rows.Close()
+	// A read that stops early must fail the load: the next save rewrites every
+	// table and would erase whatever was not read.
+	if err := rows.Err(); err != nil {
+		return fail(err)
+	}
 
 	var storedOrder []any
 	var orderText string
@@ -228,6 +233,9 @@ func (s *Store) Load() (Payload, error) {
 		accRows = append(accRows, accRow{uname, data})
 	}
 	arows.Close()
+	if err := arows.Err(); err != nil {
+		return fail(err)
+	}
 
 	byKey := map[string]map[string]any{}
 	var byOrder []string
@@ -263,30 +271,38 @@ func (s *Store) Load() (Payload, error) {
 
 	stats := map[string]map[string]any{}
 	srows, err := s.db.Query(`SELECT username, payload FROM stats`)
-	if err == nil {
-		for srows.Next() {
-			var uname, p string
-			if err := srows.Scan(&uname, &p); err == nil {
-				if data, ok := decodeValue(p, nil).(map[string]any); ok && data != nil {
-					stats[strings.ToLower(uname)] = data
-				}
+	if err != nil {
+		return fail(err)
+	}
+	for srows.Next() {
+		var uname, p string
+		if err := srows.Scan(&uname, &p); err == nil {
+			if data, ok := decodeValue(p, nil).(map[string]any); ok && data != nil {
+				stats[strings.ToLower(uname)] = data
 			}
 		}
-		srows.Close()
+	}
+	srows.Close()
+	if err := srows.Err(); err != nil {
+		return fail(err)
 	}
 
 	var sessions []map[string]any
 	erows, err := s.db.Query(`SELECT payload FROM sessions ORDER BY id`)
-	if err == nil {
-		for erows.Next() {
-			var p string
-			if err := erows.Scan(&p); err == nil {
-				if data, ok := decodeValue(p, nil).(map[string]any); ok && data != nil {
-					sessions = append(sessions, data)
-				}
+	if err != nil {
+		return fail(err)
+	}
+	for erows.Next() {
+		var p string
+		if err := erows.Scan(&p); err == nil {
+			if data, ok := decodeValue(p, nil).(map[string]any); ok && data != nil {
+				sessions = append(sessions, data)
 			}
 		}
-		erows.Close()
+	}
+	erows.Close()
+	if err := erows.Err(); err != nil {
+		return fail(err)
 	}
 	if sessions == nil {
 		sessions = []map[string]any{}
