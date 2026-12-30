@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="240" height="28" viewBox="0 0 240 28" role="img" aria-label="Listed in Awesome Local-First">
-  <clipPath id="c"><rect width="240" height="28" rx="7"/></clipPath>
-  <g clip-path="url(#c)"><rect width="240" height="28" fill="#161B22"/><rect x="93.1" width="240" height="28" fill="#FF9EC7" fill-opacity="0.16"/></g>
-  <rect x="0.5" y="0.5" width="239" height="27" rx="6.5" fill="none" stroke="#FF9EC7" stroke-opacity="0.4"/>
-  <g transform="translate(11 7)" fill="none" stroke="#FF9EC7" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.8l1.6 3.4 3.7.5-2.7 2.6.7 3.7L7 10.2 3.7 12l.7-3.7L1.7 5.7l3.7-.5Z"/></g>
-  <text x="32" y="18.2" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="500" fill="#B4BDC8" textLength="51.1">Listed in</text>
-  <text x="103.1" y="18.2" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="700" fill="#FF9EC7" textLength="124.1">Awesome Local-First</text>
-</svg>
