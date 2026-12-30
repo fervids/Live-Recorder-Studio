@@ -2,9 +2,13 @@
 
 ## 9.4.5
 
-- **Fail the load when saved data cannot be read.** A damaged database loaded partly without an error, and the next save erased the rest.
-- **Show progress and errors for longer trims.** Trims over 4 seconds never published their job. Repair now also waits for Optimize on the same file.
-- **Record the next live while the last one converts.** Also keep cookie profile order on edit, follow creators who change their username, keep HLS footage that could not be appended, and protect MP4s still being written.
+- **Longer trims work properly again.** Trims that took more than a few seconds showed no progress and then an error, even when the clip was saved. You now see the progress, and the real reason if a trim fails.
+- **Back-to-back lives are both recorded.** If a creator goes live again while their last recording is still converting, the new live is recorded too. Converting no longer counts towards your limit on simultaneous recordings.
+- **Cookie profiles stay with the right creators.** Editing a profile could move it in the list, so creators ended up using a different login.
+- **Creators who change their username keep working.** The app follows the new name and keeps their stats. If you already track someone with the new name, both entries stay as they are.
+- **Safer data.** If the app's database is damaged, it no longer loads part of your data and saves over the rest. Footage from TikTok's backup stream type is kept as a separate file if it can't be added to the recording, and a recording can't be edited or deleted while it is still converting.
+
+If you edited a cookie profile in an earlier version, check on the Accounts page that each creator uses the right one. Recording while converting makes the computer work harder.
 
 ## 9.4.4
 
