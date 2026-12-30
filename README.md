@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.3.1"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.4.0"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
   <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><img src="assets/badges/nks-hub.svg" width="234" height="32" alt="Listed in the NKS Hub catalog"></a>
 </p>
@@ -40,7 +40,7 @@ I built it to save streams without a paid service or handing my recordings to so
 
 ## Download
 
-**v9.3.1** is the current release. Installers, portable zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest); short notes for every version are in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md).
+**v9.4.0** is the current release. Installers, portable zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest); short notes for every version are in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md).
 
 > [!WARNING]
 > Only download from this repo's [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest). Lookalike sites and mirror download buttons are a common way to spread malware.

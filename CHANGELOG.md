@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.4.0
+
+- **Clips now save in the creator's folder.** Trimmed clips used to land in the main output folder. They now sit next to the original recording.
+- **Recordings have clearer names, and you can change the pattern.** New files look like `creator - 2026-12-30 14-05-09.mp4`. Set your own under Settings -> Recording -> File name, using the creator, live title, date and time. Existing files keep their names.
+- **Clip names accept more characters.** You can use other languages, emoji and brackets, and clips of clips are numbered.
+
 ## 9.3.1
 
 - **Recording no longer fails with "only 0.0 GB free" when the disk has space.** If the recordings folder and the folder above it didn't exist yet, the free-space check read the disk as full and blocked every recording. It now measures the drive the folder will be created on.
