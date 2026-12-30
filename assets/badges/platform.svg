@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="151" height="28" viewBox="0 0 151 28" role="img" aria-label="Windows 10 / 11">
+  <clipPath id="c"><rect width="151" height="28" rx="7"/></clipPath>
+  <g clip-path="url(#c)"><rect width="151" height="28" fill="#161B22"/><rect x="92.3" width="151" height="28" fill="#6CB6FF" fill-opacity="0.16"/></g>
+  <rect x="0.5" y="0.5" width="150" height="27" rx="6.5" fill="none" stroke="#6CB6FF" stroke-opacity="0.4"/>
+  <g transform="translate(11 7)" fill="none" stroke="#6CB6FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 2.4h10.4v7.2H1.8ZM4.6 12.2h4.8M7 9.6v2.6"/></g>
+  <text x="32" y="14.5" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" dominant-baseline="central" font-size="12" font-weight="500" fill="#B4BDC8" textLength="50.3">Windows</text>
+  <text x="102.3" y="14.5" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" dominant-baseline="central" font-size="12" font-weight="700" fill="#6CB6FF" textLength="36.6">10 / 11</text>
+</svg>

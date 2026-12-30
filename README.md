@@ -5,53 +5,71 @@
 <h1 align="center">TikTok Live Recorder Studio</h1>
 
 <p align="center">
-  Record TikTok LIVE streams on your own PC. Preview them, auto-record the creators you follow, and trim the MP4s.
+  <strong>Record TikTok LIVE streams on your own PC.</strong><br>
+  Preview the creators you follow, auto-record them when they go live, and trim the MP4s.
 </p>
 
 <p align="center">
-  <a href="https://studio.ianlab.net.eu.org/">Website</a> ·
-  <a href="https://studio.ianlab.net.eu.org/tiktok-live-recorder/">TikTok Live Recorder</a> ·
-  <a href="wiki/Home.md">Wiki</a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/download.svg" width="232" height="44" alt="Download for Windows"></a>
+  <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi-button.svg" width="187" height="44" alt="Support on Ko-fi"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.4.0"></a>
-  <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
-  <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><img src="assets/badges/nks-hub.svg" width="234" height="32" alt="Listed in the NKS Hub catalog"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="141" height="28" alt="Latest release v9.4.0"></a>
+  <a href="#download"><img src="assets/badges/platform.svg" width="151" height="28" alt="Runs on Windows 10 and 11"></a>
+  <a href="LICENSE"><img src="assets/badges/license.svg" width="131" height="28" alt="MIT license"></a>
+  <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><img src="assets/badges/nks-hub.svg" width="165" height="28" alt="Listed in the NKS Hub catalog"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/download.svg" width="249" height="40" alt="Download for Windows"></a>
-  <a href="https://ko-fi.com/jvfrxn"><img src="assets/badges/kofi-button.svg" width="196" height="40" alt="Support on Ko-fi"></a>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#privacy">Privacy</a> ·
+  <a href="wiki/Home.md">Manual</a> ·
+  <a href="https://studio.ianlab.net.eu.org/">Website and live demo</a>
 </p>
 
-Live Recorder Studio is a free, open-source **TikTok LIVE recorder** for Windows 10/11. Add the creators you follow, preview up to 36 streams in Multiview, auto-record them when they go live, and save original-quality MP4s locally with no subscription, watermark or cloud uploads.
+<p align="center">
+  <img src="assets/screenshots/05-player.png" width="840" alt="Trim editor with a video preview, a filmstrip timeline with start and end handles, and a Save trimmed clip button">
+</p>
 
-I built it to save streams without a paid service or handing my recordings to someone's server. Recordings are saved on your PC, the built-in server only listens on `127.0.0.1`, and the app opens in its own window. Usage telemetry is on by default and includes the creators you track; [Privacy](#privacy) says what is sent and how to turn it off. Screenshots and a live demo are on the [website](https://studio.ianlab.net.eu.org/).
+Live Recorder Studio is a free, open-source **TikTok LIVE recorder** for Windows 10/11. It saves original-quality MP4s to your own disk, with no subscription, watermark or cloud uploads.
+
+I built it to save streams without a paid service or handing my recordings to someone's server. The built-in server only listens on `127.0.0.1`.
+
+> [!NOTE]
+> Usage telemetry is on by default and includes the creators you track. [Privacy](#privacy) says what is sent and how to turn it off.
 
 ## Features
 
-- Live preview with a Multiview grid and HLS proxying, so quality switching works
-- Auto-record every creator you track, with a roughly 60 second detection window
-- Several recordings at once, saved into per-creator folders under `Videos\TikTokRecorder\` with file names you can customize
-- Capture that survives CDN reconnects, timestamp jumps and short network blips instead of freezing or ending early
-- Frame-by-frame scrubbing, trim, optimize and repair, without touching the original file
-- Viewer stats, session history and cached avatars, all stored locally
+- **Auto-record.** Pick the creators to record; their live status is checked about every 60 seconds.
+- **Multiview.** Preview up to 36 streams in one grid and switch quality as you watch.
+- **Several recordings at once.** Each creator gets a folder under `Videos\TikTokRecorder\`, and you choose the file name pattern.
+- **Reconnects.** Recording carries on through CDN reconnects, timestamp jumps and short network drops.
+- **Trim and repair.** Scrub frame by frame and save clips to the creator's folder. Trimming never changes the original.
+- **Stats.** Viewer charts and session history, stored on your PC.
+
+<p align="center">
+  <img src="assets/screenshots/03-recordings.png" width="840" alt="Recordings page listing MP4 files named by creator and date, with play and trim buttons">
+</p>
 
 ## Download
 
-**v9.4.0** is the current release. Installers, portable zips, checksums and attestations are on the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest); short notes for every version are in [`docs/releases/`](docs/releases/), starting with [v8.0.4](docs/releases/v8.0.4.md).
+**v9.4.0** is the current release. Get it from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest):
+
+| | File | Good for |
+| --- | --- | --- |
+| **Installer** | `tiktok-live-recorder-studio-setup-<version>-amd64.exe` | Most people. Offers signed updates inside the app. |
+| **Portable** | `TikTokLiveRecorder-vX.Y.Z-win64.zip` | Running without installing. Unzip anywhere, keep the folder together and run `TikTokLiveRecorder.exe`. |
+
+You need Windows 10 or 11 with the WebView2 Runtime, which most PCs already have because it ships with Edge. FFmpeg is included. What changed in each version is in the [release notes](docs/releases/).
 
 > [!WARNING]
-> Only download from this repo's [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest). Lookalike sites and mirror download buttons are a common way to spread malware.
+> Only download from this repo's Releases page. Lookalike sites and mirror download buttons are a common way to spread malware.
 
-- **Installer** (`tiktok-live-recorder-studio-setup-<version>-amd64.exe`): run it, follow the prompts, and the app will offer signed auto-updates from then on.
-- **Portable zip** (`TikTokLiveRecorder-vX.Y.Z-win64.zip`): unzip anywhere, for example `C:\Tools\TikTokLiveRecorder`, and run `TikTokLiveRecorder.exe`. Keep the folder together. FFmpeg is bundled beside the exe, with `licenses\` and a quick-start `README.txt`. Deleting the folder uninstalls it.
-
-If FFmpeg ever goes missing, install [FFmpeg](https://ffmpeg.org/download.html) yourself and add its `bin` folder to `PATH`, or set **Settings → ffmpeg_path** to a name on PATH (`ffmpeg` / `ffmpeg.exe`) or a binary inside the app folder.
+### Verifying downloads
 
 <details>
-<summary>Verify your download (about a minute)</summary>
+<summary>Check that you have the real file (about a minute)</summary>
 
 The exe is not Authenticode-signed yet, so SmartScreen may show "Unknown publisher" on a first download. Three checks confirm you have the real file.
 
@@ -78,13 +96,21 @@ The in-app MyGo updater only talks to GitHub Releases over HTTPS from allow-list
 
 </details>
 
+<details>
+<summary>If FFmpeg goes missing</summary>
+
+Install [FFmpeg](https://ffmpeg.org/download.html) and add its `bin` folder to `PATH`, or set **Settings → ffmpeg_path** to a name on PATH (`ffmpeg` / `ffmpeg.exe`) or a binary inside the app folder.
+
+</details>
+
 ## Quick start
 
-1. Install the app from [Download](#download) above and open it. Windows 10/11 with the WebView2 Runtime is all you need; most machines already have it because Edge ships with it.
-2. Add a creator by typing `@username`, or pasting a profile or live URL, into the box at the top.
-3. Set up cookies once on the Cookies page (`Alt+3`). The built-in helper opens a private TikTok window, you log in, and the app saves the profile. Without cookies, TikTok usually reports accounts as offline even while they are streaming, so this step matters. Details: [Cookies](wiki/Cookies.md).
-4. Click a live creator to preview, then hit **Record**. Auto-record is per account, in Settings.
-5. Stopping saves an MP4 with a thumbnail under **Recordings**, ready to play, trim or export.
+1. **Add a creator.** Type `@username`, or paste a profile or live URL, into the box at the top.
+2. **Set up cookies once** on the Cookies page (`Alt+3`). The helper opens a private TikTok window, you log in, and the app saves the profile. Don't skip this: without cookies, TikTok usually reports accounts as offline even while they are streaming. [More about cookies](wiki/Cookies.md).
+3. **Record.** Click a live creator to preview, then press **Record**. To record automatically, turn on auto-record in **Settings** and for each creator on the **Accounts** page.
+4. **Find it under Recordings.** When a recording stops it becomes an MP4 you can play, trim or export.
+
+The [manual](wiki/Home.md) covers every page and setting, plus [troubleshooting](wiki/Troubleshooting.md).
 
 ## Privacy
 
@@ -100,10 +126,6 @@ The installation ID is random and there is no name or email attached, but it sta
 
 Turn it off in **Settings → Privacy → Send usage telemetry** (or set `TLR_TELEMETRY=0` before starting the app) to delete the queued events on this PC and ask the server to erase that installation. Full details are in [Privacy and telemetry](wiki/Privacy-and-Telemetry.md).
 
-## Android
-
-The Android port is paused. It still needs a real phone to test whether TikTok accepts an Android TLS identity, whether a phone survives a long background recording, and whether on-device FLV to MP4 conversion works, and there are no testers right now. The research, spikes and plans are in the repo if you have a device and want to help: [Android status](wiki/Android.md).
-
 ## Development
 
 Needs Go 1.27.3 or newer (see `go.mod`). FFmpeg is needed for recording conversion and some tests.
@@ -117,11 +139,9 @@ Set `TLR_HEADLESS=1` to serve the loopback API without a window, which is handy 
 
 ## Contributing
 
-Bug reports, ideas and PRs go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Read [CONTRIBUTING.md](CONTRIBUTING.md), the [Contributor License Agreement](CLA.md) and [SECURITY.md](SECURITY.md) before opening a PR; contributions are accepted only under the CLA.
+Bug reports and ideas go to [Issues](https://github.com/fervids/Live-Recorder-Studio/issues). Before opening a PR, read [CONTRIBUTING.md](CONTRIBUTING.md) and the [Contributor License Agreement](CLA.md); contributions are accepted only under the CLA. Report security problems as described in [SECURITY.md](SECURITY.md).
 
-The full manual is in the [wiki](wiki/Home.md): installation, quick start, every page of the UI, recording, the player and trimming, cookies, settings, Discord Rich Presence, updates and troubleshooting.
-
-If Live Recorder Studio is useful to you, you can [support its development on Ko-fi](https://ko-fi.com/jvfrxn).
+The Android port is paused until someone can test it on a real phone. If you can help, see [Android status](wiki/Android.md).
 
 ## Credits and license
 
