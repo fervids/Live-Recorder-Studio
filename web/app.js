@@ -277,6 +277,7 @@ function applyCookieWarning() {
   const banner = $("#cookieBanner");
   if (!banner) return;
   const needed = cookieWarningNeeded() && !cookieWarningDismissed;
+  $("#cookiePageWarning").hidden = !cookieWarningNeeded();
   banner.hidden = !needed;
   syncStarBanner();
   const title = $("#cookieBannerTitle");
@@ -2796,7 +2797,7 @@ function buildAccountRow(acc, idx) {
       <div class="acc-sub acc-checked" data-checked="${Number(acc.last_checked) || 0}"
            title="${Number(acc.last_checked) ? esc(new Date(Number(acc.last_checked) * 1000).toLocaleString()) : "Never checked"}">${fmtLastChecked(acc.last_checked)}</div>
       <div class="acc-details-cell" title="${esc(acc.notes || "")}">
-        <div class="acc-detail-line">${tagChips || '<span class="acc-no-tags">No tags</span>'}<span class="detail-meta">P${Number(acc.priority || 0)} · CP${Number(acc.cookie_profile ?? 0)}</span>${acc.notes ? '<span class="note-mark" title="Has a private note">note</span>' : ""}</div>
+        <div class="acc-detail-line">${tagChips || '<span class="acc-no-tags">No tags</span>'}${Number(acc.priority) ? `<span class="detail-meta">Priority ${Number(acc.priority)}</span>` : ""}${acc.notes ? '<span class="note-mark" title="Has a private note">note</span>' : ""}</div>
         <button class="text-btn acc-edit-btn" type="button" data-edit-details>Edit details</button>
       </div>
       <div class="acc-switch-cell">
@@ -5753,10 +5754,10 @@ function sparkline(samples) {
   const area = `${pad},${H} ${line} ${W - pad},${H}`;
   return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
     <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#6e79e0"/><stop offset="1" stop-color="#6e79e0" stop-opacity="0"/>
+      <stop offset="0" stop-color="var(--accent)"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/>
     </linearGradient></defs>
-    <polygon points="${area}" fill="url(#${gid})" opacity=".28"/>
-    <polyline points="${line}" fill="none" stroke="#7d88ea" stroke-width="1.6"/>
+    <polygon points="${area}" fill="url(#${gid})" stroke="none" opacity=".28"/>
+    <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="1.6" vector-effect="non-scaling-stroke"/>
   </svg>`;
 }
 
