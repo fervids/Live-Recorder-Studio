@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.4.4
+
+- **Let reconnects finish and guard HLS disk space.** After a stall, the watchdog still counted the old silence and cancelled each new connection within 0.2 seconds. Give every connection at least 5 seconds. HLS captures now also stop at the minimum free space setting.
+- **Save details of recordings stopped early.** Title, creator and date were saved only when the live ended by itself, not after Stop, a duration limit or low disk space.
+- **Finish interrupted recordings at startup.** Raw captures left by a crash or quit were never converted. Optimize and Repair read only their first connection, reported success and replaced the original, losing footage. Convert them at the next start and refuse them in Optimize and Repair.
+
 ## 9.4.3
 
 - **Creators show up when they go live, even without auto-record.** The app could keep checking a creator's previous LIVE and show them as offline until you checked by hand. They now appear on their own, usually within 30 minutes. Creators with auto-record on were not affected.
