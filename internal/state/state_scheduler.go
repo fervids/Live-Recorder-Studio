@@ -282,6 +282,7 @@ func (s *State) Start() bool {
 		s.pendingStop = make(chan struct{})
 		go s.pendingDeleteLoop()
 		go s.cookieHealthLoop()
+		go s.recoverInterruptedRecordings(time.Now())
 	})
 	s.mu.Lock()
 	s.schedulerRunning = true
