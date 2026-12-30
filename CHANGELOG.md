@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.4.1
+
+- **Creator folders now show just your videos.** Thumbnails, timeline strips and recording details move to a hidden `.recorder-data` folder beside them. Existing folders are tidied when the app starts.
+- **Smooth-scrubbing copies take far less space.** In tests they were about a fifth of their old size, and only the newest three are kept. Old copies are deleted, and a new one is made the next time you open a video, so scrubbing may be less smooth for the first few minutes.
+- **Failed recordings no longer leave empty files behind.** Existing 0-byte `.flv` files in creator folders are deleted. A creator's folder is also removed when you delete the last video in it.
+
 ## 9.4.0
 
 - **Clips now save in the creator's folder.** Trimmed clips used to land in the main output folder. They now sit next to the original recording.
