@@ -14,10 +14,15 @@ func revealCommandLine(path string) string {
 	return `explorer.exe /select,"` + path + `"`
 }
 
+func revealSysProcAttr(cmdLine string) *syscall.SysProcAttr {
+	// HideWindow passes SW_HIDE to Explorer, which opens an invisible window.
+	return &syscall.SysProcAttr{CmdLine: cmdLine}
+}
+
 func revealInFolder(path string) {
 	cmd := exec.Command("explorer.exe")
 	// Explorer's /select, switch requires the quoted path immediately after the comma.
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: revealCommandLine(path)}
+	cmd.SysProcAttr = revealSysProcAttr(revealCommandLine(path))
 	_ = cmd.Start()
 }
 
