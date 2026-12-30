@@ -46,6 +46,7 @@ const (
 	// counter; consecutive quick closes back off 4/8/10s (capped at 10s).
 	quickCloseWindow = 5 * time.Second
 	recoveryStallS   = 5 * time.Second
+	reconnectGrace   = 5 * time.Second
 )
 
 // API is the subset of tiktok.API the recorder needs (test seam).
