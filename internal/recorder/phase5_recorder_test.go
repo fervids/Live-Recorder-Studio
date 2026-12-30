@@ -720,8 +720,8 @@ func TestPhase5BuildOutputPathRejectsTraversal(t *testing.T) {
 		t.Fatalf("buildOutputPath(bad user!): %v", err)
 	}
 	t.Cleanup(func() { _ = os.Remove(name) })
-	if !strings.HasPrefix(name, "TK_baduser_") {
-		t.Errorf("name = %q, want TK_baduser_ prefix (unsafe chars stripped)", name)
+	if !strings.HasPrefix(name, "baduser - ") {
+		t.Errorf("name = %q, want 'baduser - ' prefix (unsafe chars stripped)", name)
 	}
 	if filepath.Base(name) != name {
 		t.Errorf("name = %q, want a bare filename when no output dir is set", name)

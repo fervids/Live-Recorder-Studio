@@ -17,6 +17,7 @@ import (
 
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
+	"github.com/fervids/Live-Recorder-Studio/internal/naming"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -74,18 +75,22 @@ type Stats struct {
 
 // Job mirrors RecordingJob (manual mode).
 type Job struct {
-	Username     string
-	RoomID       string
-	LiveURL      string
-	Mode         string // "manual" (Phase 2); "automatic" reserved
-	OutputDir    string
-	Proxy        string
-	Bitrate      string
-	FFmpegPath   string
-	MinFreeGB    float64
-	Encoder      string
-	DurationSec  int
-	StallTimeout float64 // seconds; 0 → 30
+	Username  string
+	RoomID    string
+	LiveURL   string
+	Mode      string // "manual" (Phase 2); "automatic" reserved
+	OutputDir string
+	// FilenameTemplate names the output file (blank = naming.DefaultTemplate);
+	// Title is the live title it may reference.
+	FilenameTemplate string
+	Title            string
+	Proxy            string
+	Bitrate          string
+	FFmpegPath       string
+	MinFreeGB        float64
+	Encoder          string
+	DurationSec      int
+	StallTimeout     float64 // seconds; 0 → 30
 	// LiveCheckInterval is how often the recorder re-verifies that the
 	// room is still live while streaming (seconds; 0 → 30).
 	LiveCheckInterval float64
@@ -378,30 +383,11 @@ func usableFromStrings(strs []string) []string {
 	return urls
 }
 
-func safeUserComponent(user string) (string, error) {
-	raw := strings.TrimSpace(strings.TrimSpace(user))
-	if raw == "" || strings.Contains(raw, "..") || strings.ContainsAny(raw, `/\`) || strings.ContainsRune(raw, 0) {
-		return "", fmt.Errorf("unsafe username for output path: %q", user)
-	}
-	var b strings.Builder
-	for _, r := range raw {
-		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' {
-			b.WriteRune(r)
-		}
-	}
-	safe := b.String()
-	if safe == "" || safe == "." || safe == ".." {
-		return "", fmt.Errorf("unsafe username for output path: %q", user)
-	}
-	return safe, nil
-}
-
 func (j *Job) buildOutputPath(user string) (string, error) {
-	safe, err := safeUserComponent(user)
+	safe, err := naming.CreatorFolder(user)
 	if err != nil {
 		return "", err
 	}
-	stamp := time.Now().Format("2006.01.02_15-04-05")
 	root := "."
 	if j.OutputDir != "" {
 		root = filepath.Join(j.OutputDir, safe)
@@ -409,7 +395,7 @@ func (j *Job) buildOutputPath(user string) (string, error) {
 			return "", err
 		}
 	}
-	base := fmt.Sprintf("TK_%s_%s", safe, stamp)
+	base := naming.Render(j.FilenameTemplate, safe, j.Title, time.Now())
 	for suffix := 0; ; suffix++ {
 		extra := ""
 		if suffix > 0 {

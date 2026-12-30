@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/naming"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/webhook"
@@ -22,7 +23,7 @@ var stringSettings = map[string]bool{
 	"preview_quality": true, "proxy": true, "webhook_url": true, "encoder": true,
 	"fingerprint_profile": true, "locale": true, "tls_version": true,
 	"jitter_profile": true, "telemetry_endpoint": true, "window_material": true,
-	"discord_client_id": true,
+	"discord_client_id": true, "filename_template": true,
 }
 
 var encoderChoices = map[string]bool{
@@ -588,6 +589,17 @@ func (s *Server) doPut(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			s.writeError(w, r, "encoder must be a supported encoder name", 400)
 			return
 		}
+	}
+	if v, present := dataAny["filename_template"]; present {
+		str, _ := v.(string)
+		if err := naming.ValidateTemplate(str); err != nil {
+			s.writeError(w, r, "File name "+err.Error(), 400)
+			return
+		}
+		if str = strings.TrimSpace(str); str == "" {
+			str = naming.DefaultTemplate
+		}
+		dataAny["filename_template"] = str
 	}
 	if v, present := dataAny["output_dir"]; present {
 		str, _ := v.(string)

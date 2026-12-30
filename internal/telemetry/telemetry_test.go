@@ -756,6 +756,7 @@ func TestClassifyErrorTable(t *testing.T) {
 		{"Connection reset by peer for @alice_secret", "app", "network", "app", "connection_reset"},
 		{"Timed out after 30s waiting for @alice_secret", "recording", "timeout", "recording", "timed_out"},
 		{"UnexpectedTokenXYZError: boom for @alice_secret", "app", "other", "app", "unexpectedtokenxyzerror"},
+		{"odd alice - mysecreterror.mp4", "app", "other", "app", "unclassified"},
 		{"something entirely unexpected", "app", "other", "app", "unclassified"},
 		{"No space left on device", "storage", "disk_full", "storage", "no_space_left"},
 		{"TLS handshake failed for @alice", "app", "network", "app", "network"},

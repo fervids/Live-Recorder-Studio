@@ -7,6 +7,7 @@ package server
 import (
 	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -70,8 +71,9 @@ func TestPhase5VideoOutputNameDerivation(t *testing.T) {
 		raw  any
 		want string
 	}{
-		{nil, "TK_creator_2026_trim.mp4"},
+		{nil, "TK_creator_2026 - clip.mp4"},
 		{"my.clip", "my.clip.mp4"},
+		{"夜のライブ (best) - clip", "夜のライブ (best) - clip.mp4"},
 		{"clip.mov", "clip.mp4"},
 		{"clip.flv", "clip.mp4"},
 		{"clip.webm", "clip.mp4"},
@@ -91,6 +93,60 @@ func TestPhase5VideoOutputNameDerivation(t *testing.T) {
 	// A name colliding with the source is rejected, not silently reused.
 	if _, rerr := videoOutputName("TK_creator_2026.mp4", source); rerr == nil {
 		t.Error("videoOutputName accepted the source's own name")
+	}
+	for _, bad := range []string{"a/b", `a\b`, "a:b", "a%d", "a[1]", "CON", ".hidden", strings.Repeat("x", 200)} {
+		if _, rerr := videoOutputName(bad, source); rerr == nil {
+			t.Errorf("videoOutputName(%q) accepted", bad)
+		}
+	}
+}
+
+func TestClipFolder(t *testing.T) {
+	root := t.TempDir()
+	write := func(path, body string) string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	nested := write(filepath.Join(root, "alice", "a.mp4"), "x")
+	loose := write(filepath.Join(root, "b.mp4"), "x")
+	write(filepath.Join(root, "b.json"), `{"username":"bob"}`)
+	unsafe := write(filepath.Join(root, "c.mp4"), "x")
+	write(filepath.Join(root, "c.json"), `{"username":"../evil"}`)
+	unknown := write(filepath.Join(root, "d.mp4"), "x")
+	legacy := write(filepath.Join(t.TempDir(), "TK_carol_2026.01.02_03-04-05.mp4"), "x")
+	for source, want := range map[string]string{
+		nested:  filepath.Join(root, "alice"),
+		loose:   filepath.Join(root, "bob"),
+		unsafe:  root,
+		unknown: root,
+		legacy:  filepath.Join(root, "carol"),
+	} {
+		if got := clipFolder(root, source); got != want {
+			t.Errorf("clipFolder(%s) = %s, want %s", filepath.Base(source), got, want)
+		}
+	}
+}
+
+func TestFilenameTemplateSetting(t *testing.T) {
+	ts := newTestServer(t)
+	for body, want := range map[string]string{
+		`{"filename_template":" {date} {title} "}`: "{date} {title}",
+		`{"filename_template":""}`:                 "{creator} - {date} {time}",
+	} {
+		code, out, _ := call(t, ts, "PUT", "/api/settings", body)
+		settings, _ := out["settings"].(map[string]any)
+		if code != 200 || settings["filename_template"] != want {
+			t.Errorf("PUT %s = %d %v, want %q", body, code, settings["filename_template"], want)
+		}
+	}
+	if code, _, _ := call(t, ts, "PUT", "/api/settings", `{"filename_template":"../{creator}"}`); code != 400 {
+		t.Errorf("unsafe template = %d, want 400", code)
 	}
 }
 
