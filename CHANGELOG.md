@@ -1,5 +1,9 @@
 # Changelog
 
+## 9.4.1
+
+- **Keep output folders tidy and shrink seek copies.** Store thumbnails, metadata, filmstrips and seek copies in a hidden .recorder-data folder per creator, and move existing ones at startup. Remove empty failed captures and creator folders left empty.
+
 ## 9.4.0
 
 - **Clips now save in the creator's folder.** Trimmed clips used to land in the main output folder. They now sit next to the original recording.
