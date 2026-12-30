@@ -2,9 +2,12 @@
 
 ## 9.4.4
 
-- **Let reconnects finish and guard HLS disk space.** After a stall, the watchdog still counted the old silence and cancelled each new connection within 0.2 seconds. Give every connection at least 5 seconds. HLS captures now also stop at the minimum free space setting.
-- **Save details of recordings stopped early.** Title, creator and date were saved only when the live ended by itself, not after Stop, a duration limit or low disk space.
-- **Finish interrupted recordings at startup.** Raw captures left by a crash or quit were never converted. Optimize and Repair read only their first connection, reported success and replaced the original, losing footage. Convert them at the next start and refuse them in Optimize and Repair.
+- **Interrupted recordings are finished for you.** If the app closed, crashed or lost power before a recording was converted to MP4, it now finishes the job the next time it starts. This includes recordings left behind by earlier versions.
+- **Optimize and Repair can no longer cut an unfinished recording short.** On a recording that was never converted, they could keep only the part before the first reconnect and replace the original. They now refuse these files.
+- **Recordings recover faster when a stream freezes.** The app gave each new connection too little time and could take several tries to pick the stream up again, so more of the live was missed.
+- **Fixes.** The minimum free space setting now also applies to TikTok's backup stream type. Recordings you stop yourself, or that stop at a time or disk space limit, now keep their title, creator and date.
+
+The first start after updating may take a while to convert unfinished recordings. The original capture is deleted only after its conversion succeeds. Your settings and accounts are not changed.
 
 ## 9.4.3
 
