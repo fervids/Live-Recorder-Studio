@@ -8,25 +8,79 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
+	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
-// recordHLS captures an HLS playlist with ffmpeg, writing the same FLV
-// intermediate the byte-level recorder uses so the existing conversion and
-// sidecar steps stay unchanged. Stopping sends "q" to ffmpeg so the file is
-// finalised instead of being killed mid-write.
+const hlsReadTimeoutMicros = 15_000_000 // 15s, matching upstream video_management.download_hls_stream
+
+var errDurationReached = errors.New("duration limit reached")
+
+// hlsInputArgs returns FFmpeg input options for an HLS playlist: an HTTP read
+// timeout plus the media profile's User-Agent/Referer/Origin. Session cookies
+// are never sent to the CDN (cookies stay scoped to TikTok hosts).
+func hlsInputArgs(rawURL string) []string {
+	headers := fingerprint.DefaultProfile().HeadersFor(fingerprint.KindMedia, rawURL, "")
+	ua := headers["User-Agent"]
+	delete(headers, "User-Agent")
+	if headers["Origin"] == "" {
+		if origin := fingerprint.Origin(headers["Referer"]); origin != "" {
+			headers["Origin"] = origin
+		}
+	}
+	args := []string{"-rw_timeout", strconv.Itoa(hlsReadTimeoutMicros)}
+	if ua != "" {
+		args = append(args, "-user_agent", ua)
+	}
+	keys := make([]string, 0, len(headers))
+	for k := range headers {
+		if strings.EqualFold(k, "Cookie") || headers[k] == "" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var hdr strings.Builder
+	for _, k := range keys {
+		hdr.WriteString(k)
+		hdr.WriteString(": ")
+		hdr.WriteString(headers[k])
+		hdr.WriteString("\r\n")
+	}
+	if hdr.Len() > 0 {
+		hdr.WriteString("\r\n")
+		args = append(args, "-headers", hdr.String())
+	}
+	return args
+}
+
+// hlsFFmpegArgs builds the full FFmpeg command for one HLS capture attempt.
+// remaining <= 0 means no session duration limit.
+func hlsFFmpegArgs(rawURL, attemptOut string, remaining float64) []string {
+	args := []string{"-hide_banner", "-loglevel", "warning"}
+	args = append(args, hlsInputArgs(rawURL)...)
+	args = append(args, "-i", rawURL, "-c", "copy", "-f", "flv")
+	if remaining > 0 {
+		args = append(args, "-t", strconv.FormatFloat(remaining, 'f', 3, 64))
+	}
+	return append(args, "-y", attemptOut)
+}
+
+// recordHLS captures an HLS playlist with ffmpeg, appending raw connection FLV
+// bytes to output so the conversion layer stitches the connections. Stopping
+// sends "q" to ffmpeg so the file is finalised instead of being killed mid-write.
 //
 // For long sessions, transient ffmpeg/CDN failures (403/404/410/429/5xx,
 // expired playlist URLs, network blips) retry with jittered, rate-limit-aware
 // backoff and refresh fresh candidates via ResolveStream while the creator is
-// still live. Each attempt writes a private temporary FLV; its valid tags are
-// folded into the main output through one persistent timestamp normalizer, so
-// two ffmpeg runs never splice corrupt timestamps into one file.
+// still live. Each attempt writes a private temporary FLV that is appended
+// verbatim to the main output; repeated FLV headers are left for the stitcher.
 func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveURLs []string, output string) error {
 	session := newCaptureSession(j, api, user, roomID, usableFromStrings(liveURLs))
 	if len(session.liveURLs) == 0 {
@@ -34,8 +88,7 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 	}
 	attemptOut := output + ".hls-part.flv"
 	defer os.Remove(attemptOut)
-	normalizer := NewFlvTimestampNormalizer()
-	sessionStart := time.Now()
+	sessionStart := session.started
 	var totalBytes int64
 	endedChecks := 0
 
@@ -46,6 +99,11 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 
 	for idx0 := 0; idx0 < len(session.liveURLs); idx0++ {
 		if j.isStopped() {
+			return j.finishHLSCapture(output, true)
+		}
+		if _, done := j.durationRemaining(sessionStart); done {
+			j.emit("log", fmt.Sprintf("Duration limit reached (%ds).", j.DurationSec))
+			j.setStats(func(s *Stats) { s.Status = "stopped"; s.Message = "Stopped: duration limit reached" })
 			return j.finishHLSCapture(output, true)
 		}
 		rawURL := session.liveURLs[idx0]
@@ -64,10 +122,10 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 		j.emit("log", fmt.Sprintf("Capturing HLS stream %d/%d…", index, len(session.liveURLs)))
 
 		// Each ffmpeg run writes a fresh temporary FLV so an upstream error
-		// cannot overwrite footage captured earlier. Valid tags are folded
-		// into the single continuous output through one shared timestamp
-		// normalizer (duplicate FLV headers become splices), letting a
-		// multi-hour live survive playlist/URL expiration and reconnects.
+		// cannot overwrite footage captured earlier; its bytes are appended
+		// verbatim to output so the conversion layer stitches the connections
+		// (including duplicate FLV headers), letting a multi-hour live survive
+		// playlist/URL expiration and reconnects.
 		_ = os.Remove(attemptOut)
 		attemptStart := time.Now()
 		runErr, stderr, _ := j.runHLSAttempt(ctx, rawURL, attemptOut, totalBytes, sessionStart)
@@ -75,7 +133,7 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 		var appended int64
 		var flushErr error
 		if fileSizeOf(attemptOut) >= minStreamBytes {
-			appended, flushErr = appendHLSAttemptFLV(output, attemptOut, normalizer)
+			appended, flushErr = appendHLSAttemptFLV(output, attemptOut)
 		}
 		_ = os.Remove(attemptOut)
 		if flushErr != nil {
@@ -101,6 +159,11 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 			}
 		}
 		if j.isStopped() {
+			return j.finishHLSCapture(output, true)
+		}
+		if errors.Is(runErr, errDurationReached) {
+			j.emit("log", fmt.Sprintf("Duration limit reached (%ds).", j.DurationSec))
+			j.setStats(func(s *Stats) { s.Status = "stopped"; s.Message = "Stopped: duration limit reached" })
 			return j.finishHLSCapture(output, true)
 		}
 		if runErr == nil {
@@ -151,7 +214,7 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 				delay := refreshBackoff(session.budget.consecutive, true, session.lastRetryAfter)
 				session.lastRetryAfter = ""
 				j.emit("log", fmt.Sprintf("HLS returned HTTP %d — backing off %.1fs and trying next stream…", status, delay))
-				if j.waitBackoff(delay, 0.25, 0.75) {
+				if session.waitCapped(delay, 0.25, 0.75) {
 					return j.finishHLSCapture(output, true)
 				}
 			}
@@ -175,12 +238,16 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 // error, stderr, and whether the job was stopped gracefully. baseBytes and
 // sessionStart keep progress reporting cumulative across retries.
 func (j *Job) runHLSAttempt(ctx context.Context, rawURL, attemptOut string, baseBytes int64, sessionStart time.Time) (error, string, bool) {
-	ffmpeg := ffconv.ResolveFFmpeg(j.FFmpegPath)
-	args := []string{"-hide_banner", "-loglevel", "warning", "-i", rawURL, "-c", "copy", "-f", "flv"}
+	remaining := 0.0
 	if j.DurationSec > 0 {
-		args = append(args, "-t", strconv.Itoa(j.DurationSec))
+		var done bool
+		remaining, done = j.durationRemaining(sessionStart)
+		if done {
+			return errDurationReached, "", false
+		}
 	}
-	args = append(args, "-y", attemptOut)
+	ffmpeg := ffconv.ResolveFFmpeg(j.FFmpegPath)
+	args := hlsFFmpegArgs(rawURL, attemptOut, remaining)
 
 	cmd := exec.Command(ffmpeg, args...)
 	cmd.SysProcAttr = noWindowAttrs()
@@ -263,12 +330,11 @@ loop:
 	return nil, stderr.String(), gracefulStop
 }
 
-// appendHLSAttemptFLV folds one completed ffmpeg FLV attempt into output
-// through the shared normalizer. Duplicate FLV headers from later attempts
-// are detected and converted into continuous timestamps; a tiny/corrupt or
+// appendHLSAttemptFLV appends one completed ffmpeg FLV attempt to output
+// verbatim. Repeated FLV headers are preserved for the stitching layer; a
 // non-FLV attempt is discarded without touching output. It returns the number
 // of bytes appended.
-func appendHLSAttemptFLV(output, attempt string, norm *FlvTimestampNormalizer) (int64, error) {
+func appendHLSAttemptFLV(output, attempt string) (int64, error) {
 	in, err := os.Open(attempt)
 	if err != nil {
 		return 0, err
@@ -283,14 +349,6 @@ func appendHLSAttemptFLV(output, attempt string, norm *FlvTimestampNormalizer) (
 	buf := make([]byte, 256*1024)
 	var written int64
 	first := true
-	writeOut := func(data []byte) error {
-		if len(data) == 0 {
-			return nil
-		}
-		n, werr := out.Write(data)
-		written += int64(n)
-		return werr
-	}
 	for {
 		n, rerr := in.Read(buf)
 		if n > 0 {
@@ -303,7 +361,9 @@ func appendHLSAttemptFLV(output, attempt string, norm *FlvTimestampNormalizer) (
 					return 0, nil
 				}
 			}
-			if werr := writeOut(norm.Feed(data)); werr != nil {
+			w, werr := out.Write(data)
+			written += int64(w)
+			if werr != nil {
 				return written, werr
 			}
 		}
@@ -313,9 +373,6 @@ func appendHLSAttemptFLV(output, attempt string, norm *FlvTimestampNormalizer) (
 		if rerr != nil {
 			return written, rerr
 		}
-	}
-	if err := writeOut(norm.Finish()); err != nil {
-		return written, err
 	}
 	if err := out.Sync(); err != nil {
 		return written, err

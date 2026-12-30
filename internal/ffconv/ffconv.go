@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/flvstitch"
 )
 
 const MissingFFmpegMessage = "ffmpeg was not found on PATH or in a bundled/standard install location. Install FFmpeg (https://ffmpeg.org/download.html) and add its bin folder to PATH, or set ffmpeg_path in Settings to a name on PATH (ffmpeg / ffmpeg.exe) or a binary inside the app folder. The raw .flv capture is kept until ffmpeg is available."
@@ -411,12 +413,17 @@ type ConvertOptions struct {
 	EmitError     func(string) // "error" event messages
 }
 
-// Convert mirrors _convert: returns (finalPath, convertedOK).
+// Convert mirrors _convert (upstream recorder_service._convert and
+// video_management.convert_to_mp4): returns (finalPath, convertedOK).
+// FLV recordings are stitched and checked; on a stitch or conversion problem
+// both the converted MP4 and the raw FLV are kept for repair, and convertedOK is
+// false so callers point at the raw capture.
 func Convert(opts ConvertOptions) (string, bool) {
 	outMP4 := Renamed(opts.Output, ".mp4")
 	ffmpeg := ResolveFFmpeg(opts.FFmpegPath)
+	copyVideo := opts.Bitrate == "" && !opts.ForceReencode
 	videoArgs := []string{"-c", "copy"}
-	if opts.Bitrate != "" || opts.ForceReencode {
+	if !copyVideo {
 		enc, err := ResolveEncoder(opts.Encoder, ffmpeg)
 		if err != nil {
 			return convertFail(opts, outMP4, err)
@@ -426,32 +433,100 @@ func Convert(opts ConvertOptions) (string, bool) {
 			opts.EmitLog("Re-encoding video after a stream change SPS/PPS update.")
 		}
 	}
-	args := []string{"-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", "-i", opts.Output,
-		"-avoid_negative_ts", "make_zero"}
+	stitch, stitchErr := flvstitch.PlanFLVStitch(opts.Output)
+	problem := ""
+	if stitchErr != nil {
+		problem = fmt.Sprintf("its stream connections could not be read (%s)", stitchErr.Error())
+	} else if stitch != nil {
+		problem = strings.Join(stitch.Report.Problems, "; ")
+		if stitch.Report.Connections > 1 && opts.EmitLog != nil {
+			details := []string{}
+			if stitch.Report.ResentMS > 0 {
+				details = append(details, fmt.Sprintf("%.1fs sent twice removed", float64(stitch.Report.ResentMS)/1000))
+			}
+			if stitch.Report.MissingMS > 0 {
+				details = append(details, fmt.Sprintf("%.1fs not recorded between connections", float64(stitch.Report.MissingMS)/1000))
+			}
+			if stitch.Report.Restarts > 0 {
+				details = append(details, fmt.Sprintf("%d timestamp restart(s) joined", stitch.Report.Restarts))
+			}
+			summary := ""
+			if len(details) > 0 {
+				summary = " (" + strings.Join(details, ", ") + ")"
+			}
+			opts.EmitLog(fmt.Sprintf("Joining %d stream connections%s.", stitch.Report.Connections, summary))
+		}
+	}
+	configs := &flvstitch.FlvVideoConfigs{}
+	inBand := copyVideo && stitch != nil && stitch.VideoSetups > 1
+	hasHEVC := stitch != nil && stitch.VideoCodecs[flvstitch.FLVHEVC]
+	if copyVideo && hasHEVC && len(stitch.VideoCodecs) == 1 {
+		// Apple players open H.265 only under this tag.
+		videoArgs = append(videoArgs, "-tag:v", "hvc1")
+	}
+	// A single clean connection converts directly as before. Pipe through the
+	// stitcher when joining connections, adding configurations/HEVC, or
+	// dropping a partial trailing tag left when capture stopped mid-write
+	// (raw FLV files fed directly to FFmpeg would corrupt the final frame).
+	usePipe := stitch != nil && (stitch.Parts > 1 || inBand || hasHEVC || stitch.TrailingBytes > 0)
+	args := []string{"-hide_banner", "-y"}
+	if stitch != nil {
+		// Info level keeps FFmpeg's damage warnings and final time= progress line.
+		args = append(args, "-loglevel", "info", "-nostats")
+	} else {
+		args = append(args, "-loglevel", "error")
+	}
+	if usePipe {
+		args = append(args, "-f", "flv", "-i", "pipe:0")
+	} else {
+		args = append(args, "-fflags", "+genpts", "-i", opts.Output, "-avoid_negative_ts", "make_zero")
+	}
 	args = append(args, videoArgs...)
 	args = append(args, "-movflags", "+faststart", outMP4)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 600*time.Second)
-	defer cancel()
-	cmd := osexec.CommandContext(ctx, ffmpeg, args...)
-	cmd.SysProcAttr = noWindowAttrs()
-	cmd.Stdout = nil
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		if isLaunchError(err) {
-			return convertFail(opts, outMP4, fmt.Errorf("ffmpeg could not be launched: %s", MissingFFmpegMessage))
-		}
-		return convertFail(opts, outMP4, fmt.Errorf("ffmpeg produced no usable MP4"))
+	var notes string
+	var runErr error
+	if usePipe {
+		notes, runErr = convertStitched(ffmpeg, args, opts.Output, stitch, configs, inBand)
+	} else {
+		notes, runErr = runDirect(ffmpeg, args)
+	}
+	if runErr != nil {
+		return convertFail(opts, outMP4, runErr)
 	}
 	if st, err := os.Stat(outMP4); err != nil || st.Size() == 0 {
 		return convertFail(opts, outMP4, fmt.Errorf("ffmpeg produced no usable MP4"))
 	}
-	if notes := strings.TrimSpace(stderr.String()); notes != "" && opts.EmitLog != nil {
-		opts.EmitLog("ffmpeg conversion notes: " + truncateRunes(notes, 400))
+	if trimmed := strings.TrimSpace(notes); trimmed != "" && stitch == nil && opts.EmitLog != nil {
+		opts.EmitLog("ffmpeg conversion notes: " + truncateRunes(trimmed, 400))
 	}
 	if opts.Validate && !DecodeOK(outMP4, ffmpeg) {
 		return convertFail(opts, outMP4, fmt.Errorf("converted MP4 failed decode validation"))
+	}
+	// FFmpeg before 8.0 keeps only the first video configuration; add the entries
+	// from the FLV and make every sample entry's size agree with its SPS.
+	hasAllEntries := true
+	if copyVideo {
+		var err error
+		hasAllEntries, err = flvstitch.AddSampleEntries(outMP4, configs)
+		if err != nil {
+			hasAllEntries = false
+			if opts.EmitLog != nil {
+				opts.EmitLog(fmt.Sprintf("Cannot add sample entries to %s: %s", outMP4, err.Error()))
+			}
+		}
+	}
+	if _, err := flvstitch.FixMP4Dimensions(outMP4); err != nil && opts.EmitLog != nil {
+		opts.EmitLog(fmt.Sprintf("Cannot correct the picture sizes in %s: %s. Apple players may stop where the resolution changes.", outMP4, err.Error()))
+	}
+	if !hasAllEntries && problem == "" {
+		problem = "its video changes format mid-stream and the MP4 holds only the first format (FFmpeg 8.0 or newer keeps them all)"
+	}
+	if stitch != nil && problem == "" {
+		problem = findConversionProblem(notes, stitch.Report.Duration)
+	}
+	if problem != "" {
+		return preserveRawForRepair(opts, outMP4, problem)
 	}
 	// Success: remove (or honestly rename) the raw capture.
 	if err := os.Remove(opts.Output); err != nil {

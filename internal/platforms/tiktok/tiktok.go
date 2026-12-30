@@ -2,6 +2,7 @@ package tiktokplatform
 
 import (
 	"context"
+	"net/url"
 	"regexp"
 	"strings"
 
@@ -19,15 +20,39 @@ func (TikTokProvider) Referer() string     { return "https://www.tiktok.com/" }
 
 var (
 	ttPlainUsernameRe = regexp.MustCompile(`^@?[A-Za-z0-9._]{1,40}$`)
-	ttAtRe           = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.|vm\.|vt\.)?tiktok\.com/@([^/?#\s]+)`)
-	ttShortLinkRe    = regexp.MustCompile(`(?i)(?:https?://)?(?:vm|vt)\.tiktok\.com/[^\s]+`)
-	ttHttpsPrefixRe  = regexp.MustCompile(`(?i)^https?://`)
-	ttSplitFragment  = regexp.MustCompile(`[/?#\s]`)
+	ttRoomIDRe        = regexp.MustCompile(`^[0-9]{1,25}$`)
+	ttTikTokHostRe    = regexp.MustCompile(`(?i)^(?:www\.|vm\.|vt\.)?tiktok\.com$`)
+	ttAtRe            = regexp.MustCompile(`(?i)(?:https?://)?(?:www\.|vm\.|vt\.)?tiktok\.com/@([^/?#\s]+)`)
+	ttShortLinkRe     = regexp.MustCompile(`(?i)(?:https?://)?(?:vm|vt)\.tiktok\.com/[^\s]+`)
+	ttHttpsPrefixRe   = regexp.MustCompile(`(?i)^https?://`)
+	ttSplitFragment   = regexp.MustCompile(`[/?#\s]`)
 )
+
+// ParseRoomID returns the numeric room ID from a bare ID or a TikTok URL
+// carrying a room_id query parameter, or "" when raw is not a room ID.
+func ParseRoomID(raw string) string {
+	v := strings.TrimSpace(raw)
+	if ttRoomIDRe.MatchString(v) {
+		return v
+	}
+	u, err := url.Parse(v)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !ttTikTokHostRe.MatchString(u.Hostname()) {
+		return ""
+	}
+	id := strings.TrimSpace(u.Query().Get("room_id"))
+	if ttRoomIDRe.MatchString(id) {
+		return id
+	}
+	return ""
+}
 
 func (TikTokProvider) ParseInput(raw string) (string, string, bool) {
 	v := strings.TrimSpace(raw)
 	if v == "" {
+		return "", "", false
+	}
+	// Numeric tokens are room IDs, not usernames (handled by ParseRoomID).
+	if ttRoomIDRe.MatchString(v) {
 		return "", "", false
 	}
 	if ttPlainUsernameRe.MatchString(v) {
@@ -42,6 +67,9 @@ func (TikTokProvider) ParseInput(raw string) (string, string, bool) {
 			u = "https://" + u
 		}
 		return "", u, true
+	}
+	if ParseRoomID(v) != "" {
+		return "", "", false
 	}
 	// Fall back: treat as a bare token (mirrors state.ParseInput last branch).
 	if !strings.ContainsAny(v, " ") {

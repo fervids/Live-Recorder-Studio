@@ -458,7 +458,7 @@ func (s *State) RefreshPreviewStreams(ctx context.Context, name string, force bo
 	roomID := ""
 	if acc != nil {
 		roomID = acc.RoomID
-		if roomID != "" && float64(time.Now().Unix())-acc.RoomResolvedAt > 86400 {
+		if roomID != "" && acc.RoomResolvedAt > 0 && float64(time.Now().Unix())-acc.RoomResolvedAt > 86400 {
 			roomID = ""
 		}
 	}

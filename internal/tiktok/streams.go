@@ -39,6 +39,16 @@ func asString(v any) string {
 	return ""
 }
 
+// activeRoomStatus mirrors upstream ACTIVE_ROOM_STATUSES = {"2", "3"};
+// the ".0" forms cover Python's str(float) on numeric JSON statuses.
+func activeRoomStatus(v any) bool {
+	switch fmt.Sprint(v) {
+	case "2", "2.0", "3", "3.0":
+		return true
+	}
+	return false
+}
+
 func safeLevel(v any) int {
 	switch t := v.(type) {
 	case float64:
@@ -271,6 +281,9 @@ func (a *API) RoomInfoPayload(ctx context.Context, roomID, referer string) (map[
 		return nil, err
 	}
 	data, err := resp.JSONMap()
+	if err == nil && data == nil {
+		err = errors.New("expected a JSON object")
+	}
 	if err != nil {
 		return nil, &decodeError{err: err}
 	}
@@ -280,7 +293,7 @@ func (a *API) RoomInfoPayload(ctx context.Context, roomID, referer string) (map[
 type decodeError struct{ err error }
 
 func (e *decodeError) Error() string { return e.err.Error() }
-func (e *decodeError) Unwrap() error { return e.err }
+func (e *decodeError) Unwrap() error { return errors.Join(e.err, httpclient.ErrTransientResponse) }
 
 // RoomCheckIsUnknown mirrors _room_check_is_unknown.
 func RoomCheckIsUnknown(err error) bool {
@@ -392,11 +405,8 @@ func (a *API) ResolveStream(ctx context.Context, roomID, user string) (bool, map
 		return false, payload, nil, nil
 	}
 	if st, present := roomData["status"]; present && st != nil {
-		if fmt.Sprint(st) != "2" {
-			// Python: str(room_status) != "2" — float 2.0 stringifies "2.0".
-			if !(fmt.Sprint(st) == "2.0") {
-				return false, payload, nil, nil
-			}
+		if !activeRoomStatus(st) {
+			return false, payload, nil, nil
 		}
 	}
 	if len(streams) == 0 {
@@ -610,7 +620,7 @@ func (a *API) GetLiveURLs(ctx context.Context, roomID, user string) ([]string, e
 		roomData = map[string]any{}
 	}
 	if st, present := roomData["status"]; present && st != nil {
-		if fmt.Sprint(st) != "2" && fmt.Sprint(st) != "2.0" {
+		if !activeRoomStatus(st) {
 			return nil, &UserLiveError{Msg: MsgNotCurrentlyLive}
 		}
 	}

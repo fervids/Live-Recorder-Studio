@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"html"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -131,12 +132,42 @@ func (a *API) getRoomIDFromLivePage(ctx context.Context, user string) string {
 	return ""
 }
 
+const (
+	tikrecMaxAttempts  = 3
+	tikrecBackoffBaseS = 1.0
+)
+
 func (a *API) tikrecSignedURL(ctx context.Context, user string) (string, error) {
 	metrics.Bump("tikrec", 1)
+	var lastErr error
+	for attempt := 1; attempt <= tikrecMaxAttempts; attempt++ {
+		signed, err := a.tikrecSignedURLOnce(ctx, user)
+		if err == nil {
+			return signed, nil
+		}
+		var rl *RateLimitedError
+		if errors.As(err, &rl) || errors.Is(err, context.Canceled) || a.isShutdown() {
+			return "", err
+		}
+		lastErr = err
+		if attempt == tikrecMaxAttempts {
+			break
+		}
+		delay := tikrecBackoffBaseS * float64(int(1)<<uint(attempt-1))
+		log.Printf("[!] TikRec request failed (%d/%d). Retrying in %.0fs.", attempt, tikrecMaxAttempts, delay)
+		a.sleep(delay)
+	}
+	return "", lastErr
+}
+
+func (a *API) tikrecSignedURLOnce(ctx context.Context, user string) (string, error) {
 	params := url.Values{}
 	params.Set("unique_id", user)
 	resp, err := a.getThirdParty(ctx, TikrecAPI+"/tiktok/room/api/sign", nil, params, 10)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return "", err
+		}
 		var rl *RateLimitedError
 		if errors.As(err, &rl) {
 			return "", err
@@ -150,7 +181,7 @@ func (a *API) tikrecSignedURL(ctx context.Context, user string) (string, error) 
 		return "", &TikRecUnavailableError{Msg: "tikrec signing service is unreachable: HTTP " + strconv.Itoa(resp.Status)}
 	}
 	data, jerr := resp.JSONMap()
-	if jerr != nil {
+	if jerr != nil || data == nil {
 		return "", &TikRecUnavailableError{Msg: "tikrec signing service returned an invalid response (expected JSON, got something else — the service may be down)."}
 	}
 	signedPath := asString(data["signed_path"])

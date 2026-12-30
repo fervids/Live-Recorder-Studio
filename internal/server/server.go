@@ -27,6 +27,7 @@ import (
 
 	"github.com/fervids/Live-Recorder-Studio/internal/cookiehelper"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
+	tiktokplatform "github.com/fervids/Live-Recorder-Studio/internal/platforms/tiktok"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/telemetry"
 	"github.com/fervids/Live-Recorder-Studio/internal/updater"
@@ -952,6 +953,7 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			s.writeError(w, r, "Username is required", 400)
 			return
 		}
+		input := strings.TrimSpace(usernameAny)
 		rawToken := ""
 		if v, ok := data["cancel_token"].(string); ok {
 			rawToken = v
@@ -974,7 +976,14 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 				s.qaMu.Unlock()
 			}()
 		}
-		account, added, errStr := s.State.QuickAddAndResolve(usernameAny, cancelCh)
+		var account map[string]any
+		var added bool
+		var errStr string
+		if roomID := tiktokplatform.ParseRoomID(input); roomID != "" {
+			account, added, errStr = s.State.QuickAddRoomID(roomID, cancelCh)
+		} else {
+			account, added, errStr = s.State.QuickAddAndResolve(input, cancelCh)
+		}
 		if account == nil {
 			s.writeError(w, r, "Invalid username", 400)
 			return

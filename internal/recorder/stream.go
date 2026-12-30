@@ -15,11 +15,13 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
-// recordStream mirrors RecordingJob._record_stream.
+// recordStream mirrors RecordingJob._record_stream. Chunks are written to
+// output verbatim: repeated FLV headers from reconnects are preserved for the
+// conversion layer to stitch.
 func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, output string) error {
 	session := newCaptureSession(j, api, user, roomID, usableFromStrings(liveURLs))
 	minStreamBytes := int64(4096)
-	sessionStart := time.Now()
+	sessionStart := session.started
 	j.startTime = float64(sessionStart.UnixMilli()) / 1000
 	j.setStats(func(s *Stats) {
 		s.Status = "recording"
@@ -33,10 +35,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 	abortJob := false
 	streamDead := false
 	stallChecksSinceSegment := 0
-	avcConfigChanged := false
-	spliceCount := 0
-	reconnectCount := 0
-	normalizer := NewFlvTimestampNormalizer()
+	quickCloses := 0
 	var sessionBytesWritten int64
 	exhausted := true // for-else equivalent
 	fatalHandled := false
@@ -56,11 +55,11 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		j.emit("log", fmt.Sprintf("Trying stream %d/%d…", index, len(liveURLs)))
 		var buffer []byte
 		var cdnBytesWritten int64
-		splicesBefore := normalizer.splices
-		reconnectsBefore := normalizer.reconnects
-		avcChangedBefore := normalizer.avcConfigChanged
 		lastChunk := time.Now()
+		var lastChunkAt time.Time
 		candidateStart := time.Now()
+		connectedAt := candidateStart
+		quickCloses = 0
 		networkRetries := 0
 		retryCapHit := false
 		rotateToNext := false
@@ -69,6 +68,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		eofReconnects := 0
 		lastLiveCheck := candidateStart
 		endedLiveChecks := 0
+		connections := 0
 		session.lastStatus = 0
 		session.lastRetryAfter = ""
 		httpFailure := false // candidate ended on an HTTP status, not a clean EOF
@@ -197,7 +197,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					// the session instead of converting mid-live.
 					stallReconnects++
 					j.emit("log", fmt.Sprintf("Stream stalled but still live — reconnecting… (%d/%d)", stallReconnects, maxStallReconnects))
-					if j.waitJittered(reconnectDelay(networkRetries), 0.5, 0.75) {
+					if session.waitCappedReal(reconnectDelay(networkRetries), 0.5, 0.75) {
 						stopThis = true
 					}
 					return
@@ -208,7 +208,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 				stopThis = true
 				return
 			}
-			if j.waitJittered(reconnectDelay(networkRetries), 0.5, 0.75) {
+			if session.waitCappedReal(reconnectDelay(networkRetries), 0.5, 0.75) {
 				stopThis = true
 			}
 		}
@@ -217,7 +217,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			streamErr = err
 		} else {
 			flag := os.O_WRONLY | os.O_CREATE
-			if index == 1 {
+			if fileSizeOf(output) == 0 {
 				flag |= os.O_TRUNC
 			} else {
 				flag |= os.O_APPEND
@@ -254,10 +254,15 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						}
 						// Late chunk on a healthy segment: the connection is
 						// alive and the creator is still live, so absorb the
-						// lag and keep recording (the normaliser splices the
-						// timestamp jump) instead of ending the session.
+						// lag and keep recording (the stitch layer joins the
+						// reconnect) instead of ending the session.
 						j.emit("log", fmt.Sprintf("Stream lagged %ds — still live, continuing.", int(gap.Seconds())))
 					} else if len(chunk) > 0 {
+						if !lastChunkAt.IsZero() {
+							if resumed := time.Since(lastChunkAt); resumed >= recoveryStallS {
+								j.emit("log", fmt.Sprintf("No data for %ds, then the stream resumed.", int(resumed.Seconds())))
+							}
+						}
 						stallReconnects = 0
 						eofReconnects = 0
 						if session.budget.noteBytes(time.Now(), int64(len(chunk)), minStreamBytes) {
@@ -289,13 +294,15 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						}
 					}
 					if len(chunk) > 0 {
-						fixed := normalizer.Feed(chunk)
-						if len(fixed) > 0 {
-							buffer = append(buffer, fixed...)
-							cdnBytesWritten += int64(len(fixed))
-							sessionBytesWritten += int64(len(fixed))
+						now := time.Now()
+						if now.Sub(connectedAt) >= quickCloseWindow {
+							quickCloses = 0
 						}
-						lastChunk = time.Now()
+						buffer = append(buffer, chunk...)
+						cdnBytesWritten += int64(len(chunk))
+						sessionBytesWritten += int64(len(chunk))
+						lastChunk = now
+						lastChunkAt = now
 					}
 					if len(buffer) >= recordFlushBytes {
 						pending := buffer
@@ -325,6 +332,16 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						stopThis = true
 						break
 					}
+					if _, done := j.durationRemaining(sessionStart); done {
+						j.emit("log", fmt.Sprintf("Duration limit reached (%ds).", j.DurationSec))
+						j.setStats(func(s *Stats) { s.Message = "Stopped: duration limit reached" })
+						stopThis = true
+						abortJob = true
+						break
+					}
+					connectedAt = time.Now()
+					lastChunkAt = time.Time{}
+					connections++
 					dctx, cancel := context.WithCancel(j.stopContext())
 					doneWatch := make(chan struct{})
 					var stallFired atomic.Bool
@@ -378,7 +395,13 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					if j.isStopped() || stopThis {
 						break
 					}
-					streamedLongEnough := cdnBytesWritten >= minStreamBytes && time.Since(candidateStart) >= 5*time.Second
+					closedAfter := time.Since(connectedAt).Seconds()
+					if closedAfter < quickCloseWindow.Seconds() {
+						quickCloses++
+					} else {
+						quickCloses = 0
+					}
+					streamedLongEnough := cdnBytesWritten >= minStreamBytes && time.Since(candidateStart) >= quickCloseWindow
 					if !streamedLongEnough || eofReconnects >= maxEOFReconnects {
 						break
 					}
@@ -389,10 +412,18 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 						break
 					}
 					eofReconnects++
-					j.emit("log", fmt.Sprintf("Stream ended — reconnecting… (%d/%d)", eofReconnects, maxEOFReconnects))
-					if j.waitJittered(reconnectDelay(eofReconnects), 0.5, 0.75) {
-						stopThis = true
-						break
+					delay := quickCloseDelay(quickCloses)
+					tail := "Reconnecting..."
+					if delay > 0 {
+						tail = fmt.Sprintf("Reconnecting in %.0fs...", delay)
+					}
+					j.emit("log", fmt.Sprintf("The server closed the stream after %.0fs while the user is still live. %s (%d/%d)",
+						closedAfter, tail, eofReconnects, maxEOFReconnects))
+					if delay > 0 {
+						if session.waitCapped(delay, 0, 0) || j.isStopped() {
+							stopThis = true
+							break
+						}
 					}
 					continue
 				}
@@ -404,10 +435,6 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 							ioErr = fmt.Errorf("%v", r)
 						}
 					}()
-					tail := normalizer.Finish()
-					if len(tail) > 0 {
-						buffer = append(buffer, tail...)
-					}
 					if len(buffer) > 0 {
 						if _, werr := outFile.Write(buffer); werr != nil && ioErr == nil {
 							ioErr = werr
@@ -479,23 +506,8 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 			exhausted = false
 			break
 		}
-		avcConfigChanged = avcConfigChanged || normalizer.avcConfigChanged
-		spliceCount = normalizer.splices
-		reconnectCount = normalizer.reconnects
-		splicesDelta := normalizer.splices - splicesBefore
-		reconnectsDelta := normalizer.reconnects - reconnectsBefore
-		if normalizer.avcConfigChanged && !avcChangedBefore {
-			j.emit("log", fmt.Sprintf("Stream %d changed video encoding settings — re-encoding so the clip stays playable.", index))
-		}
-		if splicesDelta != 0 || reconnectsDelta != 0 {
-			parts := []string{}
-			if reconnectsDelta != 0 {
-				parts = append(parts, fmt.Sprintf("%d CDN reconnect(s)", reconnectsDelta))
-			}
-			if splicesDelta != 0 {
-				parts = append(parts, fmt.Sprintf("%d timestamp jump(s)", splicesDelta))
-			}
-			j.emit("log", fmt.Sprintf("Repaired %s in stream %d — playback will stay continuous.", strings.Join(parts, " and "), index))
+		if connections > 1 {
+			j.emit("log", fmt.Sprintf("Captured %d connection(s) in stream %d — raw FLV kept for stitching.", connections, index))
 		}
 		j.setStats(func(s *Stats) {
 			s.BytesWritten = sessionBytesWritten
@@ -593,21 +605,12 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		j.setStats(func(s *Stats) { s.Status = "converting"; s.Message = "Converting to MP4…" })
 		j.pushStats()
 		j.emit("log", "Converting to MP4…")
-		var final string
-		var converted bool
 		emitLog := func(m string) { j.emit("log", m) }
 		emitErr := func(m string) { j.emit("error", m) }
-		if avcConfigChanged || spliceCount > 0 || reconnectCount > 0 {
-			final, converted = ffconv.Convert(ffconv.ConvertOptions{
-				Output: output, Bitrate: j.Bitrate, Encoder: j.Encoder, FFmpegPath: j.FFmpegPath,
-				ForceReencode: avcConfigChanged, Validate: true, EmitLog: emitLog, EmitError: emitErr,
-			})
-		} else {
-			final, converted = ffconv.Convert(ffconv.ConvertOptions{
-				Output: output, Bitrate: j.Bitrate, Encoder: j.Encoder, FFmpegPath: j.FFmpegPath,
-				EmitLog: emitLog, EmitError: emitErr,
-			})
-		}
+		final, converted := ffconv.Convert(ffconv.ConvertOptions{
+			Output: output, Bitrate: j.Bitrate, Encoder: j.Encoder, FFmpegPath: j.FFmpegPath,
+			EmitLog: emitLog, EmitError: emitErr,
+		})
 		j.setStats(func(s *Stats) { s.OutputFile = final })
 		stopped = stopped || j.isStopped() || abortJob
 		if converted {

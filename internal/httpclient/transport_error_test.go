@@ -72,6 +72,16 @@ func TestIsTransientTransportErrorWindowsSocketTimeout(t *testing.T) {
 	}
 }
 
+func TestIsTransientTransportErrorAcceptsTransientResponse(t *testing.T) {
+	decode := fmt.Errorf("unexpected end of JSON input: %w", ErrTransientResponse)
+	if !IsTransientTransportError(decode) {
+		t.Errorf("joined transient response = false, want true")
+	}
+	if IsTransientTransportError(errors.Join(errors.New("bad json"), context.Canceled)) {
+		t.Error("cancellation must not be classified transient")
+	}
+}
+
 func TestIsTransientTransportErrorRejectsCancellationAndHTTPErrors(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

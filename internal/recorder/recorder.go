@@ -40,6 +40,10 @@ const (
 	reconnectBaseS     = 0.1
 	reconnectMaxS      = 2.0
 	minStreamBytes     = 4096
+	// Upstream 3256c34: a connection lasting >=5s resets the quick-close
+	// counter; consecutive quick closes back off 4/8/10s (capped at 10s).
+	quickCloseWindow = 5 * time.Second
+	recoveryStallS   = 5 * time.Second
 )
 
 // API is the subset of tiktok.API the recorder needs (test seam).
@@ -671,17 +675,57 @@ func (j *Job) runOnce() error {
 	return err
 }
 
-// recordURLs picks the capture path for the chosen stream. HLS playlists
-// (.m3u8) go to ffmpeg directly; FLV candidates keep the byte-level recorder
-// with its reconnect and repair logic.
+// protocolGroup is a run of consecutive candidate URLs with the same capture
+// protocol. Both HLS and FLV capture now write raw connection FLV bytes into
+// output; the conversion layer stitches the connections.
+type protocolGroup struct {
+	hls  bool
+	urls []string
+}
+
+func groupByProtocol(liveURLs []string) []protocolGroup {
+	usable := usableFromStrings(liveURLs)
+	var groups []protocolGroup
+	for _, u := range usable {
+		hls := isHLSURL(u)
+		if n := len(groups); n > 0 && groups[n-1].hls == hls {
+			groups[n-1].urls = append(groups[n-1].urls, u)
+		} else {
+			groups = append(groups, protocolGroup{hls: hls, urls: []string{u}})
+		}
+	}
+	return groups
+}
+
+// recordURLs picks the capture path for each candidate URL rather than only
+// the first one: HLS playlists (.m3u8) go to ffmpeg, FLV candidates keep the
+// byte-level recorder. A group that captures no data hands off to the next
+// protocol group; a group with data finalises the recording.
 func (j *Job) recordURLs(ctx context.Context, api API, user, roomID string, liveURLs []string, output string) error {
-	if len(liveURLs) == 0 {
+	groups := groupByProtocol(liveURLs)
+	if len(groups) == 0 {
 		return &tiktok.LiveNotFoundError{Msg: "Unable to retrieve live stream URL."}
 	}
-	if isHLSURL(liveURLs[0]) {
-		return j.recordHLS(ctx, api, user, roomID, liveURLs, output)
+	var lastErr error
+	for i, g := range groups {
+		if j.isStopped() {
+			return nil
+		}
+		if g.hls {
+			lastErr = j.recordHLS(ctx, api, user, roomID, g.urls, output)
+		} else {
+			lastErr = j.recordStream(api, user, roomID, g.urls, output)
+		}
+		if fileSizeOf(output) >= minStreamBytes || j.isStopped() ||
+			strings.HasPrefix(j.Stats().Message, "Stopped:") {
+			return lastErr
+		}
+		if lastErr != nil && i < len(groups)-1 {
+			continue
+		}
+		return lastErr
 	}
-	return j.recordStream(api, user, roomID, liveURLs, output)
+	return lastErr
 }
 
 func isHLSURL(raw string) bool {
@@ -708,6 +752,22 @@ func reconnectDelay(failures int) float64 {
 	d := reconnectBaseS * float64(int64(1)<<uint(exp))
 	if d > reconnectMaxS {
 		d = reconnectMaxS
+	}
+	return d
+}
+
+// quickCloseDelay mirrors upstream's 4/8/10s backoff for consecutive server
+// closes within 5s of connecting (a single quick close reconnects at once).
+func quickCloseDelay(quickCloses int) float64 {
+	if quickCloses <= 1 {
+		return 0
+	}
+	d := 4.0
+	for i := 2; i < quickCloses; i++ {
+		d *= 2
+		if d >= 10 {
+			return 10
+		}
 	}
 	return d
 }

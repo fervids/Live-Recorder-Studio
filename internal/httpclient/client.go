@@ -616,10 +616,17 @@ func (c *Client) Commit(context string) {
 // does not satisfy syscall.Errno.Timeout() there, so net.Error.Timeout() misses it.
 const windowsWSAETIMEDOUT = syscall.Errno(10060)
 
+// ErrTransientResponse marks a malformed/empty/truncated API response that
+// must be treated as transient rather than a definitive answer from TikTok.
+var ErrTransientResponse = errors.New("transient non-JSON API response")
+
 // IsTransientTransportError mirrors is_transient_transport_error.
 func IsTransientTransportError(err error) bool {
 	if errors.Is(err, context.Canceled) {
 		return false
+	}
+	if errors.Is(err, ErrTransientResponse) {
+		return true
 	}
 	for e := err; e != nil; e = errors.Unwrap(e) {
 		if isTransientLeaf(e) {

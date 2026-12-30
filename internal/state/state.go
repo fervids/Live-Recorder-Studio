@@ -719,16 +719,17 @@ func (s *State) mergeLoad(p store.Payload) {
 			profile = &v
 		}
 		acc := &Account{
-			Username:      name,
-			Platform:      plat,
-			AutoRecord:    truthy(raw["auto_record"]),
-			Added:         toFloatLoose(raw["added"], float64(time.Now().Unix())),
-			RoomID:        strValue(raw["room_id"]),
-			Streams:       []tiktok.Stream{},
-			CookieProfile: profile,
-			Tags:          normalizeTags(raw["tags"]),
-			Notes:         truncateRunes(strValue(raw["notes"]), 2000),
-			Priority:      clampInt(toIntLoose(raw["priority"], 0), 0, 100),
+			Username:       name,
+			Platform:       plat,
+			AutoRecord:     truthy(raw["auto_record"]),
+			Added:          toFloatLoose(raw["added"], float64(time.Now().Unix())),
+			RoomID:         strValue(raw["room_id"]),
+			RoomResolvedAt: toFloatLoose(raw["room_resolved_at"], 0),
+			Streams:        []tiktok.Stream{},
+			CookieProfile:  profile,
+			Tags:           normalizeTags(raw["tags"]),
+			Notes:          truncateRunes(strValue(raw["notes"]), 2000),
+			Priority:       clampInt(toIntLoose(raw["priority"], 0), 0, 100),
 		}
 		s.accounts[key] = acc
 	}
@@ -878,15 +879,16 @@ func (s *State) payloadLocked() store.Payload {
 			cp = *a.CookieProfile
 		}
 		accounts = append(accounts, map[string]any{
-			"username":       a.Username,
-			"platform":       a.Platform,
-			"auto_record":    a.AutoRecord,
-			"added":          a.Added,
-			"room_id":        a.RoomID,
-			"cookie_profile": cp,
-			"tags":           a.Tags,
-			"notes":          a.Notes,
-			"priority":       a.Priority,
+			"username":         a.Username,
+			"platform":         a.Platform,
+			"auto_record":      a.AutoRecord,
+			"added":            a.Added,
+			"room_id":          a.RoomID,
+			"room_resolved_at": a.RoomResolvedAt,
+			"cookie_profile":   cp,
+			"tags":             a.Tags,
+			"notes":            a.Notes,
+			"priority":         a.Priority,
 		})
 	}
 	for _, key := range s.order {
@@ -1208,8 +1210,19 @@ func (s *State) broadcastAccounts() {
 	s.Broadcast("accounts", map[string]any{"accounts": s.AccountsPublic(false)})
 }
 
+// SetFetchOverrideForTest replaces the network fetcher in checkAccountClaimed.
+func (s *State) SetFetchOverrideForTest(fn func(username, liveURL, roomID string) liveinfo.Info) {
+	s.mu.Lock()
+	s.fetchOverride = fn
+	s.mu.Unlock()
+}
+
 // insertAccount mirrors _insert_account, returning (public, created).
 func (s *State) insertAccount(input string) (map[string]any, bool) {
+	return s.insertAccountWithRoom(input, "")
+}
+
+func (s *State) insertAccountWithRoom(input, roomID string) (map[string]any, bool) {
 	provider, username, url, _ := platform.Detect(input)
 	if provider == nil {
 		provider = platform.Get("tiktok")
@@ -1230,6 +1243,9 @@ func (s *State) insertAccount(input string) (map[string]any, bool) {
 		}
 	}
 	if name == "" {
+		name = roomID
+	}
+	if name == "" {
 		return nil, false
 	}
 	key := strings.ToLower(name)
@@ -1245,6 +1261,7 @@ func (s *State) insertAccount(input string) (map[string]any, bool) {
 		Username:      name,
 		Platform:      platformID,
 		Added:         float64(time.Now().Unix()),
+		RoomID:        roomID,
 		Streams:       []tiktok.Stream{},
 		CookieProfile: &cp,
 		Tags:          []string{},

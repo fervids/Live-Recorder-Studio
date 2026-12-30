@@ -88,10 +88,14 @@ func truncate(s string, n int) string {
 }
 
 const (
-	BaseURL    = "https://www.tiktok.com"
+	BaseURL  = "https://www.tiktok.com"
+	APIURL   = "https://www.tiktok.com/api-live/user/room/"
+	EulerAPI = "https://tiktok.eulerstream.com"
+)
+
+// Endpoints kept as vars so room-check and TikRec retry tests can use loopback.
+var (
 	WebcastURL = "https://webcast.tiktok.com"
-	APIURL     = "https://www.tiktok.com/api-live/user/room/"
-	EulerAPI   = "https://tiktok.eulerstream.com"
 	TikrecAPI  = "https://tikrec.com"
 )
 
@@ -409,7 +413,8 @@ func (a *API) observeResponse(kind string, status int, latency float64, headers 
 }
 
 // getBrowser mirrors _get_browser (paced, measured, one bounded retry).
-func (a *API) getBrowser(ctx context.Context, rawURL, kind, referer string, params url.Values, allowRedirects, retry bool) (*Response, error) {
+func (a *API) getBrowser(ctx context.Context, rawURL, kind, referer string, params url.Values, allowRedirects, retry bool) (resp *Response, err error) {
+	defer func() { err = a.maybeProxyHint(err) }()
 	if params != nil && len(params) > 0 {
 		sep := "?"
 		if strings.Contains(rawURL, "?") {

@@ -258,6 +258,16 @@ func (j *Job) waitBackoff(seconds float64, spread, low float64) bool {
 	return j.waitJittered(seconds, spread, low)
 }
 
+// durationRemaining returns the seconds left in a session and whether the
+// DurationSec limit has been reached. Zero, false means no duration limit.
+func (j *Job) durationRemaining(sessionStart time.Time) (float64, bool) {
+	if j.DurationSec <= 0 {
+		return 0, false
+	}
+	remaining := float64(j.DurationSec) - time.Since(sessionStart).Seconds()
+	return remaining, remaining <= 0
+}
+
 // captureSession holds the shared refresh/reconnect state for one FLV or HLS
 // capture session, so URL expiry and throttling are handled consistently.
 type captureSession struct {
@@ -269,6 +279,7 @@ type captureSession struct {
 	budget         *failureBudget
 	lastStatus     int
 	lastRetryAfter string
+	started        time.Time
 }
 
 func newCaptureSession(j *Job, api API, user, roomID string, liveURLs []string) *captureSession {
@@ -280,7 +291,56 @@ func newCaptureSession(j *Job, api API, user, roomID string, liveURLs []string) 
 		liveURLs: liveURLs,
 		tried:    map[string]bool{},
 		budget:   newFailureBudget(),
+		started:  time.Now(),
 	}
+}
+
+// cappedDelay clamps a backoff to the session's remaining DurationSec and
+// reports whether the session has already run out of time.
+func (s *captureSession) cappedDelay(seconds, spread float64) (float64, bool) {
+	if s.job.isStopped() {
+		return 0, true
+	}
+	if s.job.DurationSec > 0 {
+		remaining, done := s.job.durationRemaining(s.started)
+		if done {
+			s.job.emit("log", fmt.Sprintf("Duration limit reached (%ds).", s.job.DurationSec))
+			s.job.setStats(func(st *Stats) {
+				st.Status = "stopped"
+				st.Message = "Stopped: duration limit reached"
+			})
+			s.job.pushStats()
+			return 0, true
+		}
+		// waitJittered can overshoot by up to (1+spread), so divide to keep
+		// even the jittered wait inside the remaining duration.
+		capS := remaining
+		if spread > 0 {
+			capS = remaining / (1 + spread)
+		}
+		seconds = math.Min(seconds, capS)
+	}
+	return seconds, false
+}
+
+// waitCapped backs off (honoring the test waitFn) without exceeding the
+// session's remaining DurationSec, returning true when stopped or out of time.
+func (s *captureSession) waitCapped(seconds, spread, low float64) bool {
+	d, done := s.cappedDelay(seconds, spread)
+	if done {
+		return true
+	}
+	return s.job.waitBackoff(d, spread, low)
+}
+
+// waitCappedReal is waitCapped without the test waitFn override: used for
+// network-error retries where real elapsed time drives stall detection.
+func (s *captureSession) waitCappedReal(seconds, spread, low float64) bool {
+	d, done := s.cappedDelay(seconds, spread)
+	if done {
+		return true
+	}
+	return s.job.waitJittered(d, spread, low)
 }
 
 func (s *captureSession) noteAttempt(url string) {
@@ -371,7 +431,10 @@ func (s *captureSession) refreshOnExhaustion(currentURL string, lastErr error) (
 		j.emit("log", fmt.Sprintf("Stream candidates exhausted — backing off %.1fs and refreshing…", delay))
 	}
 	j.setStats(func(st *Stats) { st.Message = "Reconnecting — refreshing stream…" })
-	if j.waitBackoff(delay, 0.25, 0.75) {
+	if s.waitCapped(delay, 0.25, 0.75) {
+		return false, "stopped"
+	}
+	if j.isStopped() {
 		return false, "stopped"
 	}
 

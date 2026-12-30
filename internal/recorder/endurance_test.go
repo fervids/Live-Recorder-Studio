@@ -1,6 +1,7 @@
 package recorder
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -513,23 +514,24 @@ func TestEnduranceHLSMissingFFmpegFailsFast(t *testing.T) {
 	}
 }
 
-func TestEnduranceHLSAppendAttemptsStayContinuous(t *testing.T) {
+func TestEnduranceHLSAppendAttemptsStayRaw(t *testing.T) {
 	dir := t.TempDir()
 	out := filepath.Join(dir, "hls_flv.mp4")
-	part1 := filepath.Join(dir, "part1.flv")
-	part2 := filepath.Join(dir, "part2.flv")
-	if err := os.WriteFile(part1, enduranceValidFLV(), 0o644); err != nil {
+	part1 := enduranceValidFLV()
+	part2 := enduranceValidFLV()
+	p1 := filepath.Join(dir, "part1.flv")
+	p2 := filepath.Join(dir, "part2.flv")
+	if err := os.WriteFile(p1, part1, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(part2, enduranceValidFLV(), 0o644); err != nil {
+	if err := os.WriteFile(p2, part2, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	norm := NewFlvTimestampNormalizer()
-	first, err := appendHLSAttemptFLV(out, part1, norm)
+	first, err := appendHLSAttemptFLV(out, p1)
 	if err != nil || first < minStreamBytes {
 		t.Fatalf("first append = %d, err=%v", first, err)
 	}
-	second, err := appendHLSAttemptFLV(out, part2, norm)
+	second, err := appendHLSAttemptFLV(out, p2)
 	if err != nil || second < minStreamBytes {
 		t.Fatalf("second append = %d, err=%v", second, err)
 	}
@@ -537,14 +539,12 @@ func TestEnduranceHLSAppendAttemptsStayContinuous(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if int64(len(data)) != first+second {
-		t.Errorf("output size = %d, want %d", len(data), first+second)
+	want := append(append([]byte{}, part1...), part2...)
+	if !bytes.Equal(data, want) {
+		t.Errorf("raw append altered capture bytes: got %d, want %d", len(data), len(want))
 	}
-	if strings.Count(string(data), "FLV") != 1 {
-		t.Errorf("continuous output has %d FLV headers, want 1", strings.Count(string(data), "FLV"))
-	}
-	if !strings.Contains(string(data), "FLV") || data[0] != 'F' || data[1] != 'L' || data[2] != 'V' {
-		t.Error("output is not a valid FLV stream")
+	if strings.Count(string(data), "FLV") != 2 {
+		t.Errorf("raw output has %d FLV headers, want 2 (stitcher handles dedup)", strings.Count(string(data), "FLV"))
 	}
 
 	// A non-FLV attempt must be discarded without touching the output.
@@ -553,7 +553,7 @@ func TestEnduranceHLSAppendAttemptsStayContinuous(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := len(data)
-	n, err := appendHLSAttemptFLV(out, bad, norm)
+	n, err := appendHLSAttemptFLV(out, bad)
 	if err != nil || n != 0 {
 		t.Fatalf("bad append = %d, err=%v, want 0/nil", n, err)
 	}

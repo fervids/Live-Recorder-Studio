@@ -706,10 +706,11 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	accProfile := accRef.CookieProfile
 	roomID := accRef.RoomID
 	roomResolvedAt := accRef.RoomResolvedAt
+	manualRoom := roomID != "" && roomResolvedAt == 0
 	s.mu.Unlock()
 
 	cookies, deviceID := s.cookieProfile(accProfile)
-	if roomID != "" && float64(time.Now().Unix())-roomResolvedAt > 86400 {
+	if roomID != "" && !manualRoom && float64(time.Now().Unix())-roomResolvedAt > 86400 {
 		roomID = ""
 	}
 	// Determine platform for this account (defaults to tiktok).
@@ -855,10 +856,10 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	} else if avatarGateHit {
 		accNow.AvatarCacheRetryAt = float64(time.Now().Unix()) + 3600
 	}
-	if resolvedName := SanitizeUsername(info.Username); resolvedName != "" {
+	if resolvedName := SanitizeUsername(info.Username); resolvedName != "" && !manualRoom {
 		accNow.Username = resolvedName
 	}
-	if info.RoomID != "" {
+	if info.RoomID != "" && !manualRoom {
 		accNow.RoomResolvedAt = float64(time.Now().Unix())
 	}
 	if !info.IsLive && !unknown {
@@ -999,6 +1000,16 @@ const quickAddErrorMsg = "Could not resolve live status right now. Please try ag
 // QuickAddAndResolve mirrors quick_add_and_resolve.
 // cancelCh may be nil; closed means cancelled.
 func (s *State) QuickAddAndResolve(username string, cancelCh <-chan struct{}) (map[string]any, bool, string) {
+	return s.quickAddAndResolve(func() (map[string]any, bool) { return s.insertAccount(username) }, cancelCh)
+}
+
+// QuickAddRoomID adds an account for a caller-supplied numeric room ID and
+// stores room_id so checks resolve the stream without a username lookup.
+func (s *State) QuickAddRoomID(roomID string, cancelCh <-chan struct{}) (map[string]any, bool, string) {
+	return s.quickAddAndResolve(func() (map[string]any, bool) { return s.insertAccountWithRoom(roomID, roomID) }, cancelCh)
+}
+
+func (s *State) quickAddAndResolve(insert func() (map[string]any, bool), cancelCh <-chan struct{}) (map[string]any, bool, string) {
 	cancelled := func() bool {
 		if cancelCh == nil {
 			return false
@@ -1013,7 +1024,7 @@ func (s *State) QuickAddAndResolve(username string, cancelCh <-chan struct{}) (m
 	if cancelled() {
 		return nil, false, ""
 	}
-	account, added := s.insertAccount(username)
+	account, added := insert()
 	if account == nil {
 		return nil, false, ""
 	}
