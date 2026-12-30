@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 )
 
 func mustFFmpeg(t *testing.T) string {
@@ -320,7 +322,7 @@ func TestTrimPreciseIntegration(t *testing.T) {
 		t.Fatalf("trimmed duration = %v, want ~1.0 (±0.3)", probed.Duration)
 	}
 	// Sidecar + thumbnail finalize artifacts.
-	raw, err := os.ReadFile(filepath.Join(dir, "source_trim.json"))
+	raw, err := os.ReadFile(filepath.Join(dir, recordings.CompanionDir, "source_trim.json"))
 	if err != nil {
 		t.Fatalf("sidecar missing: %v", err)
 	}
@@ -332,7 +334,7 @@ func TestTrimPreciseIntegration(t *testing.T) {
 		side["trim_start"] != 0.5 || side["trim_end"] != 1.5 {
 		t.Fatalf("sidecar = %v", side)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "source_trim.jpg")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, recordings.CompanionDir, "source_trim.jpg")); err != nil {
 		t.Fatalf("thumbnail missing: %v", err)
 	}
 	// Progress: monotonic, bounded, ends at 100.

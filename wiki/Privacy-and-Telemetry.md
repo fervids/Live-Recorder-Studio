@@ -25,7 +25,7 @@ Cookies are only ever sent to TikTok. Like any server, each of these services se
 | `%LOCALAPPDATA%\TikTokLiveRecorder\cookies*.json` | Cookie profiles |
 | `%LOCALAPPDATA%\TikTokLiveRecorder\runtime\` | Boot screen and Edge/WebView2 runtime profiles |
 | `%LOCALAPPDATA%\TikTokLiveRecorder\telemetry_state.json` | Telemetry installation ID + unsent event queue |
-| `Videos\TikTokRecorder\` | Recordings, thumbnails, sidecars |
+| `Videos\TikTokRecorder\` | Recordings; each creator folder also has a hidden `.recorder-data` with thumbnails and recording details |
 
 Cookie profiles contain login secrets, so don't share them. The app never displays them and backups leave them out on purpose.
 

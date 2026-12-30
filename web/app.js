@@ -4199,7 +4199,7 @@ function pumpProxySeek() {
   }
   state.proxy.seekSeq = state.presentedSeq.proxy;
   try {
-    // Exact assignment: the proxy is all-intra, so every frame is seekable.
+    // Exact assignment: the proxy has frequent keyframes, so any frame is quick to reach.
     v.currentTime = target;
   } catch (_) {
     finishProxySeek();
@@ -5012,7 +5012,7 @@ async function openRecordingPlayer(rec) {
   player.play().catch(() => {});
   // Load the timeline strip right away; it paints as soon as it arrives.
   scheduleFilmstrip();
-  // Build the all-intra scrub proxy in the background, after initial playback
+  // Build the scrub proxy in the background, after initial playback
   // has settled, so first-frame playback is not competing with the encoder.
   prepareScrubProxy(rec, token, 700);
 
@@ -7362,7 +7362,7 @@ scrubTrack.addEventListener("pointerdown", (ev) => {
   $("#recordingPlayer").pause();
   updatePlayToggle();
   const target = scrubFraction(ev) * playerDuration();
-  // The all-intra proxy follows every pointer move frame by frame; without it
+  // The scrub proxy follows every pointer move frame by frame; without it
   // fall back to exact (not keyframe) seeks on the main video.
   state.scrubPreviewMode = seekProxyTo(target);
   if (!state.scrubPreviewMode) seekTo(target, true);

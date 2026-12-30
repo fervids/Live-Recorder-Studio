@@ -2,7 +2,7 @@
 
 | Setting | Default | Notes |
 |---|---|---|
-| Output folder | `Videos\TikTokRecorder` | MP4s, thumbnails and sidecars go here; **Browse…** opens Explorer's folder picker |
+| Output folder | `Videos\TikTokRecorder` | MP4s go here, in a folder per creator; **Browse…** opens Explorer's folder picker |
 | File name | `{creator} - {date} {time}` | Name pattern for new recordings; see [File names](Recording.md#file-names) |
 | Poll interval | 90 s | How often regular accounts are checked (auto-record accounts check every ~60 s) |
 | Auto-record | Off | Master switch; records live accounts whose per-account toggle is also on |

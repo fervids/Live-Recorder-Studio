@@ -92,6 +92,8 @@ func (l *Library) deleteRecordingFile(path string, sidecar *Sidecar, syncTimeout
 	}
 	if len(remaining) > 0 {
 		_ = l.MarkPendingDelete(path)
+	} else {
+		l.removeEmptyDirs(path)
 	}
 	return Deleted
 }
@@ -155,6 +157,7 @@ func (l *Library) RetryPendingDeletes() int {
 			continue
 		}
 		_ = l.ClearPendingDelete(path)
+		l.removeEmptyDirs(path)
 		removed++
 	}
 	return removed

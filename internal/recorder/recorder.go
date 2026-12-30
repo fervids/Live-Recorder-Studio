@@ -18,6 +18,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/naming"
+	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -405,8 +406,8 @@ func (j *Job) buildOutputPath(user string) (string, error) {
 		raw := filepath.Join(root, filename)
 		final := ffconv.Renamed(raw, ".mp4")
 		honest := ffconv.Renamed(raw, ".flv")
-		sidecar := strings.TrimSuffix(final, filepath.Ext(final)) + ".json"
-		thumb := strings.TrimSuffix(final, filepath.Ext(final)) + ".jpg"
+		sidecar := recordings.CompanionPath(final, ".json")
+		thumb := recordings.CompanionPath(final, ".jpg")
 		collision := false
 		for _, p := range []string{raw, final, honest, sidecar, thumb} {
 			if _, err := os.Lstat(p); err == nil {
@@ -625,6 +626,7 @@ func (j *Job) runOnce() error {
 		return err
 	}
 	j.setStats(func(s *Stats) { s.OutputFile = output })
+	defer j.discardEmptyOutput()
 	if j.isStopped() {
 		return nil
 	}
@@ -659,6 +661,29 @@ func (j *Job) runOnce() error {
 		return j.recordURLs(ctx, api, user, roomID, fresh, output2)
 	}
 	return err
+}
+
+// discardEmptyOutput removes a capture that ended without receiving any data,
+// and the creator folder if that leaves it empty.
+func (j *Job) discardEmptyOutput() {
+	output := j.Stats().OutputFile
+	if output == "" {
+		return
+	}
+	if st, err := os.Lstat(output); err == nil {
+		if !st.Mode().IsRegular() || st.Size() > 0 || os.Remove(output) != nil {
+			return
+		}
+		j.setStats(func(s *Stats) { s.OutputFile = "" })
+	}
+	if j.OutputDir == "" {
+		return
+	}
+	// A junction is not IsDir, so a creator folder linked elsewhere stays.
+	dir := filepath.Dir(output)
+	if st, err := os.Lstat(dir); err == nil && st.IsDir() {
+		_ = os.Remove(dir)
+	}
 }
 
 // protocolGroup is a run of consecutive candidate URLs with the same capture

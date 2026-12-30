@@ -85,6 +85,7 @@ func TestListFindsAndExcludes(t *testing.T) {
 	writeFile(t, filepath.Join(out, "creator1", "half.mp4.partial"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "half2.partial.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.tmp.mp4"), "x")
+	writeFile(t, filepath.Join(out, "creator1", "clip.scrub-v4.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.scrub-v3.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.scrub-v2.mp4"), "x")
 	writeFile(t, filepath.Join(out, "creator1", "clip.scrub.mp4"), "x")
@@ -318,7 +319,7 @@ func TestThumbnailJPEG(t *testing.T) {
 	if len(body) < 3 || body[0] != 0xFF || body[1] != 0xD8 || body[2] != 0xFF {
 		t.Fatalf("not JPEG magic: % x...", body[:min(8, len(body))])
 	}
-	cached := filepath.Join(out, "creator1", "rec.jpg")
+	cached := filepath.Join(out, "creator1", CompanionDir, "rec.jpg")
 	if st, err := os.Stat(cached); err != nil || st.Size() == 0 {
 		t.Fatalf("cached thumbnail missing: %v", err)
 	}
@@ -338,7 +339,7 @@ func TestScrubProxy(t *testing.T) {
 	makeMP4(t, ffmpeg, rec)
 
 	proxy := ScrubProxyPath(rec)
-	if filepath.Base(proxy) != "rec.scrub-v3.mp4" {
+	if filepath.Base(proxy) != "rec.scrub-v4.mp4" {
 		t.Fatalf("ScrubProxyPath = %q", proxy)
 	}
 	if src, ok := ScrubProxySource(proxy); !ok || src != rec {
@@ -403,23 +404,23 @@ func TestSidecarRoundTripAndPaths(t *testing.T) {
 		t.Fatalf("ReadSidecar = %+v, want %+v", got, s)
 	}
 	// Python ensure_ascii=False: '&' stays literal in the file.
-	raw, _ := os.ReadFile(filepath.Join(out, "creator1", "rec.json"))
+	raw, _ := os.ReadFile(filepath.Join(out, "creator1", CompanionDir, "rec.json"))
 	if !strings.Contains(string(raw), "T & T") {
 		t.Fatalf("sidecar JSON escapes HTML: %s", raw)
 	}
 
 	// SidecarPaths gating (state.py:603-613).
 	good := SidecarPaths(rec, &s)
-	if len(good) != 10 || good[0] != withExt(rec, ".json") || good[1] != withExt(rec, ".jpg") {
+	if len(good) != 17 || good[0] != withExt(rec, ".json") || good[1] != withExt(rec, ".jpg") {
 		t.Fatalf("validated SidecarPaths = %v", good)
 	}
 	other := s
 	other.File = "other.mp4"
-	if gated := SidecarPaths(rec, &other); len(gated) != 8 {
-		t.Fatalf("mismatched sidecar SidecarPaths = %v, want 8 media-cache paths only", gated)
+	if gated := SidecarPaths(rec, &other); len(gated) != 15 {
+		t.Fatalf("mismatched sidecar SidecarPaths = %v, want 15: media caches and CompanionDir", gated)
 	}
-	if legacy := SidecarPaths(rec, nil); len(legacy) != 10 {
-		t.Fatalf("nil-sidecar SidecarPaths = %v, want 10 (legacy behavior)", legacy)
+	if legacy := SidecarPaths(rec, nil); len(legacy) != 17 {
+		t.Fatalf("nil-sidecar SidecarPaths = %v, want 17 (legacy behavior)", legacy)
 	}
 	_ = lib
 }

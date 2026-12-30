@@ -113,10 +113,8 @@ func validateTrimArgsFull(src, out string, startSec, endSec float64, mode string
 	if !strings.EqualFold(filepath.Ext(out), ".mp4") {
 		return "", trimErr("Output file must be an .mp4 file")
 	}
-	for _, f := range []string{out, withExt(out, ".json"), withExt(out, ".jpg")} {
-		if lexists(f) {
-			return "", trimErr("Output file or companion already exists")
-		}
+	if lexists(out) {
+		return "", trimErr("Output file already exists")
 	}
 	if !isFinite(startSec) {
 		return "", trimErr("start must be a finite number")

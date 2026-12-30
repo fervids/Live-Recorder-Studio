@@ -18,27 +18,31 @@ import (
 // lives in build_scrub_proxy (state.py:3764-3777); there is no scrub-proxy
 // generation in video_editor.py.
 const (
-	ScrubProxyPortraitWidth  = 720
-	ScrubProxyLandscapeWidth = 1280
-	ScrubProxyCRF            = 24
-	ScrubProxyPreset         = "veryfast"
-	ScrubProxyTimeout        = 4 * time.Hour // SCRUB_PROXY_TIMEOUT_S (state.py:749)
+	scrubTempSuffix          = ".scrub.tmp.mp4"
+	ScrubProxyPortraitWidth  = 540
+	ScrubProxyLandscapeWidth = 960
+	ScrubProxyCRF            = 27
+	// A keyframe every 10 frames and no B-frames seeks as fast as all-intra
+	// at about a fifth of the size.
+	ScrubProxyGOP     = 10
+	ScrubProxyPreset  = "veryfast"
+	ScrubProxyTimeout = 4 * time.Hour // SCRUB_PROXY_TIMEOUT_S (state.py:749)
 )
 
-// ScrubProxyPath returns the cached all-intra scrub proxy beside a recording
-// (state.py:714): <stem>.scrub-v3.mp4.
+// ScrubProxyPath returns the cached scrub proxy of a recording
+// (state.py:714): <stem>.scrub-v4.mp4 in CompanionDir.
 func ScrubProxyPath(recording string) string {
-	return withExt(recording, ScrubProxySuffix)
+	return CompanionPath(recording, ScrubProxySuffix)
 }
 
 // ScrubProxySource returns the recording a scrub proxy belongs to
-// (state.py:719), or false when the name does not fit the v2 suffix.
+// (state.py:719), or false when the name does not fit the suffix.
 func ScrubProxySource(proxy string) (string, bool) {
 	base := filepath.Base(proxy)
 	if !strings.HasSuffix(base, ScrubProxySuffix) {
 		return "", false
 	}
-	return filepath.Join(filepath.Dir(proxy), strings.TrimSuffix(base, ScrubProxySuffix)+".mp4"), true
+	return filepath.Join(filepath.Dir(filepath.Dir(proxy)), strings.TrimSuffix(base, ScrubProxySuffix)+".mp4"), true
 }
 
 // ScrubProxyReady ports scrub_proxy_ready (state.py:726): a non-empty proxy
@@ -62,12 +66,12 @@ func scrubProxyReady(recording, proxy string) bool {
 }
 
 // EnsureScrubProxy ports build_scrub_proxy (state.py:3741): generate the
-// near-native all-intra proxy beside recording when not already ready,
+// small fast-seeking proxy in CompanionDir when not already ready,
 // via a .scrub.tmp.mp4 temp file atomically renamed into place. It is a
 // no-op (nil) when the proxy is already ready (state.py:3758), unlinks a
 // symlinked proxy first (state.py:3753), and discards the fresh proxy if
 // the recording was pending-delete or vanished mid-encode (state.py:3790).
-// Python's prune_scrub_proxies cache bound (state.py:3659) is not ported.
+// Older proxies beyond maxScrubProxies are then removed.
 func (l *Library) EnsureScrubProxy(ctx context.Context, recording string) error {
 	path, ok := l.SafePath(recording, true)
 	if !ok {
@@ -86,10 +90,12 @@ func (l *Library) EnsureScrubProxy(ctx context.Context, recording string) error 
 		return nil
 	}
 
-	tmp := withExt(path, ".scrub.tmp.mp4") // state.py:3761
+	if err := EnsureCompanionDir(path); err != nil {
+		return fmt.Errorf("recordings: creating companion folder: %w", err)
+	}
+	tmp := CompanionPath(path, scrubTempSuffix) // state.py:3761
 	ffmpeg := ffconv.ResolveFFmpeg(l.ffmpegConfig())
-	// Exact argv from state.py:3764-3777 (raw ffmpeg in Python; resolved here),
-	// plus timestamp preservation.
+	// Based on state.py:3764-3777, with smaller output and timestamp preservation.
 	//
 	// The player seeks this proxy and the full-quality recording to the same
 	// time value and swaps between them (proxy while stepping/dragging, the
@@ -109,7 +115,7 @@ func (l *Library) EnsureScrubProxy(ctx context.Context, recording string) error 
 		"-vf", scale,
 		"-c:v", "libx264", "-preset", ScrubProxyPreset,
 		"-crf", fmt.Sprint(ScrubProxyCRF),
-		"-g", "1", "-keyint_min", "1", "-sc_threshold", "0",
+		"-g", fmt.Sprint(ScrubProxyGOP), "-keyint_min", fmt.Sprint(ScrubProxyGOP), "-sc_threshold", "0", "-bf", "0",
 		"-pix_fmt", "yuv420p", "-fps_mode", "passthrough",
 		"-enc_time_base", "demux",
 		"-threads", "2", "-movflags", "+faststart", tmp,
@@ -145,6 +151,7 @@ func (l *Library) EnsureScrubProxy(ctx context.Context, recording string) error 
 		_ = os.Remove(proxy)
 		return errors.New("recordings: recording vanished while scrub proxy was building")
 	}
+	l.pruneScrubProxies()
 	return nil
 }
 

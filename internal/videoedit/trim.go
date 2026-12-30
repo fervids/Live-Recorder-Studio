@@ -15,11 +15,12 @@ import (
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
+	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 )
 
 // claimTrimOutput picks <stem>_trim.mp4 beside src, then <stem>_trim-2.mp4,
 // -3, ... (server.py _video_output_path, _VIDEO_MAX_COLLISIONS=99). A
-// candidate is taken when the mp4 or either companion (.json/.jpg) lexists.
+// candidate is taken when the mp4 lexists; leftover companions are replaced.
 func claimTrimOutput(src string) (string, error) {
 	dir := filepath.Dir(src)
 	base := filepath.Base(src)
@@ -30,14 +31,7 @@ func claimTrimOutput(src string) (string, error) {
 			name = fmt.Sprintf("%s_trim-%d.mp4", stem, i)
 		}
 		candidate := filepath.Join(dir, name)
-		taken := false
-		for _, f := range []string{candidate, withExt(candidate, ".json"), withExt(candidate, ".jpg")} {
-			if lexists(f) {
-				taken = true
-				break
-			}
-		}
-		if !taken {
+		if !lexists(candidate) {
 			return candidate, nil
 		}
 	}
@@ -147,7 +141,7 @@ func trimToPath(ctx context.Context, ffmpegPath, src, dst string, startSec, endS
 
 // cleanupTrimOutput mirrors _cleanup (video_editor.py:149).
 func cleanupTrimOutput(out string) {
-	for _, f := range []string{out, withExt(out, ".json"), withExt(out, ".jpg")} {
+	for _, f := range []string{out, recordings.CompanionPath(out, ".json"), recordings.CompanionPath(out, ".jpg")} {
 		_ = os.Remove(f)
 	}
 }
@@ -261,7 +255,7 @@ func runFFmpegSimple(ctx context.Context, args []string, timeout time.Duration, 
 // sidecar with trim fields, write <clip>.json, and extract a thumbnail at
 // min(1, duration/2) — thumbnail failures only remove the partial .jpg.
 func finalizeTrim(ctx context.Context, ffmpeg, src, dst string, duration, start, end float64, mode string) {
-	data := readSidecarMap(withExt(src, ".json"))
+	data := readSidecarMap(recordings.ExistingCompanion(src, ".json"))
 	var size int64
 	if st, err := os.Stat(dst); err == nil {
 		size = st.Size()
@@ -273,8 +267,11 @@ func finalizeTrim(ctx context.Context, ffmpeg, src, dst string, duration, start,
 	data["trim_start"] = start
 	data["trim_end"] = end
 	data["trim_mode"] = mode
+	if recordings.EnsureCompanionDir(dst) != nil {
+		return
+	}
 	if buf, err := marshalSidecar(data); err == nil {
-		_ = os.WriteFile(withExt(dst, ".json"), buf, 0o644)
+		_ = os.WriteFile(recordings.CompanionPath(dst, ".json"), buf, 0o644)
 	}
 
 	thumbAt := duration / 2.0
@@ -284,7 +281,7 @@ func finalizeTrim(ctx context.Context, ffmpeg, src, dst string, duration, start,
 	if thumbAt > 1 {
 		thumbAt = 1
 	}
-	thumb := withExt(dst, ".jpg")
+	thumb := recordings.CompanionPath(dst, ".jpg")
 	args := []string{
 		ffmpeg, "-y", "-loglevel", "error",
 		"-ss", formatTimestamp(thumbAt), "-i", dst,

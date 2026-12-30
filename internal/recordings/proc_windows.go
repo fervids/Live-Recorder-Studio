@@ -10,3 +10,10 @@ import "syscall"
 func noWindowAttrs() *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{HideWindow: true}
 }
+
+// hideDir sets the hidden attribute; Explorer ignores a leading dot.
+func hideDir(dir string) {
+	if p, err := syscall.UTF16PtrFromString(dir); err == nil {
+		_ = syscall.SetFileAttributes(p, syscall.FILE_ATTRIBUTE_HIDDEN)
+	}
+}

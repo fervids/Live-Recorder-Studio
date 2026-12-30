@@ -13,7 +13,7 @@ import (
 
 // ThumbnailJPEG mirrors the thumbnail half of create_recording_sidecar
 // (state.py:3570-3581) plus the serving rule of /api/recordings/thumb
-// (server.py:1374): serve the cached <stem>.jpg beside the recording when
+// (server.py:1374): serve the cached <stem>.jpg from CompanionDir when
 // present; otherwise extract one frame (-ss 1 before -i, scale=320:-2,
 // -q:v 4, 120s timeout) and cache it to that same .jpg. Python generates
 // thumbnails only at conversion time and the route 404s without a cached
@@ -26,7 +26,7 @@ func (l *Library) ThumbnailJPEG(path string) ([]byte, bool) {
 	if !ok || !strings.EqualFold(filepath.Ext(rec), ".mp4") {
 		return nil, false
 	}
-	thumb := withExt(rec, ".jpg")
+	thumb := ExistingCompanion(rec, ".jpg")
 	if body, ok := readImageCache(thumb, 1); ok {
 		return body, true
 	}
@@ -37,6 +37,9 @@ func (l *Library) ThumbnailJPEG(path string) ([]byte, bool) {
 }
 
 func (l *Library) generateThumbnail(rec, thumb string) bool {
+	if EnsureCompanionDir(rec) != nil {
+		return false
+	}
 	tmp, cleanup, err := createImageTemp(thumb)
 	if err != nil {
 		return false
