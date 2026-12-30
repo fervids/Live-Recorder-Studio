@@ -19,6 +19,7 @@
   <a href="#download"><img src="assets/badges/platform.svg" width="151" height="28" alt="Runs on Windows 10 and 11"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="131" height="28" alt="MIT license"></a>
   <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><img src="assets/badges/nks-hub.svg" width="165" height="28" alt="Listed in the NKS Hub catalog"></a>
+  <a href="https://mygo.run/showcase"><img src="assets/badges/mygo.svg" width="208" height="28" alt="Listed in the MyGo showcase"></a>
 </p>
 
 <p align="center">

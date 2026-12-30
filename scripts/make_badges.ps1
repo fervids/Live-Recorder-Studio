@@ -45,6 +45,7 @@ $badges = @(
     @{ File = 'platform.svg'; Label = 'Windows'; Value = '10 / 11'; Color = '#6CB6FF'; Icon = '<path d="M1.8 2.4h10.4v7.2H1.8ZM4.6 12.2h4.8M7 9.6v2.6"/>' }
     @{ File = 'license.svg'; Label = 'License'; Value = 'MIT'; Color = '#7EE2A8'; Icon = '<path d="M3 1.6h5l3 3v7.8H3ZM5.4 7h3.2M5.4 9.6h3.2"/>' }
     @{ File = 'nks-hub.svg'; Label = 'Listed in'; Value = 'NKS Hub'; Color = '#F2C14E'; Icon = '<path d="M3.6 1.8h6.8v10.4L7 9.6l-3.4 2.6Z"/>' }
+    @{ File = 'mygo.svg'; Label = 'Listed in'; Value = 'MyGo Showcase'; Color = '#C4A7FF'; Icon = '<path d="M1.8 2.6h10.4v8.8H1.8ZM1.8 5.4h10.4M3.8 4h.01"/>' }
 )
 foreach ($b in $badges) {
     $lw = Measure-Text $b.Label 12
