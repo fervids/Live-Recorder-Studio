@@ -145,7 +145,7 @@
       "name": "Where do recordings go, and can I trim them?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Recordings, thumbnails and sidecars live under Videos\\TikTokRecorder\\ by default. From Recordings you can play a file, then hit Edit to trim by dragging in/out handles or marking points while it plays. Precise export re-encodes for frame-accurate cuts; Fast copies the stream to the nearest keyframe. Either way the result is a new _trim.mp4 file and the original is untouched. Optimize makes a file seekable and Repair fixes older timestamp-jump files."
+        "text": "Recordings are saved under Videos\\TikTokRecorder\\ by default, in a folder for each creator. From Recordings you can play a file, then hit Edit to trim by dragging in/out handles or marking points while it plays. Precise export re-encodes for frame-accurate cuts; Fast copies the stream to the nearest keyframe. Either way the clip is a new file in the same creator folder and the original is untouched. Optimize makes a file seekable and Repair fixes older timestamp-jump files."
       }
     },
     {
@@ -163,1320 +163,333 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
 <style>
-:root{
-  --ink:#0B0F14; --deep:#070A0E; --panel:#121922; --panel-2:#18212C;
-  --paper:#F3F5F7; --light:#E9EDF1;
-  --cyan:#58D6E8; --red:#FF5C5C; --green:#39D98A;
-  --muted-dark:#A9B6C4; --muted-dark-2:#8B9BAC; --muted-light:#4A5968;
-  --green-on-light:#0F6B3A; --red-on-light:#B42318;
-  --line-dark:rgba(243,245,247,.14); --line-light:rgba(11,15,20,.16);
-  --radius:12px; --wrap:1240px; --focus:#58D6E8;
-}
-*{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;font-family:"Source Sans 3",system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--ink);color:var(--paper);font-size:1.0625rem;line-height:1.55;-webkit-font-smoothing:antialiased;overflow-x:clip}
-h1,h2,h3,h4{font-family:Archivo,"Source Sans 3",system-ui,sans-serif;line-height:1.06;letter-spacing:-.015em;margin:0}
-p{margin:0}
-a{color:inherit}
-img{max-width:100%;height:auto}
-svg{display:block;max-width:100%}
-.mono,.tc{font-variant-numeric:tabular-nums;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:.9em}
-::selection{background:var(--cyan);color:var(--deep)}
-:focus-visible{outline:3px solid var(--focus);outline-offset:3px;border-radius:4px}
-.light-sec :focus-visible,.install-sec :focus-visible{outline-color:var(--green-on-light)}
-.wrap{max-width:var(--wrap);margin:0 auto;padding:0 24px}
-.skip{position:absolute;left:16px;top:-64px;z-index:60;background:var(--paper);color:var(--ink);padding:10px 16px;border-radius:0 0 8px 8px;font-weight:700;text-decoration:none;transition:top .18s ease}
-.skip:focus{top:0}
-section{scroll-margin-top:84px}
+:root{color-scheme:light;--ink:#070A0E;--panel:#121922;--paper:#fff;--soft:#EEF3F6;--cyan:#58D6E8;--red:#E11D48;--slate:#46545F;--mist:#B4C1CD;--line:#D5DDE3}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:84px}
+body{margin:0;background:var(--paper);color:var(--ink);font:1.0625rem/1.55 "Source Sans 3",system-ui,"Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,"Source Sans 3",system-ui,sans-serif;line-height:1.06;letter-spacing:-.02em;margin:0;text-wrap:balance}
+h1{font-size:clamp(2.2rem,4.6vw,3.5rem);font-weight:800}
+h2{font-size:clamp(1.8rem,3.4vw,2.6rem);font-weight:800}
+h3{font-size:1.2rem;font-weight:700;letter-spacing:-.01em}
+p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+a{color:inherit;text-underline-offset:3px}
+img,svg{display:block;max-width:100%}
+code,pre{font-family:ui-monospace,Consolas,monospace;font-size:.9em;overflow-wrap:anywhere}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px;border-radius:6px}
+.dark :focus-visible{outline-color:var(--cyan)}
+.wrap{max-width:1240px;margin:0 auto;padding-inline:clamp(16px,4vw,40px)}
+.band{padding-block:clamp(56px,8vw,112px)}
+.dark{background:var(--ink);color:#fff}
+.skip{position:absolute;left:16px;top:-80px;z-index:9;background:var(--cyan);color:var(--ink);padding:12px 18px;font-weight:700}.skip:focus{top:0}
+.lead{color:var(--slate);max-width:62ch;margin-top:16px;font-size:1.15rem}.dark .lead{color:var(--mist)}
 
-/* Header */
-.site-head{position:sticky;top:0;z-index:50;background:rgba(7,10,14,.94);backdrop-filter:blur(12px);border-bottom:1px solid var(--line-dark)}
-.head-in{display:flex;align-items:center;gap:24px;min-height:68px}
-.brand{display:flex;align-items:center;gap:11px;text-decoration:none;font-family:Archivo,sans-serif;font-weight:800;font-size:1.02rem;letter-spacing:-.01em;white-space:nowrap}
-.brand-logo{width:32px;height:32px;flex:none}
-.main-nav{display:flex;gap:4px;margin-left:auto}
-.main-nav a{text-decoration:none;color:var(--muted-dark);font-weight:600;font-size:.95rem;padding:9px 12px;border-radius:8px}
-.main-nav a:hover{color:var(--paper);background:rgba(243,245,247,.08)}
-.head-dl{margin-left:6px}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:9px;border-radius:9px;font-weight:700;text-decoration:none;border:1px solid transparent;cursor:pointer;font-family:inherit;font-size:1rem;line-height:1.2;transition:transform .15s ease,background .15s ease}
-.btn svg{flex:none}
-.btn:active{transform:translateY(1px)}
-.btn-primary{background:var(--cyan);color:var(--deep);padding:13px 20px}
-.btn-primary:hover{background:#7BE4F2;transform:translateY(-1px)}
-.btn-small{padding:9px 15px;font-size:.93rem}
-.btn-quiet{background:transparent;color:var(--paper);border-color:rgba(243,245,247,.24);padding:13px 18px}
-.btn-quiet:hover{background:rgba(243,245,247,.08)}
-.btn-kofi{background:rgba(255,94,91,.1);color:var(--paper);border-color:rgba(255,94,91,.5);padding:13px 18px}
-.btn-kofi:hover{background:rgba(255,94,91,.2);border-color:#FF5E5B;transform:translateY(-1px)}
-.btn-kofi svg{color:#FF5E5B}
-.btn-dark{background:var(--ink);color:var(--paper);padding:12px 18px}
-.btn-dark:hover{background:var(--panel-2);transform:translateY(-1px)}
-.btn-light{background:var(--paper);color:var(--deep);padding:12px 18px}
-.btn-light:hover{background:#fff;transform:translateY(-1px)}
+.site-head{position:sticky;top:0;z-index:5;background:var(--ink);color:#fff;border-bottom:1px solid #ffffff1f}
+.head-in{display:flex;align-items:center;gap:8px 20px;min-height:66px}
+.brand{display:flex;align-items:center;gap:10px;font:800 1.05rem Archivo,sans-serif;text-decoration:none;white-space:nowrap}
+.main-nav{display:flex;margin-left:auto}
+.main-nav a{flex:none;padding:12px;color:var(--mist);font-weight:600;text-decoration:none;white-space:nowrap}
+.main-nav a:hover,.main-nav [aria-current]{color:#fff}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:50px;padding:10px 22px;border:2px solid transparent;border-radius:10px;font-weight:700;text-decoration:none}
+.btn.main{background:var(--cyan);color:var(--ink)}.btn.main:hover{background:#8DE6F2}
+.btn.line{border-color:#ffffff4d}.btn.line:hover{border-color:#fff}
+.btn.ink{background:var(--ink);color:#fff}.btn.ink:hover{background:#26323E}
+.btn.small{min-height:44px;padding:6px 16px}
+.row{display:flex;flex-wrap:wrap;gap:12px}
 
-/* Shared section heads */
-.sec-head{max-width:760px}
-.eyebrow{display:flex;align-items:center;gap:9px;font-size:.82rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--cyan);margin-bottom:18px}
-.eyebrow .live-dot{width:8px;height:8px;border-radius:50%;background:var(--red);box-shadow:0 0 0 4px rgba(255,92,92,.16);flex:none}
-.sec-label{font-size:.82rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--cyan);margin-bottom:12px}
-.light-sec .sec-label,.install-sec .sec-label{color:var(--green-on-light)}
-.sec-head h2{font-size:clamp(1.8rem,3.2vw,2.6rem);font-weight:800}
-.sec-head p{margin-top:14px;font-size:1.1rem;color:var(--muted-dark)}
-.light-sec .sec-head p,.install-sec .sec-head p{color:var(--muted-light)}
-
-/* Hero + monitor wall */
-.hero{background:var(--deep);border-bottom:1px solid var(--line-dark);position:relative;overflow:hidden}
-.hero::before{content:"";position:absolute;inset:0;background:radial-gradient(60% 80% at 78% 35%,rgba(88,214,232,.11),transparent 70%);pointer-events:none}
-.hero .wrap{position:relative}
-.hero-grid{display:grid;grid-template-columns:minmax(300px,5fr) 7fr;gap:48px;padding:56px 0 64px;align-items:center}
-.hero-grid > *,.multi-grid > *,.trim-grid > *,.install-grid > *,textarea{min-width:0}
-.hero-copy{padding-top:6px}
-.hero h1{font-size:clamp(2.4rem,4.6vw,3.8rem);font-weight:900;max-width:12ch;text-wrap:balance}
-.hero h1 .accent{color:var(--cyan)}
-.hero .lede{margin-top:22px;font-size:1.18rem;line-height:1.55;color:var(--muted-dark);max-width:40ch}
-.hero-actions{display:flex;flex-wrap:wrap;gap:12px;margin-top:30px}
-.hero-facts{list-style:none;margin:30px 0 0;padding:22px 0 0;border-top:1px solid var(--line-dark);display:grid;gap:9px;color:var(--muted-dark);font-size:.96rem}
-.hero-facts li{display:flex;gap:10px;align-items:baseline}
-.hero-facts li::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--green);flex:none;transform:translateY(-1px)}
-.hero-facts li:nth-child(3)::before{background:var(--cyan)}
-.wall-head{display:flex;align-items:flex-start;gap:9px;margin-bottom:12px;font-size:.88rem;color:var(--muted-dark)}
-.wall-head .live-dot{width:8px;height:8px;border-radius:50%;background:var(--red);flex:none;margin-top:.5em}
-.wall-head strong{color:var(--paper)}
-.win-frame{background:var(--panel);border:1px solid var(--line-dark);border-radius:14px;padding:12px;box-shadow:0 24px 60px rgba(0,0,0,.38)}
-.win-bar{display:flex;align-items:center;gap:10px;padding:2px 6px 12px;font-size:.84rem;font-weight:700;color:var(--muted-dark)}
-.win-dots{display:flex;gap:6px;flex:none}
-.win-dots i{width:9px;height:9px;border-radius:50%;background:#334150;display:block}
-.win-dots i:first-child{background:rgba(255,92,92,.8)}
-.win-bar .win-meta{margin-left:auto;color:var(--muted-dark-2);font-weight:600;font-size:.78rem}
-.wall{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.mon{position:relative;display:flex;flex-direction:column;text-align:left;width:100%;padding:0;background:var(--panel-2);border:1px solid var(--line-dark);border-radius:9px;overflow:hidden;color:var(--paper);cursor:pointer;font-family:inherit;transition:transform .16s ease,border-color .16s ease}
-.mon:hover{transform:translateY(-2px)}
-.mon:active{transform:translateY(0)}
-.mon-top{display:flex;align-items:center;gap:8px;padding:9px 11px 8px;font-size:.8rem;font-weight:700;letter-spacing:.01em}
-.tally{width:9px;height:9px;border-radius:50%;background:#334150;flex:none}
-.mon-state{color:var(--muted-dark)}
-.mon-tc{margin-left:auto;font-size:.8rem;color:var(--muted-dark-2);font-variant-numeric:tabular-nums}
-.mon-screen{aspect-ratio:9/10;overflow:hidden;background:#0D1218}
-.mon-screen svg{width:100%;height:100%}
-.mon[data-state="offline"] .mon-screen{opacity:.48;filter:saturate(.35)}
-.mon[data-state="live"]{border-color:rgba(57,217,138,.55)}
-.mon[data-state="live"] .tally{background:var(--green)}
-.mon[data-state="live"] .mon-state{color:var(--green)}
-.mon[data-state="recording"]{border-color:rgba(255,92,92,.75)}
-.mon[data-state="recording"] .tally{background:var(--red);animation:blink 1.15s steps(2,start) infinite}
-.mon[data-state="recording"] .mon-state{color:var(--red)}
+.hero{padding-top:clamp(32px,4.5vw,60px);overflow:clip}
+.pitch{display:grid;grid-template-columns:1.1fr 1fr;gap:20px 56px;align-items:end}
+.pitch .lead{margin:0 0 20px}
+.pitch small{display:block;margin-top:14px;color:var(--mist);font-size:.95rem}
+.lives{display:grid;grid-template-columns:repeat(5,1fr);gap:clamp(8px,1.3vw,18px);margin-top:clamp(28px,3.4vw,44px)}
+.live{position:relative;display:block;width:100%;aspect-ratio:9/15.4;padding:0;border:0;border-radius:18px;overflow:hidden;background:var(--panel);color:#fff;font:inherit;text-align:left;cursor:pointer;box-shadow:0 0 0 0 var(--red);transition:box-shadow .2s,transform .2s}
+.live:hover{transform:translateY(-4px)}
+.live[aria-pressed=true]{box-shadow:0 0 0 4px var(--red)}
+.live>svg{position:absolute;inset:0;width:100%;height:100%}
+.live::after{content:"";position:absolute;inset:auto 0 0;height:38%;background:linear-gradient(#0000,#000c)}
+.tag{position:absolute;z-index:1;top:12px;left:12px;display:flex;align-items:center;gap:7px;padding:3px 10px;border-radius:7px;background:#000a;font-size:.9rem;font-weight:700;font-variant-numeric:tabular-nums}
+.tag i{width:9px;height:9px;border-radius:50%;background:#fff}
+[aria-pressed=true] .tag{background:var(--red)}[aria-pressed=true] .tag i{animation:blink 1.4s infinite}
 @keyframes blink{50%{opacity:.25}}
-.mon-bot{display:flex;align-items:center;gap:8px;padding:9px 11px 10px}
-.mon-name{font-weight:700;font-size:.92rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wall-status{margin-top:12px;padding:0 6px;font-size:.9rem;color:var(--muted-dark);min-height:1.4em}
-.wall-status strong{color:var(--paper);font-weight:700}
+.who{position:absolute;z-index:1;left:14px;right:10px;bottom:12px;font-weight:700;line-height:1.3}
+.who span{display:block;font-weight:400;font-size:.92rem;color:#E3E9EE}
+.said{padding-block:18px 30px;color:var(--mist);font-size:.98rem;min-height:5.2em}.said b{color:#fff;font-weight:600;overflow-wrap:anywhere}
 
-/* Live community stats */
-.live-stats{background:var(--deep);padding:52px 0 56px;border-bottom:1px solid var(--line-dark);position:relative;overflow:hidden}
-.live-stats::before{content:"";position:absolute;inset:0;background:radial-gradient(55% 90% at 12% 20%,rgba(88,214,232,.09),transparent 68%);pointer-events:none}
-.live-stats .wrap{position:relative}
-.stats-head{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:24px}
-.stats-head h2{font-size:clamp(1.6rem,2.8vw,2.2rem);font-weight:800;max-width:20ch}
-.stats-live{display:flex;align-items:center;gap:8px;color:var(--green);font-size:.78rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;margin-bottom:10px}
-.stats-pulse{width:8px;height:8px;border-radius:50%;background:var(--green);box-shadow:0 0 0 4px rgba(57,217,138,.15);flex:none;animation:livePulse 2s ease-in-out infinite}
-@keyframes livePulse{50%{box-shadow:0 0 0 8px rgba(57,217,138,0)}}
-.stats-meta{color:var(--muted-dark);font-size:.9rem;line-height:1.55;text-align:right}
-.stats-meta strong{color:var(--paper);font-weight:700}
-.stats-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-.stat-card{position:relative;overflow:hidden;background:linear-gradient(145deg,#121A24,#0C121A);border:1px solid var(--line-dark);border-radius:14px;padding:22px 24px;min-width:0}
-.stat-card::before{content:"";position:absolute;right:-40px;top:-60px;width:170px;height:170px;border-radius:50%;background:radial-gradient(circle,rgba(88,214,232,.13),transparent 68%);pointer-events:none}
-.stat-label{font-size:.78rem;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--muted-dark-2)}
-.stat-value{margin-top:12px;font-family:Archivo,"Source Sans 3",system-ui,sans-serif;font-size:clamp(2.1rem,3.6vw,2.9rem);font-weight:900;line-height:1.04;color:var(--paper);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.stat-sub{margin-top:9px;font-size:.9rem;color:var(--muted-dark)}
-.stats-foot{margin-top:18px;font-size:.86rem;color:var(--muted-dark-2)}
-.stats-foot a{color:var(--cyan);text-underline-offset:3px}
-.stats-foot a:hover{color:var(--paper)}
-@media (max-width:760px){
-  .live-stats{padding:40px 0 44px}
-  .stats-head{flex-direction:column;align-items:flex-start;gap:12px}
-  .stats-meta{text-align:left}
-  .stats-grid{grid-template-columns:1fr}
-}
+.stats{background:var(--cyan);padding-block:clamp(28px,4vw,48px)}
+.stats .wrap{display:grid;grid-template-columns:1.15fr repeat(3,auto);gap:24px clamp(24px,4vw,64px);align-items:end}
+.stats h2{font-size:1.4rem}.stats p{font-size:.95rem;margin-top:6px}
+.stats dt{font-size:1rem}.stats dl{display:contents}.stats dl div{display:flex;flex-direction:column-reverse}
+.stats dd{font:800 clamp(2rem,4.2vw,3.3rem)/1 Archivo,sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
 
-/* Real product UI */
-.showcase{background:var(--ink);padding:80px 0 88px;border-bottom:1px solid var(--line-dark)}
-.showcase .sec-head{margin-bottom:38px}
-.shot-frame{background:var(--panel);border:1px solid var(--line-dark);border-radius:14px;padding:10px;overflow:hidden;box-shadow:0 20px 56px rgba(0,0,0,.32)}
-.shot-frame img{width:100%;height:auto;border-radius:8px;background:#05080B}
-.shot-frame .win-bar{padding:2px 6px 10px}
-.shots-duo{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
-.shots-duo .shot-frame{min-width:0}
+.split{display:grid;grid-template-columns:5fr 7fr;gap:32px clamp(32px,5vw,80px);align-items:center}
+.split+.split{margin-top:clamp(56px,8vw,112px)}.split.flip{grid-template-columns:7fr 5fr}.flip>figure{order:-1}
+.facts{display:grid;gap:14px;margin-top:22px}.facts li{padding-top:14px;border-top:1px solid var(--line);color:var(--slate)}.facts b{color:var(--ink)}
+.shot{position:relative;overflow:hidden;border-radius:16px;background:var(--ink);box-shadow:0 30px 60px -24px #0a1a2a80}
+.shot img{position:absolute;max-width:none;width:178.4%;height:auto}
+.shot.list{aspect-ratio:1000/462}.shot.list img{left:-24.4%;top:-16.4%}
+.shot.trim{aspect-ratio:1000/775}.shot.trim img{left:-39.2%;top:-12%}
 
-/* Steps */
-.light-sec{background:var(--paper);color:var(--ink)}
-.steps-sec{padding:80px 0 88px}
-.steps{margin-top:48px;display:grid;grid-template-columns:repeat(3,1fr);gap:28px}
-.step{border-top:2px solid var(--ink);padding:22px 0 4px;min-width:0}
-.step-num{font-family:Archivo,sans-serif;font-weight:900;font-size:2.4rem;color:transparent;-webkit-text-stroke:1.5px #4A5968;line-height:1}
-.step h3{font-size:1.3rem;font-weight:800;margin-top:14px}
-.step p{margin-top:10px;color:var(--muted-light)}
-.step p + p{margin-top:9px}
-.auto-strip{margin-top:48px;background:var(--ink);color:var(--paper);border-radius:14px;padding:26px 30px;display:grid;grid-template-columns:auto 1fr auto;gap:20px;align-items:center}
-.auto-strip .big{font-family:Archivo,sans-serif;font-weight:800;font-size:1.15rem;max-width:18ch}
-.auto-strip p{color:var(--muted-dark)}
-.auto-strip .mono{background:var(--panel-2);border:1px solid var(--line-dark);border-radius:8px;padding:9px 12px;font-size:.88rem;white-space:nowrap;color:var(--cyan)}
-.step-links{margin-top:24px;font-size:.98rem;font-weight:700;color:var(--ink)}
-.step-links a{text-decoration-color:rgba(11,15,20,.35);text-underline-offset:3px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:28px clamp(24px,4vw,56px);margin-top:40px}
+.steps li{padding-top:20px;border-top:4px solid var(--ink)}.steps p{margin-top:10px;color:var(--slate)}
+.soft{background:var(--soft)}
 
-/* Multiview */
-.multi-sec{background:var(--deep);padding:84px 0 92px;border-top:1px solid var(--line-dark);border-bottom:1px solid var(--line-dark)}
-.multi-grid{display:grid;grid-template-columns:7fr 5fr;gap:48px;margin-top:44px;align-items:start}
-.pgm-frame{background:var(--panel);border:1px solid var(--line-dark);border-radius:14px;padding:14px}
-.pgm-head{display:flex;align-items:center;gap:10px;padding:2px 4px 12px;font-size:.9rem;font-weight:700}
-.pgm-head .right{margin-left:auto;color:var(--muted-dark);font-weight:600}
-.pgm-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
-.mtile{padding:0;border:1px solid var(--line-dark);border-radius:8px;overflow:hidden;background:var(--panel-2);color:var(--paper);cursor:pointer;font-family:inherit;text-align:left;transition:transform .15s ease,border-color .15s ease}
-.mtile:hover{transform:translateY(-2px)}
-.mtile .mt-top{display:flex;align-items:center;gap:7px;padding:7px 9px;font-size:.74rem;font-weight:700}
-.mtile .shot{aspect-ratio:9/11;overflow:hidden;background:#0D1218}
-.mtile[data-on="true"]{border-color:rgba(255,92,92,.75)}
-.mtile[data-on="true"] .tally{background:var(--red);animation:blink 1.15s steps(2,start) infinite}
-.mtile[data-on="true"] .mt-state{color:var(--red)}
-.mtile .mt-state{color:var(--muted-dark)}
-.mtile .mt-name{padding:7px 9px 9px;font-size:.82rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.folders{margin-top:16px;border:1px solid var(--line-dark);border-radius:10px;overflow:hidden}
-.folders .f-head{background:var(--panel);padding:10px 14px;font-size:.85rem;font-weight:700;color:var(--muted-dark)}
-.folders .f-head .mono{color:var(--cyan)}
-.folder-row{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line-dark);font-size:.88rem;background:var(--panel-2)}
-.folder-row .path{color:var(--muted-dark);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.folder-row .st{margin-left:auto;font-weight:700;font-size:.8rem;color:var(--muted-dark);flex:none}
-.folder-row.is-rec .st{color:var(--red)}
-.multi-copy p{color:var(--muted-dark);margin-top:14px}
-.multi-copy p:first-child{margin-top:0}
-.multi-copy strong{color:var(--paper)}
-.slot-line{display:flex;align-items:center;gap:14px;margin-top:26px;padding-top:22px;border-top:1px solid var(--line-dark)}
-.slot-line .num{font-family:Archivo,sans-serif;font-size:2.8rem;font-weight:900;line-height:1;font-variant-numeric:tabular-nums;color:var(--cyan)}
-.slot-line .lab{color:var(--muted-dark)}
-.multi-note{margin-top:20px;font-size:.95rem;color:var(--muted-dark-2)}
-.dark-sec code,code.inline{background:var(--panel-2);border:1px solid var(--line-dark);border-radius:5px;padding:1px 6px;color:var(--paper)}
-.codeblock code{background:transparent;border:0;padding:0;font-size:inherit;color:inherit}
-.codeblock{min-width:0;max-width:100%}
-.verify li{min-width:0}
+.sides{display:grid;grid-template-columns:1fr 1fr;gap:clamp(20px,3vw,36px);margin-top:40px}
+.sides>div{padding:clamp(22px,3vw,36px);border-radius:16px;background:var(--panel)}
+.sides>.stay{background:var(--cyan);color:var(--ink)}
+.sides ul{display:grid;gap:12px;margin-top:18px}.sides li{padding-left:22px;position:relative}.sides li::before{content:"";position:absolute;left:0;top:.6em;width:8px;height:8px;border-radius:50%;background:currentColor}
+.sides .sent li{color:#DCE4EB}
+.after{margin-top:28px;display:grid;grid-template-columns:1fr 1fr;gap:16px 36px;color:var(--mist)}.after a,.after b{color:#fff}
 
-/* Player and trim */
-.trim-sec{padding:84px 0 92px}
-.trim-grid{display:grid;grid-template-columns:5fr 7fr;gap:48px;margin-top:44px;align-items:start}
-.trim-copy ul{list-style:none;margin:18px 0 0;padding:0;display:grid;gap:13px}
-.trim-copy li{border-left:3px solid var(--green-on-light);padding-left:14px;color:var(--muted-light)}
-.trim-copy li strong{color:var(--ink)}
-.trim-copy .keys{margin-top:24px;font-size:.93rem;color:var(--muted-light)}
-kbd{background:#fff;border:1px solid var(--line-light);border-bottom-width:2px;border-radius:5px;padding:0 6px;font-family:inherit;font-size:.86em;font-weight:700}
-.player{background:var(--ink);border:1px solid var(--line-dark);border-radius:14px;padding:18px;color:var(--paper)}
-.player-screen{position:relative;border-radius:9px;overflow:hidden;background:#0D1218;aspect-ratio:16/6.2}
-.player-screen svg{width:100%;height:100%}
-.play-big{position:absolute;inset:0;display:grid;place-items:center;background:transparent;border:0;cursor:pointer}
-.play-big .disc{width:58px;height:58px;border-radius:50%;background:rgba(7,10,14,.72);border:1px solid rgba(243,245,247,.45);display:grid;place-items:center;color:var(--paper);transition:transform .15s ease}
-.play-big:hover .disc{transform:scale(1.06)}
-.timeline{margin-top:16px}
-.track{position:relative;height:58px;border-radius:8px;background:var(--panel-2);border:1px solid var(--line-dark);overflow:hidden}
-.track .film{position:absolute;inset:0;background:repeating-linear-gradient(90deg,rgba(243,245,247,.14) 0 1px,transparent 1px 14px),repeating-linear-gradient(90deg,rgba(243,245,247,.06) 0 1px,transparent 1px 56px)}
-.track .dim{position:absolute;top:0;bottom:0;background:rgba(7,10,14,.62)}
-.track .sel{position:absolute;top:0;bottom:0;border-left:2px solid var(--cyan);border-right:2px solid var(--cyan);background:rgba(88,214,232,.14)}
-.handle{position:absolute;top:0;bottom:0;width:20px;margin-left:-10px;background:var(--paper);border:0;color:var(--ink);cursor:ew-resize;touch-action:none;display:grid;place-items:center;z-index:3;border-radius:2px}
-.handle::after{content:"";width:6px;height:20px;background-image:radial-gradient(circle,#0B0F14 1.7px,transparent 1.8px);background-size:6px 7px;background-repeat:repeat-y}
-.handle:hover{background:#fff}
-.playhead{position:absolute;top:0;bottom:0;width:2px;background:var(--cyan);z-index:2;pointer-events:none}
-.playhead::before{content:"";position:absolute;top:0;left:50%;transform:translateX(-50%);border:6px solid transparent;border-top:8px solid var(--cyan)}
-.tl-scale{display:flex;justify-content:space-between;font-size:.78rem;color:var(--muted-dark-2);margin-top:6px;font-variant-numeric:tabular-nums}
-.range-row{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px}
-.range-row label{display:flex;justify-content:space-between;align-items:baseline;font-size:.88rem;font-weight:700;color:var(--muted-dark);margin-bottom:4px}
-.range-row output{color:var(--paper);font-variant-numeric:tabular-nums;font-weight:700}
-input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;cursor:pointer}
-.player-bar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:16px;padding-top:16px;border-top:1px solid var(--line-dark)}
-.pbtn{display:inline-flex;align-items:center;gap:7px;background:var(--panel-2);color:var(--paper);border:1px solid var(--line-dark);border-radius:8px;padding:9px 13px;font-family:inherit;font-weight:700;font-size:.9rem;cursor:pointer;min-height:40px}
-.pbtn:hover{background:#223040}
-.pbtn:active{transform:translateY(1px)}
-.cur-tc{font-variant-numeric:tabular-nums;font-weight:700;font-size:1rem}
-.cur-tc span{color:var(--muted-dark);font-weight:600}
-.seg{margin-left:auto;display:flex;border:1px solid var(--line-dark);border-radius:8px;overflow:hidden}
-.seg label{position:relative}
-.seg input{position:absolute;opacity:0;inset:0}
-.seg .seg-txt{display:block;padding:9px 16px;font-weight:700;font-size:.9rem;color:var(--muted-dark);cursor:pointer;min-height:40px}
-.seg input:checked + .seg-txt{background:var(--cyan);color:var(--deep)}
-.seg input:focus-visible + .seg-txt{outline:3px solid var(--focus);outline-offset:-3px}
-.trim-out{margin-top:14px;font-size:.92rem;color:var(--muted-dark);display:flex;flex-wrap:wrap;gap:6px 14px;align-items:baseline}
-.trim-out .fname{color:var(--paper);background:var(--panel-2);border:1px solid var(--line-dark);padding:3px 9px;border-radius:6px;font-size:.88rem}
-.trim-note{margin-top:8px;font-size:.92rem;color:var(--muted-dark)}
+table{width:100%;border-collapse:collapse;margin-top:32px}
+th,td{text-align:left;vertical-align:top;padding:14px 16px 14px 0;border-bottom:1px solid var(--line)}
+thead :is(th,td){font-family:Archivo,sans-serif;font-size:1.1rem;border-bottom:3px solid var(--ink)}tbody th{font-weight:600;width:24%}td{color:var(--slate)}td.us{color:var(--ink);font-weight:600}
+.note{font-size:.95rem;color:var(--slate);margin-top:16px;max-width:80ch}
 
-/* Privacy */
-.priv-sec{background:var(--ink);color:var(--paper);padding:80px 0 88px;border-top:1px solid var(--line-dark)}
-.diagram{margin-top:44px;display:grid;gap:16px}
-.diag-main{display:grid;grid-template-columns:1fr auto 1.35fr;gap:0;align-items:stretch}
-.node{border-radius:14px;padding:24px}
-.node-live{background:var(--panel);border:1px solid var(--line-dark)}
-.node-live h3,.node-pc h3{font-size:1.15rem;font-weight:800}
-.node p{margin-top:8px;color:var(--muted-dark);font-size:.98rem}
-.node-pc{background:var(--panel-2);border:1px solid var(--line-dark);color:var(--paper)}
-.node-pc p{color:var(--muted-dark)}
-.node-pc .subs{margin-top:16px;display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-.sub{background:var(--ink);border:1px solid var(--line-dark);border-radius:8px;padding:12px;min-width:0}
-.sub strong{display:block;font-size:.92rem}
-.sub span{font-size:.82rem;color:var(--muted-dark);overflow-wrap:anywhere}
-.arrow{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;padding:0 16px;min-width:176px;text-align:center}
-.arrow .lab{font-size:.86rem;font-weight:700;color:var(--muted-dark-2);line-height:1.3}
-.arrow .lab2{font-size:.8rem;color:var(--muted-dark-2);line-height:1.4;max-width:158px}
-.arrow-svg{display:block;width:100%;height:12px}
-.node-tel{border:1.5px dashed #4A5968;border-radius:14px;padding:18px 22px;display:grid;grid-template-columns:auto 1fr auto;gap:18px;align-items:center;background:var(--panel)}
-.node-tel h3{font-size:1.02rem;font-weight:800}
-.node-tel p{color:var(--muted-dark);font-size:.95rem}
-.node-tel .tel-tag{font-weight:700;font-size:.82rem;border:1px solid var(--line-dark);border-radius:20px;padding:5px 11px;background:var(--panel-2);color:var(--cyan);white-space:nowrap}
-.priv-cols{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:34px}
-.priv-cols h3{font-size:1.08rem;font-weight:800}
-.chip-row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
-.nchip{border:1px solid var(--line-dark);background:var(--panel);border-radius:20px;padding:6px 12px;font-size:.9rem;font-weight:600;color:var(--muted-dark)}
-.nchip.no{color:var(--red)}
-.priv-cols p{margin-top:12px;color:var(--muted-dark)}
-.priv-foot{margin-top:26px;font-size:.9rem;color:var(--muted-dark-2);border-top:1px solid var(--line-dark);padding-top:16px;max-width:96ch}
-.priv-foot a{color:var(--cyan);font-weight:700}
+.get{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:32px}
+.get>div{background:#fff;border-radius:16px;padding:clamp(22px,3vw,34px)}.get p{color:var(--slate);margin-top:8px}.get code{color:var(--ink)}
+.warn{margin-top:24px;padding:16px 20px;border-radius:12px;background:#FFE1E7;max-width:none}
+details{border-bottom:1px solid var(--line)}
+summary{display:flex;justify-content:space-between;gap:16px;padding:18px 0;font:700 1.1rem/1.35 Archivo,sans-serif;cursor:pointer;list-style:none}summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.5rem;line-height:1;color:var(--red)}[open]>summary::after{content:"\2212"}
+details>:not(summary){color:var(--slate);max-width:75ch;margin-bottom:18px}
+.verify{margin-top:24px}.verify ol{display:grid;gap:18px;list-style:decimal;padding-left:22px}
+pre{margin:10px 0 0;padding:16px;border-radius:10px;background:var(--ink);color:#fff;overflow-x:auto;overflow-wrap:normal}
+.copy{min-height:44px;margin-top:8px;padding:6px 16px;border:2px solid var(--ink);border-radius:8px;background:none;color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
+.faq{display:grid;grid-template-columns:4fr 8fr;gap:24px clamp(32px,5vw,80px)}
 
-/* Free vs paid band */
-.value-sec{padding:80px 0 88px}
-.value-band{margin-top:40px;display:grid;grid-template-columns:minmax(260px,4fr) 8fr;background:var(--ink);color:var(--paper);border:1px solid var(--line-dark);border-radius:16px;overflow:hidden}
-.value-lead{background:var(--deep);padding:32px;border-right:1px solid var(--line-dark)}
-.value-tag{font-size:.78rem;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--cyan)}
-.value-lead .value-price{font-family:Archivo,sans-serif;font-weight:900;font-size:3.3rem;line-height:1;color:var(--green);margin:14px 0 10px}
-.value-lead p{color:var(--muted-dark);font-size:.96rem}
-.value-body{padding:32px 36px;min-width:0}
-.value-rows{list-style:none;margin:0;padding:0}
-.value-rows li{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:12px 0;border-bottom:1px solid var(--line-dark);font-size:.96rem;color:var(--muted-dark)}
-.value-rows li:first-child{padding-top:0}
-.value-rows li:last-child{border-bottom:0}
-.value-rows strong{color:var(--paper);font-weight:700}
-.value-rows .ours strong::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);margin-right:9px;vertical-align:middle;transform:translateY(-1px)}
-.value-note{margin-top:18px;font-size:.86rem;color:var(--muted-dark-2)}
-.value-actions{margin-top:22px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+.site-foot{padding-block:clamp(48px,6vw,80px) 32px}
+.foot{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:36px}
+.foot h2{margin-bottom:22px}.foot h3{font-size:1rem;margin-bottom:6px}.foot li a{display:inline-block;padding:5px 0;color:var(--mist);text-decoration:none}.foot li a:hover{color:#fff;text-decoration:underline}
+.legal{display:grid;gap:10px;margin-top:44px;padding-top:22px;border-top:1px solid #ffffff2b;color:var(--mist);font-size:.95rem}
 
-/* Install */
-.install-sec{background:var(--light);color:var(--ink);padding:80px 0 88px;border-top:1px solid var(--line-light)}
-.install-grid{display:grid;grid-template-columns:5fr 7fr;gap:48px;margin-top:44px;align-items:start}
-.req-list{list-style:none;margin:0;padding:0;display:grid;gap:0;border:1px solid var(--line-light);border-radius:12px;overflow:hidden;background:#fff}
-.req-list li{padding:16px 18px}
-.req-list li + li{border-top:1px solid var(--line-light)}
-.req-list strong{display:block}
-.req-list span span{color:var(--muted-light);font-size:.95rem}
-.dl-cards{display:grid;grid-template-columns:1fr;gap:14px;margin-top:18px}
-.dl-card{border:1px solid var(--line-light);border-radius:12px;padding:18px;background:#fff}
-.dl-card h3{font-size:1.02rem;font-weight:800}
-.dl-card p{margin-top:7px;font-size:.93rem;color:var(--muted-light)}
-.dl-card .fname{display:block;margin-top:12px;background:var(--light);border:1px solid var(--line-light);border-radius:7px;padding:7px 10px;font-size:.8rem;word-break:break-all}
-.only-note{margin-top:16px;font-size:.95rem;color:var(--muted-light)}
-.only-note strong{color:var(--ink)}
-.cookie-steps{margin-top:34px}
-.cookie-steps h3{font-size:1.2rem;font-weight:800}
-.cookie-steps ol{margin:18px 0 0;padding:0;list-style:none;display:grid;grid-template-columns:repeat(3,1fr);gap:14px;counter-reset:cs}
-.cookie-steps li{border-top:2px solid var(--ink);padding-top:14px;color:var(--muted-light);font-size:.97rem;min-width:0}
-.cookie-steps li::before{counter-increment:cs;content:counter(cs);font-family:Archivo,sans-serif;font-weight:900;font-size:1.05rem;color:var(--ink);display:block;margin-bottom:7px}
-.cookie-steps strong{color:var(--ink)}
-.verify{background:var(--ink);color:var(--paper);border:1px solid var(--line-dark);border-radius:14px;padding:28px}
-.verify h3{font-size:1.3rem;font-weight:800}
-.verify > p{color:var(--muted-dark);margin-top:10px}
-.verify ol{margin:20px 0 0;padding-left:22px;display:grid;gap:18px}
-.verify li{color:var(--muted-dark)}
-.verify li strong{color:var(--paper)}
-.codeblock{position:relative;margin-top:10px;background:var(--deep);border:1px solid var(--line-dark);border-radius:8px}
-.codeblock pre{margin:0;padding:14px 58px 14px 16px;overflow-x:auto;font-family:ui-monospace,"Cascadia Mono",Consolas,monospace;font-size:.86rem;line-height:1.5;color:#D7E4EE}
-.copy-btn{position:absolute;top:8px;right:8px;background:var(--panel-2);color:var(--paper);border:1px solid var(--line-dark);border-radius:7px;font-family:inherit;font-weight:700;font-size:.8rem;padding:6px 10px;cursor:pointer;min-height:34px}
-.copy-btn:hover{background:#223040}
-.smartscreen{margin-top:18px;border:1px solid var(--line-dark);border-radius:10px;padding:18px 20px;background:var(--panel)}
-.smartscreen h4{margin:0;font-family:Archivo,sans-serif;font-size:1rem;font-weight:800}
-.smartscreen p{margin-top:8px;color:var(--muted-dark);font-size:.95rem}
-.smartscreen .expected{display:inline-block;margin-top:10px;background:var(--paper);color:var(--ink);border-radius:6px;padding:5px 11px;font-weight:700;font-size:.88rem}
-.verify .foot{margin-top:18px;font-size:.9rem;color:var(--muted-dark-2)}
-.verify a{color:var(--cyan);font-weight:700}
-
-/* FAQ */
-.faq-sec{background:var(--paper);color:var(--ink);padding:80px 0 88px;border-top:1px solid var(--line-light)}
-.faq-list{margin-top:42px;border-top:1px solid var(--line-light);max-width:900px}
-.faq-list details{border-bottom:1px solid var(--line-light)}
-.faq-list summary{cursor:pointer;display:flex;gap:16px;align-items:center;padding:20px 4px;font-family:Archivo,sans-serif;font-weight:700;font-size:1.08rem;list-style:none}
-.faq-list summary::-webkit-details-marker{display:none}
-.faq-list summary::after{content:"+";margin-left:auto;font-size:1.5rem;font-weight:400;color:var(--green-on-light);flex:none}
-.faq-list details[open] summary::after{content:"–"}
-.faq-list .a{padding:0 4px 22px;color:var(--muted-light);max-width:72ch}
-.faq-list .a p + p{margin-top:9px}
-.faq-list a{font-weight:700}
-
-/* Closing CTA */
-.cta-band{background:var(--deep);border-top:1px solid var(--line-dark);padding:60px 0}
-.cta-in{display:flex;align-items:center;justify-content:space-between;gap:28px;flex-wrap:wrap}
-.cta-in h2{font-size:clamp(1.7rem,3vw,2.4rem);font-weight:900;max-width:20ch}
-.cta-in p{margin-top:10px;color:var(--muted-dark);max-width:56ch}
-.cta-actions{display:flex;flex-wrap:wrap;gap:12px}
-
-/* Footer */
-.site-foot{background:var(--deep);border-top:1px solid var(--line-dark);padding:60px 0 36px}
-.foot-grid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:40px}
-.foot-brand p{margin-top:14px;color:var(--muted-dark);max-width:34ch;font-size:.97rem}
-.foot-kofi{display:inline-flex;align-items:center;gap:8px;margin-top:16px;padding:8px 14px;border-radius:999px;background:rgba(255,94,91,.1);border:1px solid rgba(255,94,91,.45);color:var(--paper);font-weight:700;font-size:.9rem;text-decoration:none;transition:background .15s ease,border-color .15s ease}
-.foot-kofi:hover{background:rgba(255,94,91,.2);border-color:#FF5E5B}
-.foot-kofi svg{width:16px;height:16px;color:#FF5E5B;flex:none}
-.foot-col h3{font-size:.8rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--cyan);margin-bottom:14px}
-.foot-col ul{list-style:none;margin:0;padding:0;display:grid;gap:9px}
-.foot-col a{color:var(--muted-dark);text-decoration:none;font-size:.96rem}
-.foot-col a:hover{color:var(--paper);text-decoration:underline}
-.foot-legal{margin-top:52px;padding-top:24px;border-top:1px solid var(--line-dark);display:grid;gap:9px;color:var(--muted-dark-2);font-size:.9rem;max-width:98ch}
-.foot-legal strong{color:var(--paper)}
-.foot-legal a{color:var(--cyan);font-weight:700}
-
-@media (max-width:1080px){
-  .hero-grid{grid-template-columns:1fr;gap:36px;padding:44px 0 52px}
-  .hero h1{max-width:16ch}
-  .wall{max-width:680px}
-  .multi-grid,.trim-grid,.install-grid{grid-template-columns:1fr;gap:40px}
-  .diag-main{grid-template-columns:1fr}
-  .arrow{min-width:0;padding:12px 0}
-  .arrow-svg{width:36px;height:12px;transform:rotate(90deg)}
-  .node-pc .subs{grid-template-columns:repeat(3,1fr)}
-  .value-band{grid-template-columns:1fr}
-  .value-lead{border-right:0;border-bottom:1px solid var(--line-dark)}
-  .foot-grid{grid-template-columns:1fr 1fr}
-}
-@media (max-width:900px){
-  .main-nav{display:none}
-  .head-dl{margin-left:auto}
-  .shots-duo{grid-template-columns:1fr}
-}
-@media (max-width:760px){
-  .steps{grid-template-columns:1fr;gap:24px}
-  .step + .step{border-top:1px solid var(--line-light)}
-  .auto-strip{grid-template-columns:1fr;gap:12px}
-  .auto-strip .mono{white-space:normal;word-break:break-all}
-  .pgm-grid{grid-template-columns:repeat(2,1fr)}
-  .priv-cols{grid-template-columns:1fr}
-  .node-tel{grid-template-columns:1fr;gap:10px}
-  .cookie-steps ol{grid-template-columns:1fr}
-  .range-row{grid-template-columns:1fr;gap:10px}
-  .seg{margin-left:0}
-  .node-pc .subs{grid-template-columns:1fr}
-  .value-rows li{grid-template-columns:1fr;gap:4px}
-}
-@media (max-width:560px){
-  .wall{grid-template-columns:repeat(2,1fr)}
-  .wrap{padding:0 18px}
-  .hero-grid{padding:36px 0 44px}
-  .hero-actions{flex-direction:column}
-  .hero-actions .btn{width:100%}
-  .brand{font-size:.92rem;gap:9px}
-  .head-dl .btn{width:auto;white-space:nowrap;font-size:.87rem;padding:9px 12px}
-  .player-screen{aspect-ratio:16/8}
-  .verify{padding:22px 18px}
-  .foot-grid{grid-template-columns:1fr;gap:28px}
-  .cta-actions .btn{width:100%}
-}
-@media (max-width:480px){
-  .brand-tail{display:none}
-}
-@media (prefers-reduced-motion:reduce){
-  html{scroll-behavior:auto}
-  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important}
-  .mon[data-state="recording"] .tally,.mtile[data-on="true"] .tally{animation:none}
-}
-
+@media(max-width:900px){
+.pitch,.split,.split.flip,.sides,.after,.get,.faq{grid-template-columns:minmax(0,1fr)}.flip>figure{order:0}
+.stats .wrap{grid-template-columns:repeat(3,auto);justify-content:space-between}.stats .wrap>div:first-child{grid-column:1/-1}
+.who{font-size:.92rem}.who span{display:none}
+.foot{grid-template-columns:1fr 1fr}.foot>div:first-child{grid-column:1/-1}
+.head-in{flex-wrap:wrap;padding-block:8px 0}.head-in .btn{margin-left:auto}.main-nav{order:3;width:calc(100% + 24px);margin:0 -12px;overflow-x:auto;scrollbar-width:none}
+html{scroll-padding-top:130px}}
+@media(max-width:640px){
+html{scroll-padding-top:16px}.site-head{position:static}.head-in{column-gap:10px}.brand{gap:8px;font-size:1rem}.btn.small{padding-inline:12px}.main-nav [aria-current]{display:none}.main-nav a{padding:12px 11px;font-size:.96rem}
+.lives{grid-template-columns:repeat(3,1fr)}.live:nth-child(n+4){display:none}.live{border-radius:12px}.tag{top:8px;left:8px;padding:2px 7px;font-size:.82rem}.who{left:10px;bottom:8px;font-size:.85rem}
+.steps{grid-template-columns:minmax(0,1fr)}.stats .wrap{gap:20px 14px}.stats dt{font-size:.88rem}.stats dd{font-size:1.55rem}
+thead{display:none}tbody tr{display:grid;padding-block:14px;border-bottom:1px solid var(--line)}tbody th,td{border:0;padding:2px 0;width:auto}td::before{content:attr(data-l) ": ";font-weight:400;color:var(--slate)}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}html{scroll-behavior:auto}}
 </style>
-<script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-
 <header class="site-head">
   <div class="wrap head-in">
-    <a class="brand" href="/" aria-label="TikTok Live Recorder Studio: home">
-      <img class="brand-logo" src="assets/live-recorder-studio-logo.svg" alt="" width="32" height="32">
-      <span>Live Recorder <span class="brand-tail">Studio</span></span>
-    </a>
+    <a class="brand" href="/"><img src="assets/live-recorder-studio-logo.svg" alt="" width="32" height="32">Live Recorder Studio</a>
     <nav class="main-nav" aria-label="Main">
-      <a href="/">Home</a>
+      <a href="/" aria-current="page">Home</a>
       <a href="/tiktok-live-recorder/">TikTok Live Recorder</a>
       <a href="/how-to-record-tiktok-live/">How to record</a>
       <a href="/pricing/">Pricing</a>
     </nav>
-    <span class="head-dl"><a class="btn btn-primary btn-small" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download</a></span>
+    <a class="btn main small" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download</a>
   </div>
 </header>
-
 <main id="main">
-<!-- Hero: monitor wall -->
-<section class="hero" id="top" aria-labelledby="hero-heading">
-  <div class="wrap hero-grid">
-    <div class="hero-copy">
-      <p class="eyebrow"><span class="live-dot" aria-hidden="true"></span> Windows 10 / 11 · Free &amp; MIT-licensed</p>
-      <h1 id="hero-heading">Free TikTok LIVE recorder for <span class="accent">Windows</span></h1>
-      <p class="lede">Never miss a live you meant to save. Preview up to 36 streams, auto-record multiple creators, and keep finished MP4s on your own PC — no subscription, no watermark, no cloud required.</p>
-      <div class="hero-actions">
-        <a class="btn btn-primary" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 20h16" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          Download for Windows
-        </a>
-        <a class="btn btn-kofi" href="https://ko-fi.com/jvfrxn">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.351 2.715c-2.7 0-4.986.025-6.83.26C2.078 3.285 0 5.154 0 8.61c0 3.506.182 6.13 1.585 8.493 1.584 2.701 4.233 4.182 7.662 4.182h.83c4.209 0 6.494-2.234 7.637-4a9.5 9.5 0 0 0 1.091-2.338C21.792 14.688 24 12.22 24 9.208v-.415c0-3.247-2.13-5.507-5.792-5.87-1.558-.156-2.65-.208-6.857-.208m0 1.947c4.208 0 5.09.052 6.571.182 2.624.311 4.13 1.584 4.13 4v.39c0 2.156-1.792 3.844-3.87 3.844h-.935l-.156.649c-.208 1.013-.597 1.818-1.039 2.546-.909 1.428-2.545 3.064-5.922 3.064h-.805c-2.571 0-4.831-.883-6.078-3.195-1.09-2-1.298-4.155-1.298-7.506 0-2.181.857-3.402 3.012-3.714 1.533-.233 3.559-.26 6.39-.26m6.547 2.287c-.416 0-.65.234-.65.546v2.935c0 .311.234.545.65.545 1.324 0 2.051-.754 2.051-2s-.727-2.026-2.052-2.026m-10.39.182c-1.818 0-3.013 1.48-3.013 3.142 0 1.533.858 2.857 1.949 3.897.727.701 1.87 1.429 2.649 1.896a1.47 1.47 0 0 0 1.507 0c.78-.467 1.922-1.195 2.623-1.896 1.117-1.039 1.974-2.364 1.974-3.897 0-1.662-1.247-3.142-3.039-3.142-1.065 0-1.792.545-2.338 1.298-.493-.753-1.246-1.298-2.312-1.298"/></svg>
-          Support on Ko-fi
-        </a>
-        <a class="btn btn-quiet" href="https://github.com/fervids/Live-Recorder-Studio">View source on GitHub</a>
+<section class="dark hero" id="top" aria-labelledby="hero-heading">
+  <div class="wrap">
+    <div class="pitch">
+      <h1 id="hero-heading">Free TikTok LIVE recorder for Windows</h1>
+      <div>
+        <p class="lead">Pick the creators you follow. When they go live, Studio records them and saves an MP4 on your PC.</p>
+        <div class="row">
+          <a class="btn main" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a>
+          <a class="btn line" href="https://github.com/fervids/Live-Recorder-Studio">View source on GitHub</a>
+        </div>
+        <small>Windows 10 and 11. Open source, no subscription, no watermark.</small>
       </div>
-      <ul class="hero-facts">
-        <li>Free and MIT-licensed for Windows 10 and 11 - no subscription or monthly credits</li>
-        <li>Recordings stay on this PC. The app never uploads them, and there is no watermark</li>
-        <li>Needs the internet to check and capture lives, and a cookie profile for reliable detection</li>
-      </ul>
     </div>
+    <div class="lives" id="lives" role="group" aria-label="Demo: five invented lives. Press one to start or stop recording it.">
+<button type="button" class="live" aria-pressed="true" data-n="northlight"><svg viewBox="0 0 270 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="a" x2="0" y2="1"><stop stop-color="#101B52"/><stop offset="1" stop-color="#1B7C8C"/></linearGradient><linearGradient id="a2" x2="0" y2="1"><stop stop-color="#7CFFCB" stop-opacity="0"/><stop offset="1" stop-color="#7CFFCB" stop-opacity=".85"/></linearGradient></defs><path fill="url(#a)" d="M0 0h270v480H0z"/><g fill="#fff"><circle cx="40" cy="96" r="1.6"/><circle cx="92" cy="60" r="1.3"/><circle cx="212" cy="58" r="1.8"/><circle cx="246" cy="120" r="1.3"/><circle cx="150" cy="82" r="1.4"/></g><path fill="url(#a2)" d="M-10 90Q60 20 120 95T290 60V170Q210 250 140 185T-10 215Z"/><path fill="#B58CFF" opacity=".45" d="M-10 215Q70 145 140 185T290 170V196Q210 262 140 212T-10 240Z"/><path fill="#17395F" d="m0 330 70-104 46 60 52-86 102 130v150H0z"/><path fill="#E9F6FF" d="m70 226-24 36 16-5 10 12 10-10 13 9zM168 200l-26 43 18-7 10 14 12-12 19 7z"/><path fill="#DDF0FA" d="M0 350q80-34 150-10t120-14v154H0z"/><path fill="#B4D6EA" d="M0 404q110-30 270-6v82H0z"/><path fill="#FF8A3D" d="m64 402 62-78 62 78z"/><path fill="#FFC46B" d="m126 324-26 78h48z"/><path fill="#7A2E12" d="m126 350-11 52h20z"/></svg><span class="tag"><i></i><span>Recording</span></span><span class="who">@northlight<span>Aurora from the tent</span></span></button>
+<button type="button" class="live" aria-pressed="false" data-n="deskcam"><svg viewBox="0 0 270 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="#5B2C83" d="M0 0h270v480H0z"/><path fill="#6F3A9C" d="M0 0h135l-60 330H0z"/><rect x="34" y="78" width="112" height="140" rx="8" fill="#F3D9FF"/><rect x="42" y="86" width="96" height="124" fill="#22306E"/><circle cx="108" cy="120" r="17" fill="#FFE9A8"/><path fill="#131C4A" d="M42 176h22v-28h20v18h22v-34h18v52h14v26H42z"/><path stroke="#F3D9FF" stroke-width="6" d="M90 86v124M42 150h96"/><path fill="#FF5D8F" d="M168 330 188 176h50l20 154z" opacity=".25"/><path stroke="#2B1245" stroke-width="7" fill="none" d="M213 330V170"/><path fill="#FF5D8F" d="m178 184 16-46h38l16 46z"/><path fill="#2B1245" d="M0 366h270v114H0z"/><path fill="#8A4B2D" d="M0 330h270v38H0z"/><path fill="#FF9F45" d="M68 332q-10-86 48-92 62 4 54 92z"/><path fill="#E67C21" d="M136 244q40 16 34 88h-32q14-40-2-88z"/><circle cx="112" cy="222" r="37" fill="#FF9F45"/><path fill="#FF9F45" d="m78 212-1-42 28 20zM146 212l3-42-29 20z"/><path fill="#fff" d="M94 332q-4-52 20-60 24 8 20 60z"/><path stroke="#3B1A0B" stroke-width="4" stroke-linecap="round" fill="none" d="M92 220q6 6 12 0M120 220q6 6 12 0M106 236l6 5 6-5"/><path stroke="#FF9F45" stroke-width="15" stroke-linecap="round" fill="none" d="M164 322q44 14 40-26"/><rect x="26" y="336" width="76" height="17" rx="4" fill="#E9E4F2"/></svg><span class="tag"><i></i><span>Live</span></span><span class="who">@deskcam<span>Cat has the keyboard</span></span></button>
+<button type="button" class="live" aria-pressed="true" data-n="nightmarket"><svg viewBox="0 0 270 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="n" x2="0" y2="1"><stop stop-color="#3A0F3F"/><stop offset="1" stop-color="#C22F4B"/></linearGradient></defs><path fill="url(#n)" d="M0 0h270v480H0z"/><path fill="#2A0A33" d="M0 170h44v-36h46v60h38v-84h52v66h40v-40h50v170H0z" opacity=".75"/><path stroke="#1D0723" stroke-width="3" fill="none" d="M-5 66q140 74 280-6M-5 128q130 60 280 14"/><g fill="#FFB938"><ellipse cx="44" cy="106" rx="19" ry="23"/><ellipse cx="110" cy="126" rx="19" ry="23"/><ellipse cx="178" cy="124" rx="19" ry="23"/><ellipse cx="240" cy="100" rx="19" ry="23"/></g><g fill="#FFE39A"><ellipse cx="40" cy="104" rx="8" ry="17"/><ellipse cx="106" cy="124" rx="8" ry="17"/><ellipse cx="174" cy="122" rx="8" ry="17"/><ellipse cx="236" cy="98" rx="8" ry="17"/></g><path fill="#FFD27A" d="M34 252h202v116H34z"/><path fill="#fff" d="M20 214h230l14 46H6z"/><path fill="#E8304F" d="M20 214h38l-6 46H6zM97 214h38v46H89zM174 214h38l9 46h-43z"/><circle cx="136" cy="296" r="21" fill="#F2B48A"/><path fill="#fff" d="M112 290q-6-32 24-32t24 32z"/><path fill="#1F6F78" d="M96 368q0-50 40-50t40 50z"/><path fill="#7A1F2B" d="M18 356h234v76H18z"/><path fill="#9E2C38" d="M18 356h234v14H18z"/><path fill="#fff" d="M44 336h48q-2 22-24 22t-24-22zM180 336h48q-2 22-24 22t-24-22z"/><path stroke="#fff" stroke-width="5" stroke-linecap="round" fill="none" opacity=".75" d="M60 326q-8-12 0-22t0-22M78 326q-8-12 0-22M196 326q-8-12 0-22t0-22M214 326q-8-12 0-22"/><path fill="#1D0723" d="M0 480v-66q4-34 34-34t36 36v64zM196 480v-52q2-36 36-36t38 32v56z"/></svg><span class="tag"><i></i><span>Recording</span></span><span class="who">@nightmarket<span>Noodles until late</span></span></button>
+<button type="button" class="live" aria-pressed="false" data-n="slowweekend"><svg viewBox="0 0 270 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="s" x2="0" y2="1"><stop stop-color="#FF7E5F"/><stop offset="1" stop-color="#FFD27F"/></linearGradient><linearGradient id="w" x2="0" y2="1"><stop stop-color="#F29A6B"/><stop offset="1" stop-color="#1E5F86"/></linearGradient></defs><path fill="url(#s)" d="M0 0h270v270H0z"/><circle cx="176" cy="196" r="46" fill="#FFF3CF"/><path fill="#fff" opacity=".55" d="M20 104h84a14 14 0 0 0-14-14 24 24 0 0 0-44-6 18 18 0 0 0-26 20zM168 74h76a12 12 0 0 0-14-12 20 20 0 0 0-38-4 14 14 0 0 0-24 16z"/><path fill="#B45A78" d="M0 226q60-52 120-14t150-22v90H0z"/><path fill="#6E3B68" d="M0 252q90-40 150-6t120-10v44H0z"/><path fill="url(#w)" d="M0 270h270v210H0z"/><g fill="#FFF3CF" opacity=".8"><rect x="134" y="282" width="84" height="5" rx="2"/><rect x="146" y="300" width="62" height="5" rx="2"/><rect x="138" y="320" width="74" height="5" rx="2"/><rect x="158" y="342" width="40" height="5" rx="2"/></g><path fill="#5A2F1D" d="M0 480 74 340h32l52 140z"/><path stroke="#3C1D10" stroke-width="3" d="m62 362 52 0M48 388l75 0M34 416l99 0M18 446l126 0"/><path fill="#17324A" d="M70 344q-2-40 20-42 22 2 20 42z"/><circle cx="90" cy="290" r="13" fill="#F2B48A"/><path fill="#FFD23F" d="M70 286q20-24 40 0l6 4H64z"/><path stroke="#3C1D10" stroke-width="3" fill="none" d="m106 322 78-48"/><path stroke="#fff" stroke-width="1.2" d="M184 274v92"/><circle cx="184" cy="368" r="5" fill="#E8304F"/></svg><span class="tag"><i></i><span>Live</span></span><span class="who">@slowweekend<span>Fishing off the dock</span></span></button>
+<button type="button" class="live" aria-pressed="false" data-n="workbench"><svg viewBox="0 0 270 480" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path fill="#157A7E" d="M0 0h270v480H0z"/><path fill="#FFE8A3" opacity=".28" d="M112 96h46l92 270H20z"/><path stroke="#0A3F45" stroke-width="5" d="M135 0v70"/><path fill="#FFC83D" d="M96 98q4-34 39-34t39 34z"/><path fill="#0E5E63" d="M14 190h74v10H14zM184 190h74v10h-74z"/><path fill="#F4EDE2" d="M24 190q-8-28 6-40h12q14 12 6 40z"/><path fill="#F28B50" d="M60 190q-6-20 2-28h14q8 8 2 28z"/><path fill="#F4B8A8" d="M196 190q-8-16 2-30-6-8 0-14h12q6 6 0 14 10 14 2 30z"/><path fill="#F4EDE2" d="M226 190v-26h22v26z"/><path fill="#D9693A" d="M96 356q-32-60 14-94 8-14-4-30h58q-12 16-4 30 46 34 14 94z"/><path fill="#B44C22" d="M144 232h20q-12 16-4 30 46 34 14 94h-30q34-54-2-94-4-16 2-30z"/><ellipse cx="135" cy="232" rx="29" ry="7" fill="#7A2E12"/><path stroke="#F09A6C" stroke-width="4" fill="none" d="M92 306q44 14 88 0M96 326q40 12 80 0"/><path fill="#F2B48A" d="M0 324q50-30 84-32 16 0 14 14-2 10-16 12-34 8-82 48zM270 324q-50-30-84-32-16 0-14 14 2 10 16 12 34 8 82 48z"/><ellipse cx="135" cy="360" rx="92" ry="17" fill="#E9E1D4"/><path fill="#BDB2A1" d="M43 360q0 17 92 17t92-17v12q0 18-92 18t-92-18z"/><path fill="#0A3F45" d="M116 388h38l14 92h-66z"/></svg><span class="tag"><i></i><span>Live</span></span><span class="who">@workbench<span>Throwing a vase</span></span></button>
+    </div>
+    <p class="said" id="said" aria-live="polite">Try it: press a live to start or stop recording. These five are drawings, not real creators.</p>
+  </div>
+</section>
 
+<section class="stats" id="stats" aria-labelledby="stats-heading">
+  <div class="wrap">
     <div>
-      <div class="wall-head"><span class="live-dot" aria-hidden="true"></span><span><strong>Demo wall</strong> · invented feeds, not real creators. Click a tile to preview, then record.</span></div>
-      <div class="win-frame">
-      <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Studio · demo wall</span><span class="win-meta">6 sample feeds</span></div>
-      <div class="wall" id="wall" role="group" aria-label="Demo monitor wall with six invented feeds">
-
-        <button type="button" class="mon" data-state="live" data-handle="@northlight" aria-pressed="false" aria-label="northlight, preview. Activate to start recording.">
-          <span class="mon-top"><span class="tally" aria-hidden="true"></span><span class="mon-state">Preview</span><span class="mon-tc" data-tc>00:00:00</span></span>
-          <span class="mon-screen" aria-hidden="true"><svg viewBox="0 0 270 375" preserveAspectRatio="xMidYMid slice"><rect width="270" height="375" fill="#18212C"/><circle cx="135" cy="150" r="96" fill="none" stroke="#8B9BAC" stroke-width="2" opacity=".65"/><circle cx="135" cy="150" r="64" fill="none" stroke="#F3F5F7" stroke-width="2" opacity=".8"/><circle cx="135" cy="150" r="30" fill="#8B9BAC" opacity=".85"/><path d="M0 300 H270 M0 325 H270 M0 350 H270" stroke="#F3F5F7" stroke-width="2" opacity=".35"/><circle cx="135" cy="150" r="118" fill="none" stroke="#F3F5F7" stroke-width="1.5" stroke-dasharray="3 9" opacity=".5"/></svg></span>
-          <span class="mon-bot"><span class="mon-name">@northlight</span></span>
-        </button>
-
-        <button type="button" class="mon" data-state="recording" data-handle="@deskcam" aria-pressed="true" aria-label="deskcam, recording. Activate to stop recording.">
-          <span class="mon-top"><span class="tally" aria-hidden="true"></span><span class="mon-state">Recording</span><span class="mon-tc" data-tc>00:04:18</span></span>
-          <span class="mon-screen" aria-hidden="true"><svg viewBox="0 0 270 375" preserveAspectRatio="xMidYMid slice"><rect width="270" height="375" fill="#121922"/><g fill="#A9B6C4"><rect x="28" y="150" width="16" height="90"/><rect x="56" y="110" width="16" height="130"/><rect x="84" y="180" width="16" height="60"/><rect x="112" y="85" width="16" height="155"/></g><g fill="#F3F5F7"><rect x="140" y="130" width="16" height="110"/><rect x="168" y="165" width="16" height="75"/><rect x="196" y="100" width="16" height="140"/><rect x="224" y="145" width="16" height="95"/></g><path d="M16 240 H254" stroke="#8B9BAC" stroke-width="2"/></svg></span>
-          <span class="mon-bot"><span class="mon-name">@deskcam</span></span>
-        </button>
-
-        <button type="button" class="mon" data-state="offline" data-handle="@fieldnotes" aria-pressed="false" aria-label="fieldnotes, offline. Activate to preview.">
-          <span class="mon-top"><span class="tally" aria-hidden="true"></span><span class="mon-state">Offline</span><span class="mon-tc" data-tc>00:00:00</span></span>
-          <span class="mon-screen" aria-hidden="true"><svg viewBox="0 0 270 375" preserveAspectRatio="xMidYMid slice"><rect width="270" height="375" fill="#0D141C"/><g fill="#8B9BAC"><circle cx="45" cy="80" r="5"/><circle cx="90" cy="80" r="5"/><circle cx="135" cy="80" r="5"/><circle cx="180" cy="80" r="5"/><circle cx="225" cy="80" r="5"/><circle cx="45" cy="125" r="5"/><circle cx="90" cy="125" r="5"/><circle cx="135" cy="125" r="5"/><circle cx="180" cy="125" r="5"/><circle cx="225" cy="125" r="5"/><circle cx="45" cy="170" r="5"/><circle cx="90" cy="170" r="5"/><circle cx="135" cy="170" r="5"/><circle cx="180" cy="170" r="5"/><circle cx="225" cy="170" r="5"/></g><g fill="#F3F5F7" opacity=".8"><circle cx="67" cy="215" r="5"/><circle cx="112" cy="215" r="5"/><circle cx="157" cy="215" r="5"/><circle cx="202" cy="215" r="5"/><circle cx="67" cy="258" r="5"/><circle cx="112" cy="258" r="5"/><circle cx="157" cy="258" r="5"/><circle cx="202" cy="258" r="5"/></g><path d="M30 305 H240" stroke="#F3F5F7" stroke-width="2" opacity=".4"/><rect x="52" y="322" width="20" height="26" fill="#8B9BAC" opacity=".7"/><rect x="96" y="312" width="20" height="36" fill="#F3F5F7" opacity=".55"/><rect x="140" y="328" width="20" height="20" fill="#8B9BAC" opacity=".7"/><rect x="184" y="318" width="20" height="30" fill="#F3F5F7" opacity=".55"/></svg></span>
-          <span class="mon-bot"><span class="mon-name">@fieldnotes</span></span>
-        </button>
-
-        <button type="button" class="mon" data-state="live" data-handle="@slowweekend" aria-pressed="false" aria-label="slowweekend, preview. Activate to start recording.">
-          <span class="mon-top"><span class="tally" aria-hidden="true"></span><span class="mon-state">Preview</span><span class="mon-tc" data-tc>00:00:00</span></span>
-          <span class="mon-screen" aria-hidden="true"><svg viewBox="0 0 270 375" preserveAspectRatio="xMidYMid slice"><rect width="270" height="375" fill="#16202B"/><path d="M0 250 C60 180 100 300 150 220 S 240 160 270 200" fill="none" stroke="#F3F5F7" stroke-width="3"/><path d="M0 285 C70 220 120 330 180 255 S 250 210 270 240" fill="none" stroke="#8B9BAC" stroke-width="2.5"/><circle cx="205" cy="85" r="26" fill="#F3F5F7" opacity=".9"/><path d="M0 340 H270" stroke="#8B9BAC" stroke-width="2"/></svg></span>
-          <span class="mon-bot"><span class="mon-name">@slowweekend</span></span>
-        </button>
-
-        <button type="button" class="mon" data-state="recording" data-handle="@workbench" aria-pressed="true" aria-label="workbench, recording. Activate to stop recording.">
-          <span class="mon-top"><span class="tally" aria-hidden="true"></span><span class="mon-state">Recording</span><span class="mon-tc" data-tc>00:02:41</span></span>
-          <span class="mon-screen" aria-hidden="true"><svg viewBox="0 0 270 375" preserveAspectRatio="xMidYMid slice"><rect width="270" height="375" fill="#121922"/><rect x="35" y="70" width="90" height="90" fill="#263443"/><rect x="145" y="70" width="90" height="90" fill="#8B9BAC"/><rect x="35" y="180" width="90" height="90" fill="#F3F5F7"/><path d="M145 270 A45 45 0 0 1 235 270 Z" fill="#263443"/><path d="M35 300 H235" stroke="#F3F5F7" stroke-width="2" opacity=".55"/><circle cx="80" cy="115" r="20" fill="none" stroke="#F3F5F7" stroke-width="3"/><rect x="175" y="100" width="30" height="30" fill="#0B0F14"/></svg></span>
-          <span class="mon-bot"><span class="mon-name">@workbench</span></span>
-        </button>
-
-        <button type="button" class="mon" data-state="offline" data-handle="@nightmarket" aria-pressed="false" aria-label="nightmarket, offline. Activate to preview.">
-          <span class="mon-top"><span class="tally" aria-hidden="true"></span><span class="mon-state">Offline</span><span class="mon-tc" data-tc>00:00:00</span></span>
-          <span class="mon-screen" aria-hidden="true"><svg viewBox="0 0 270 375" preserveAspectRatio="xMidYMid slice"><rect width="270" height="375" fill="#0D141C"/><path d="M20 300 L80 300 L80 200 L140 200 L140 300 L200 300 L200 150 L250 150 L250 300 Z" fill="none" stroke="#A9B6C4" stroke-width="2.5"/><g fill="#F3F5F7"><rect x="90" y="220" width="14" height="18"/><rect x="155" y="245" width="14" height="18"/><rect x="210" y="175" width="14" height="18"/><rect x="90" y="260" width="14" height="18"/><rect x="35" y="225" width="14" height="18"/><rect x="155" y="205" width="14" height="18"/><rect x="210" y="215" width="14" height="18"/></g><circle cx="238" cy="75" r="16" fill="none" stroke="#8B9BAC" stroke-width="2.5"/><path d="M0 325 H270 M0 340 H270" stroke="#8B9BAC" stroke-width="2" opacity=".7"/><g fill="#A9B6C4" opacity=".8"><rect x="36" y="330" width="26" height="8"/><rect x="120" y="330" width="26" height="8"/><rect x="204" y="330" width="26" height="8"/></g></svg></span>
-          <span class="mon-bot"><span class="mon-name">@nightmarket</span></span>
-        </button>
-
-      </div>
-      </div>
-      <p class="wall-status" id="wallStatus" aria-live="polite">Two feeds are recording in the demo. In the app, stopping saves a finished MP4 with a thumbnail.</p>
+      <h2 id="stats-heading">Recorded with Studio in the last 7 days</h2>
+      <p><span id="statsDetail">19 active installs · 14 countries</span>. <span id="statsStatus">Last saved totals</span>. From installs with telemetry on. <a href="https://telemetry.ianlab.net.eu.org/api/stats">See the data</a></p>
     </div>
+    <dl>
+      <div><dt>recordings started</dt><dd id="statStarted">5,198</dd></div>
+      <div><dt>average length</dt><dd id="statAverage">32m 11s</dd></div>
+      <div><dt>saved to PCs</dt><dd id="statData">148.1 GB</dd></div>
+    </dl>
   </div>
 </section>
 
-<!-- Live community stats -->
-<section class="live-stats" id="stats" aria-labelledby="stats-heading">
+<section class="band" id="how" aria-labelledby="how-heading">
   <div class="wrap">
-    <div class="stats-head">
+    <h2 id="how-heading">Set it up once, then let it watch</h2>
+    <ol class="steps">
+      <li><h3>Add a creator</h3><p>Type an @username or paste a profile or live link. Save a TikTok cookie profile once with the built-in helper. Without it, TikTok often shows live creators as offline.</p></li>
+      <li><h3>Turn on auto-record</h3><p>Switch it on in Settings and for each creator you want. Studio checks them about every 60 seconds and starts recording when they go live.</p></li>
+      <li><h3>Watch the MP4</h3><p>When the live ends, Studio converts it to an MP4 with a thumbnail. If the connection drops, it reconnects and keeps recording.</p></li>
+    </ol>
+    <p class="note"><a href="/how-to-record-tiktok-live/">Read the full recording guide</a></p>
+  </div>
+</section>
+
+<section class="band soft" id="product" aria-label="Inside the app">
+  <div class="wrap">
+    <div class="split">
       <div>
-        <p class="stats-live"><span class="stats-pulse" aria-hidden="true"></span><span id="statsStatus">Live from usage telemetry</span></p>
-        <h2 id="stats-heading">What Studio has been recording this week</h2>
-      </div>
-      <p class="stats-meta">Rolling 7 days across installs with telemetry on<br><strong id="statsDetail">14 active installs &#183; 12 countries</strong></p>
-    </div>
-    <div class="stats-grid" aria-live="polite">
-      <div class="stat-card">
-        <p class="stat-label">Recordings started</p>
-        <p class="stat-value" id="statStarted">3,397</p>
-        <p class="stat-sub">in the last 7 days</p>
-      </div>
-      <div class="stat-card">
-        <p class="stat-label">Average length</p>
-        <p class="stat-value" id="statAverage">31m 56s</p>
-        <p class="stat-sub">completed recordings</p>
-      </div>
-      <div class="stat-card">
-        <p class="stat-label">Data recorded</p>
-        <p class="stat-value" id="statData">124.6 GB</p>
-        <p class="stat-sub">saved locally to MP4</p>
-      </div>
-    </div>
-    <p class="stats-foot">Totals are added up from usage telemetry, which is on by default. It never includes recordings or stream URLs, and IP addresses are not stored. <a href="https://telemetry.ianlab.net.eu.org/api/stats" rel="noopener">Check the live JSON</a>.</p>
-  </div>
-</section>
-
-<!-- Real product UI -->
-<section class="showcase" id="product" aria-labelledby="product-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Inside Studio</p>
-      <h2 id="product-heading">The real app, not a mockup</h2>
-      <p>Track creators, watch preview streams, and keep every finished MP4 in a clear local library.</p>
-    </div>
-    <div class="shot-frame">
-      <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Studio · live preview &amp; tracked creators</span></div>
-      <img src="assets/screenshots/01-studio.png" width="1784" height="961" alt="Live Recorder Studio workspace with the live preview player, Sessions and Tracked panels, and the live status bar">
-    </div>
-    <div class="shots-duo">
-      <div class="shot-frame">
-        <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Recordings · local library</span></div>
-        <img src="assets/screenshots/03-recordings.png" width="1784" height="961" alt="Recordings list in Live Recorder Studio with local MP4 files, Optimize, Play and Trim controls">
-      </div>
-      <div class="shot-frame">
-        <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Player · trim editor</span></div>
-        <img src="assets/screenshots/05-player.png" width="1784" height="961" alt="Built-in player and trim editor showing a preview, filmstrip timeline and precise or fast export options">
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- Detect, preview, record -->
-<section class="light-sec steps-sec" id="how" aria-labelledby="how-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">How a recording starts</p>
-      <h2 id="how-heading">Detect, preview, record</h2>
-      <p>You can run each step yourself, or turn on auto-record and let the app watch for you.</p>
-    </div>
-    <div class="steps">
-      <div class="step">
-        <p class="step-num" aria-hidden="true">01</p>
-        <h3>Detect</h3>
-        <p>Add a creator with <strong>@username</strong>, or paste a profile or live URL. The app checks whether they are live. Auto-record accounts are checked roughly every 60 seconds. The others follow the regular poll interval, 90 seconds by default.</p>
-        <p>Cookies matter here. Without a cookie profile, TikTok often reports an account as offline even while it is streaming, so detection can miss the start.</p>
-      </div>
-      <div class="step">
-        <p class="step-num" aria-hidden="true">02</p>
-        <h3>Preview</h3>
-        <p>Click a live tile and the stream plays in the preview player before you commit to anything. Quality switching goes through the local proxy, and multiview lets you watch several portraits at once.</p>
-        <p>If the preview looks wrong, nothing has been written to disk yet.</p>
-      </div>
-      <div class="step">
-        <p class="step-num" aria-hidden="true">03</p>
-        <h3>Record</h3>
-        <p>Hit <strong>Record</strong>. Stopping converts the capture to a normal MP4, saves a thumbnail, and puts it under Recordings, ready to play or trim.</p>
-        <p>A dropped connection does not end the recording for you. Reconnects, timestamp jumps and short network blips are handled instead of freezing the file.</p>
-      </div>
-    </div>
-    <div class="auto-strip">
-      <p class="big">Not watching? Turn on auto-record.</p>
-      <p>Auto-record is set per account in Settings. When a tracked creator goes live, recording starts on its own and the file lands in that creator’s folder.</p>
-      <p class="mono">Videos\TikTokRecorder\@creator\</p>
-    </div>
-    <p class="step-links">Want the full walkthrough? <a href="/how-to-record-tiktok-live/">How to record TikTok LIVE on PC</a> · <a href="/tiktok-live-recorder/#auto-record">Set up auto-record</a></p>
-  </div>
-</section>
-
-<!-- Multiview -->
-<section class="dark-sec multi-sec" id="multiview" aria-labelledby="multi-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Multiview</p>
-      <h2 id="multi-heading">Several lives at once, each in its own folder</h2>
-    </div>
-    <div class="multi-grid">
-      <div>
-        <div class="pgm-frame">
-          <div class="pgm-head"><span class="tally" style="background:var(--red)" aria-hidden="true"></span> Program <span class="right" id="pgmCount">4 recording</span></div>
-          <div class="pgm-grid" role="group" aria-label="Demo multiview tiles. Activate a tile to start or stop its recording.">
-            <button type="button" class="mtile" data-on="true" data-folder="f-north" aria-pressed="true" aria-label="northlight, recording. Activate to stop.">
-              <span class="mt-top"><span class="tally" aria-hidden="true"></span><span class="mt-state">Recording</span></span>
-              <span class="shot" aria-hidden="true"><svg viewBox="0 0 180 220" preserveAspectRatio="xMidYMid slice"><rect width="180" height="220" fill="#18212C"/><circle cx="90" cy="95" r="52" fill="none" stroke="#8B9BAC" stroke-width="2"/><circle cx="90" cy="95" r="26" fill="#A9B6C4"/><path d="M0 180 H180" stroke="#F3F5F7" stroke-width="2" opacity=".4"/></svg></span>
-              <span class="mt-name">@northlight</span>
-            </button>
-            <button type="button" class="mtile" data-on="true" data-folder="f-desk" aria-pressed="true" aria-label="deskcam, recording. Activate to stop.">
-              <span class="mt-top"><span class="tally" aria-hidden="true"></span><span class="mt-state">Recording</span></span>
-              <span class="shot" aria-hidden="true"><svg viewBox="0 0 180 220" preserveAspectRatio="xMidYMid slice"><rect width="180" height="220" fill="#121922"/><g fill="#A9B6C4"><rect x="22" y="110" width="13" height="62"/><rect x="48" y="75" width="13" height="97"/><rect x="74" y="125" width="13" height="47"/><rect x="100" y="60" width="13" height="112"/></g><g fill="#F3F5F7"><rect x="126" y="95" width="13" height="77"/><rect x="152" y="80" width="13" height="92"/></g><path d="M12 172 H168" stroke="#8B9BAC" stroke-width="2"/></svg></span>
-              <span class="mt-name">@deskcam</span>
-            </button>
-            <button type="button" class="mtile" data-on="true" data-folder="f-work" aria-pressed="true" aria-label="workbench, recording. Activate to stop.">
-              <span class="mt-top"><span class="tally" aria-hidden="true"></span><span class="mt-state">Recording</span></span>
-              <span class="shot" aria-hidden="true"><svg viewBox="0 0 180 220" preserveAspectRatio="xMidYMid slice"><rect width="180" height="220" fill="#121922"/><rect x="22" y="40" width="60" height="60" fill="#263443"/><rect x="98" y="40" width="60" height="60" fill="#8B9BAC"/><rect x="22" y="116" width="60" height="60" fill="#F3F5F7"/><path d="M98 176 A30 30 0 0 1 158 176 Z" fill="#263443"/></svg></span>
-              <span class="mt-name">@workbench</span>
-            </button>
-            <button type="button" class="mtile" data-on="true" data-folder="f-slow" aria-pressed="true" aria-label="slowweekend, recording. Activate to stop.">
-              <span class="mt-top"><span class="tally" aria-hidden="true"></span><span class="mt-state">Recording</span></span>
-              <span class="shot" aria-hidden="true"><svg viewBox="0 0 180 220" preserveAspectRatio="xMidYMid slice"><rect width="180" height="220" fill="#16202B"/><path d="M0 150 C40 100 70 180 105 125 S 160 90 180 115" fill="none" stroke="#F3F5F7" stroke-width="3"/><circle cx="140" cy="50" r="17" fill="#F3F5F7"/></svg></span>
-              <span class="mt-name">@slowweekend</span>
-            </button>
-          </div>
-        </div>
-        <div class="folders" aria-label="Where each demo recording would be saved">
-          <p class="f-head">Saved under <span class="mono">Videos\TikTokRecorder\</span>, one folder per creator</p>
-          <div class="folder-row is-rec" id="f-north"><span class="tally" style="background:var(--red)" aria-hidden="true"></span><span class="path mono">@northlight\</span><span class="st">Recording</span></div>
-          <div class="folder-row is-rec" id="f-desk"><span class="tally" style="background:var(--red)" aria-hidden="true"></span><span class="path mono">@deskcam\</span><span class="st">Recording</span></div>
-          <div class="folder-row is-rec" id="f-work"><span class="tally" style="background:var(--red)" aria-hidden="true"></span><span class="path mono">@workbench\</span><span class="st">Recording</span></div>
-          <div class="folder-row is-rec" id="f-slow"><span class="tally" style="background:var(--red)" aria-hidden="true"></span><span class="path mono">@slowweekend\</span><span class="st">Recording</span></div>
-        </div>
-      </div>
-      <div class="multi-copy">
-        <p>More than one creator can go live at the same time. The app records several streams concurrently, up to a limit you set (9 by default), and keeps each one in its own per-creator folder, so files do not overwrite each other.</p>
-        <p>Multiview autoplay is capped separately (16 tiles by default, adjustable from 1 to 36) so large walls stay manageable. Extra live feeds stay one click away.</p>
-        <div class="slot-line">
-          <span class="num" id="slotNum">4</span>
-          <span class="lab">streams recording in this demo<br><span style="font-size:.92rem">Click a tile above to start or stop one.</span></span>
-        </div>
-        <p class="multi-note">The app reserves output paths so two recordings started in the same second cannot overwrite each other. A minimum-free-disk setting (5 GB by default) stops recording before your drive fills up. Recordings keep going through CDN reconnects and short blips; if a feed ends abruptly, what was captured still finishes and converts.</p>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- Player and trim -->
-<section class="light-sec trim-sec" id="trim" aria-labelledby="trim-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Player and trim editor</p>
-      <h2 id="trim-heading">Trim the part you care about, without touching the original</h2>
-      <p>Drag the in and out handles below to choose a range. Exporting saves a new file next to the recording and leaves the original unchanged.</p>
-    </div>
-    <div class="trim-grid">
-      <div class="trim-copy">
-        <ul>
-          <li><span><strong>Precise</strong> re-encodes, so cuts land on the exact frame.</span></li>
-          <li><span><strong>Fast</strong> copies the stream and snaps to the nearest keyframe.</span></li>
-          <li><span>Frame-by-frame stepping at the recording’s real frame rate, with hover previews on the filmstrip.</span></li>
+        <h2>Each creator gets a folder</h2>
+        <p class="lead">Files are named by creator, date and time, and you can change the pattern. The folder shows your videos and nothing else.</p>
+        <ul class="facts">
+          <li><b>Record 9 lives at once</b> by default. You can change the limit.</li>
+          <li><b>Preview up to 36 lives</b> side by side before you record.</li>
+          <li><b>Your drive won't fill up.</b> Recording stops when free space falls below 5 GB, or the amount you set.</li>
         </ul>
-        <p class="keys">In the real player: <kbd>Space</kbd> play or pause · <kbd>,</kbd> <kbd>.</kbd> step one frame · <kbd>J</kbd> <kbd>L</kbd> skip a second · <kbd>Home</kbd> <kbd>End</kbd> jump. The range has to be at least 0.1 seconds.</p>
-        <p class="keys">Recordings also have <strong>Optimize</strong> (make an MP4 seekable right away) and <strong>Repair</strong> (fix older files with timestamp jumps), plus retention cleanup and CSV export.</p>
       </div>
-
-      <div class="player on-dark-player" aria-label="Working demo of the trim timeline">
-        <div class="player-screen">
-          <svg viewBox="0 0 640 248" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><rect width="640" height="248" fill="#121922"/><path d="M0 185 C120 140 220 215 340 170 S 560 125 640 160" fill="none" stroke="#F3F5F7" stroke-width="2.5" opacity=".75"/><path d="M0 248 H640" stroke="#8B9BAC" stroke-width="2"/></svg>
-          <button type="button" class="play-big" id="playBtn" aria-pressed="false" aria-label="Play demo clip">
-            <span class="disc"><svg id="playIcon" width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg></span>
-          </button>
-        </div>
-
-        <div class="timeline">
-          <div class="track" id="track">
-            <div class="film" aria-hidden="true"></div>
-            <div class="dim" id="dimL" aria-hidden="true"></div>
-            <div class="dim" id="dimR" aria-hidden="true"></div>
-            <div class="sel" id="selRegion" aria-hidden="true"></div>
-            <div class="playhead" id="playhead" aria-hidden="true"></div>
-            <button type="button" class="handle" id="hIn" aria-label="In point handle. Use the In slider below for keyboard control."></button>
-            <button type="button" class="handle" id="hOut" aria-label="Out point handle. Use the Out slider below for keyboard control."></button>
-          </div>
-          <div class="tl-scale" aria-hidden="true"><span>00:00</span><span>00:30</span><span>01:00</span><span>01:30</span></div>
-          <div class="range-row">
-            <div>
-              <label for="inRange">In point <output id="inOut" for="inRange">00:12.0</output></label>
-              <input type="range" id="inRange" min="0" max="90" step="0.1" value="12">
-            </div>
-            <div>
-              <label for="outRange">Out point <output id="outOut" for="outRange">00:48.0</output></label>
-              <input type="range" id="outRange" min="0" max="90" step="0.1" value="48">
-            </div>
-          </div>
-        </div>
-
-        <div class="player-bar">
-          <button type="button" class="pbtn" id="stepBack" aria-label="Step back one frame">‹ Frame</button>
-          <button type="button" class="pbtn" id="markIn">Mark in</button>
-          <button type="button" class="pbtn" id="markOut">Mark out</button>
-          <button type="button" class="pbtn" id="stepFwd" aria-label="Step forward one frame">Frame ›</button>
-          <p class="cur-tc tc"><span id="curTc">00:00:12:00</span> <span>/ 00:01:30:00</span></p>
-          <fieldset class="seg" style="border:0;margin:0;padding:0">
-            <legend class="mono" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Export mode</legend>
-            <label><input type="radio" name="mode" value="precise" checked><span class="seg-txt">Precise</span></label>
-            <label><input type="radio" name="mode" value="fast"><span class="seg-txt">Fast</span></label>
-          </fieldset>
-        </div>
-        <p class="trim-out"><span>Selection <strong class="tc" id="selDur" style="color:var(--paper)">00:36.0</strong> · saves as</span><span class="fname mono">northlight_2026-06-14_20-14_trim.mp4</span></p>
-        <p class="trim-note" id="modeNote">Precise re-encodes, so the cut is frame-accurate. The original recording is not changed.</p>
-      </div>
+      <figure class="shot list"><img src="assets/screenshots/03-recordings.png" width="1784" height="961" loading="lazy" alt="The Recordings page in Live Recorder Studio, listing saved videos with creator, length and size"></figure>
     </div>
-  </div>
-</section>
-
-<!-- Privacy -->
-<section class="priv-sec" id="privacy" aria-labelledby="priv-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Privacy</p>
-      <h2 id="priv-heading">Your recordings stay on your PC</h2>
-      <p>The built-in server only listens on <span class="mono">127.0.0.1</span> and the app opens in its own window. The app never uploads your recordings. It does send usage telemetry by default, including the creators you track, and you can turn that off.</p>
-    </div>
-
-    <div class="diagram">
-      <div class="diag-main">
-        <div class="node node-live">
-          <h3>TikTok LIVE</h3>
-          <p>Streams you choose to preview and record. You need an internet connection to check who is live and capture the stream. The app does not work offline.</p>
-        </div>
-        <div class="arrow" aria-hidden="true">
-          <span class="lab">live stream you record</span>
-          <svg class="arrow-svg" viewBox="0 0 160 12" preserveAspectRatio="none" aria-hidden="true"><circle cx="4" cy="6" r="3.5" fill="#6E8093"/><path d="M4 6 H147" stroke="#6E8093" stroke-width="2"/><path d="M147 1 L159 6 L147 11 Z" fill="#6E8093"/></svg>
-          <span class="lab2">MP4 saved here,<br>not sent back</span>
-        </div>
-        <div class="node node-pc">
-          <h3>Your PC</h3>
-          <p>Studio app, local server on 127.0.0.1, accounts database and cookie profiles.</p>
-          <div class="subs">
-            <div class="sub"><strong>Recordings</strong><span class="mono">Videos\TikTokRecorder\</span></div>
-            <div class="sub"><strong>Accounts</strong><span>list kept in gui_state.sqlite3</span></div>
-            <div class="sub"><strong>Cookies</strong><span>stored here, sent only to TikTok</span></div>
-          </div>
-        </div>
-      </div>
-      <div class="node-tel">
-        <span class="tel-tag">On by default, easy to turn off</span>
-        <p><strong>Usage telemetry</strong> is on by default so breakage shows up from real installs. It sends the handles of the creators you track and which one each recording belongs to, recording durations and sizes, app version, some settings, hardware info and error codes, all under a random install ID that stays the same between launches. It never sends stream URLs, filenames, cookies, or any recording content. Turn it off anytime in <strong>Settings → Privacy → Send usage telemetry</strong> (or set <span class="mono">TLR_TELEMETRY=0</span> before starting the app); queued events on this PC are deleted and the app asks the server to erase that installation.</p>
-        <span class="tel-tag mono">Events deleted after 90 days</span>
-      </div>
-    </div>
-
-    <div class="priv-cols">
+    <div class="split flip" id="trim">
       <div>
-        <h3>Never in telemetry</h3>
-        <div class="chip-row">
-          <span class="nchip no">Stream and profile URLs</span>
-          <span class="nchip no">Room IDs</span>
-          <span class="nchip no">Recording filenames or paths</span>
-          <span class="nchip no">Cookies or credentials</span>
-          <span class="nchip no">Account notes and tags</span>
-          <span class="nchip no">Recording content</span>
-        </div>
-      </div>
-      <div>
-        <h3>Stored locally</h3>
-        <p>Cookie profiles contain your login session. The app sends them only to TikTok, never shows their values, backups leave them out, and you should never share the exported JSON.</p>
-        <p><strong>Auto-delete is off by default</strong> (0 means never delete). If you set a retention period such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything.</p>
-      </div>
-    </div>
-    <p class="priv-foot">Any server the app contacts sees your public IP. The telemetry collector uses it to work out your country and a temporary salted rate-limit hash, and stores the country code, never the IP itself. The latest summary for each install, including tracked handles, is kept until telemetry is turned off. Separately, when TikTok’s own lookup doesn’t return a room ID, the app sends that creator’s handle to tikrec.com (optional, on by default) and then tiktok.eulerstream.com. If you set up a webhook, it receives notification text such as handles, live titles and filenames. Full details are in the <a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">privacy and telemetry wiki page</a>.</p>
-  </div>
-</section>
-
-<!-- Free vs paid -->
-<section class="light-sec value-sec" id="free" aria-labelledby="value-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Free vs paid cloud recorders</p>
-      <h2 id="value-heading">Your recordings, your PC, $0 a month</h2>
-      <p>Some cloud TikTok recorders charge every month, cap how many LIVEs you can save, and delete files after 7 or 30 days. Studio is free, open source, and saves every MP4 on your own drive.</p>
-    </div>
-    <div class="value-band">
-      <div class="value-lead">
-        <p class="value-tag">Live Recorder Studio · MIT</p>
-        <p class="value-price">$0</p>
-        <p>Forever free, with no subscription, monthly credits or watermark. Files stay on your Windows PC.</p>
-      </div>
-      <div class="value-body">
-        <ul class="value-rows">
-          <li><span class="ours"><strong>Unlimited local MP4s</strong>, no monthly credits</span><span>$4.99–$29.99/month with 10, 30 or 100 LIVE credits</span></li>
-          <li><span class="ours"><strong>9 concurrent recordings</strong> by default; up to 36 Multiview previews</span><span>1–6 concurrent streams and 3- or 6-hour caps per recording</span></li>
-          <li><span class="ours"><strong>Auto-record every creator</strong> you track</span><span>Auto-record 1, 10 or 50 creators depending on plan</span></li>
-          <li><span class="ours"><strong>No expiry, no upload</strong> — files stay on your own drive</span><span>Cloud storage kept 7 or 30 days, then deleted</span></li>
-          <li><span class="ours"><strong>Player, trim, optimize and repair</strong> built in</span><span>Works in a browser with no install</span></li>
+        <h2>Cut a clip without touching the original</h2>
+        <p class="lead">Drag the handles to the part you want. The clip saves next to the recording as a new file.</p>
+        <ul class="facts">
+          <li><b>Precise</b> cuts on the exact frame and re-encodes the clip.</li>
+          <li><b>Fast</b> copies the video as it is and cuts at the nearest keyframe.</li>
+          <li><b>Optimize and Repair</b> make a file quick to seek and fix older files with broken timestamps.</li>
         </ul>
-        <p class="value-note">Cloud plan figures based on TokLiveRecorder's public pricing and plan details checked December 29, 2026. Prices and terms can change.</p>
-        <div class="value-actions">
-          <a class="btn btn-primary" href="/pricing/">Full pricing comparison</a>
-          <a class="btn btn-quiet" href="/tiktok-live-recorder/">About the recorder</a>
-        </div>
       </div>
+      <figure class="shot trim"><img src="assets/screenshots/05-player.png" width="1784" height="961" loading="lazy" alt="The trim editor in Live Recorder Studio, with a filmstrip, in and out handles and export options"></figure>
     </div>
   </div>
 </section>
 
-<!-- Install -->
-<section class="light-sec install-sec" id="install" aria-labelledby="install-heading">
+<section class="band dark" id="privacy" aria-labelledby="priv-heading">
   <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Install</p>
-      <h2 id="install-heading">Running in about two minutes</h2>
-      <p>Download only from this repo’s Releases page. Lookalike sites and mirror download buttons are a common way to spread malware.</p>
+    <h2 id="priv-heading">Your recordings stay on your PC</h2>
+    <p class="lead">Studio never uploads your videos. It does send usage telemetry by default, including the creators you track. You can turn that off.</p>
+    <div class="sides">
+      <div class="stay"><h3>Never in telemetry</h3><ul>
+        <li>Your recordings, filenames and folder paths</li><li>TikTok cookies or passwords</li><li>Stream links, profile links and room IDs</li><li>Your account notes and tags</li></ul></div>
+      <div class="sent"><h3>Sent while telemetry is on</h3><ul>
+        <li>Handles of the creators you track, and which one each recording belongs to</li><li>Recording lengths and sizes</li><li>App version, some settings, hardware info and error codes</li><li>A random install ID that stays the same between launches</li></ul></div>
     </div>
-    <div class="install-grid">
-      <div>
-        <ul class="req-list">
-          <li>
-            <span><strong>Windows 10 or 11</strong><span>64-bit.</span></span>
-          </li>
-          <li>
-            <span><strong>WebView2 Runtime</strong><span>Most machines already have it because Edge ships with it.</span></span>
-          </li>
-          <li>
-            <span><strong>FFmpeg is bundled</strong><span>Included with both downloads. If it ever goes missing, install it yourself or set the path in Settings → ffmpeg_path.</span></span>
-          </li>
-        </ul>
+    <div class="after">
+      <p><b>To turn it off,</b> go to Settings → Privacy → Send usage telemetry, or set <code>TLR_TELEMETRY=0</code> before starting the app. Queued events are deleted and the app asks the server to erase that install. Events are otherwise deleted after 90 days, but the latest summary for each install, including tracked handles, is kept until you turn telemetry off.</p>
+      <p><b>Other connections:</b> cookies go only to TikTok. When TikTok doesn't return a room ID, the creator's handle goes to tikrec.com (you can turn this off) and then tiktok.eulerstream.com. Any server the app contacts sees your IP address; the telemetry server stores only your country. A webhook, if you set one up, receives handles, live titles and filenames. <a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">Read the full privacy page</a></p>
+    </div>
+  </div>
+</section>
 
-        <div class="dl-cards">
-          <div class="dl-card">
-            <h3>Installer</h3>
-            <p>Run it, follow the prompts. The app then offers signed auto-updates from GitHub Releases.</p>
-            <span class="fname mono">tiktok-live-recorder-studio-setup-&lt;version&gt;-amd64.exe</span>
-          </div>
-          <div class="dl-card">
-            <h3>Portable zip</h3>
-            <p>Unzip anywhere, for example <span class="mono">C:\Tools\TikTokLiveRecorder</span>, and run the exe. Keep the folder together; deleting the folder uninstalls it.</p>
-            <span class="fname mono">TikTokLiveRecorder-vX.Y.Z-win64.zip</span>
-          </div>
-        </div>
-        <p class="only-note">Only from the official Releases page: <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">github.com/fervids/Live-Recorder-Studio/releases</a>. If you arrived from an ad or forum post, go to the repo directly.</p>
+<section class="band" id="free" aria-labelledby="value-heading">
+  <div class="wrap">
+    <h2 id="value-heading">$0 a month, with no recording credits</h2>
+    <table>
+      <thead><tr><td></td><th scope="col">Live Recorder Studio</th><th scope="col">TokLiveRecorder (cloud)</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Price</th><td class="us" data-l="Studio">Free</td><td data-l="Cloud">$4.99 to $29.99 a month</td></tr>
+        <tr><th scope="row">Recordings</th><td class="us" data-l="Studio">No monthly limit</td><td data-l="Cloud">10, 30 or 100 LIVE credits a month</td></tr>
+        <tr><th scope="row">At the same time</th><td class="us" data-l="Studio">9 by default, adjustable</td><td data-l="Cloud">1 to 6, with 3 or 6 hour caps</td></tr>
+        <tr><th scope="row">Auto-record</th><td class="us" data-l="Studio">Every creator you track</td><td data-l="Cloud">1, 10 or 50 creators</td></tr>
+        <tr><th scope="row">Files kept</th><td class="us" data-l="Studio">On your drive until you delete them</td><td data-l="Cloud">7 or 30 days in the cloud</td></tr>
+        <tr><th scope="row">Your PC</th><td class="us" data-l="Studio">Must be on and online to record</td><td data-l="Cloud">Works in a browser with no install</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Cloud figures are from TokLiveRecorder's public pricing, checked December 29, 2026. Prices can change. <a href="/pricing/">See the full comparison</a></p>
+  </div>
+</section>
 
-        <div class="cookie-steps">
-          <h3>Set up cookies once</h3>
-          <ol>
-            <li><strong>Open Cookies</strong> (<span class="mono">Alt+3</span>) and press <strong>Start cookie helper</strong>. A private TikTok window opens.</li>
-            <li><strong>Log in as usual</strong>, come back, and press <strong>I’m logged in</strong>, then <strong>Save cookies</strong>.</li>
-            <li>Done. The profile applies to every tracked account. Without it, livestreams are often reported offline.</li>
-          </ol>
-        </div>
-      </div>
-
-      <div class="verify">
-        <h3>Verify your download</h3>
-        <p>The exe is not Authenticode-signed yet, so Windows SmartScreen may show “Unknown publisher” on a first download. That warning is expected. These three checks confirm you have the real file. Don’t click “Run anyway” unless they pass.</p>
-        <ol>
-          <li><strong>Check the URL.</strong> It should start with <span class="mono">github.com/fervids/Live-Recorder-Studio/releases</span>.</li>
-          <li><strong>Compare the SHA-256.</strong> Each zip has a <span class="mono">.sha256</span> file beside it. In PowerShell, from the folder containing both, the two outputs must match exactly:
-            <div class="codeblock"><pre><code id="hashCode">$zip = "TikTokLiveRecorder-vX.Y.Z-win64.zip"
+<section class="band soft" id="install" aria-labelledby="install-heading">
+  <div class="wrap">
+    <h2 id="install-heading">Install it on Windows 10 or 11</h2>
+    <p class="lead">You need 64-bit Windows and the WebView2 Runtime, which most PCs already have. FFmpeg is included.</p>
+    <div class="get">
+      <div><h3>Installer (recommended)</h3><p>Sets up the app and offers signed updates.</p><p><code>tiktok-live-recorder-studio-setup-&lt;version&gt;-amd64.exe</code></p></div>
+      <div><h3>Portable zip</h3><p>Unzip it anywhere, keep the folder together and run the app.</p><p><code>TikTokLiveRecorder-vX.Y.Z-win64.zip</code></p></div>
+    </div>
+    <p class="note warn"><b>Windows will show "Unknown publisher"</b> because the app has no code-signing certificate yet. Download only from <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">this project's GitHub Releases page</a>, and check the file before you run it.</p>
+    <details class="verify" id="verify">
+      <summary>How to check your download</summary>
+      <ol>
+        <li><b>Check the address.</b> It should start with <code>github.com/fervids/Live-Recorder-Studio/releases</code>.</li>
+        <li><b>Compare the zip's SHA-256.</b> Put the zip and its <code>.sha256</code> file in one folder and run this in PowerShell. Both lines must show the same hash.
+<pre id="hashCode">$zip = "TikTokLiveRecorder-vX.Y.Z-win64.zip"
 (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
-Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" data-copy="hashCode" aria-label="Copy SHA-256 check commands">Copy</button></div>
-          </li>
-          <li><strong>Check the build attestation.</strong> Releases are built by GitHub Actions and attested with Sigstore, tying the zip to this repo, commit and workflow. With the GitHub CLI installed:
-            <div class="codeblock"><pre><code id="attestCode">gh attestation verify TikTokLiveRecorder-vX.Y.Z-win64.zip --repo fervids/Live-Recorder-Studio</code></pre><button type="button" class="copy-btn" data-copy="attestCode" aria-label="Copy build attestation verify command">Copy</button></div>
-            It should say verified and name this repository. The raw bundle is attached to each release as <span class="mono">release-attestation.sigstore.json</span>. If it fails, don’t run the file.
-          </li>
-        </ol>
-        <div class="smartscreen">
-          <h4>About that SmartScreen warning</h4>
-          <p>The first download is unsigned, so SmartScreen shows “Unknown publisher.” That is about the missing code-signing certificate, not a finding from the three checks above. If you cannot verify a file, run from source instead. You need Go 1.27.5 or newer.</p>
-          <span class="expected tc">Windows protected your PC · Unknown publisher</span>
-        </div>
-        <p class="foot">After that first install, updates are signed: the in-app updater only talks to GitHub Releases over HTTPS from allow-listed hosts, verifies the signature against the project update key before applying anything, then restarts into the new version.</p>
-      </div>
-    </div>
+Get-Content "$zip.sha256"</pre><button type="button" class="copy" data-copy="hashCode">Copy</button></li>
+        <li><b>Check where the zip was built.</b> With the GitHub CLI installed, this should say verified and name this repository.
+<pre id="attestCode">gh attestation verify TikTokLiveRecorder-vX.Y.Z-win64.zip --repo fervids/Live-Recorder-Studio</pre><button type="button" class="copy" data-copy="attestCode">Copy</button></li>
+      </ol>
+    </details>
+    <div class="row" style="margin-top:28px"><a class="btn ink" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a></div>
   </div>
 </section>
 
-<!-- FAQ -->
-<section class="faq-sec" id="faq" aria-labelledby="faq-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="sec-label">Questions</p>
-      <h2 id="faq-heading">Before you install</h2>
-    </div>
-    <div class="faq-list">
-      <details>
-        <summary>Does it work offline?</summary>
-        <div class="a"><p>No. Checking who is live and capturing a stream both need an internet connection. Your recordings are saved on your PC and never uploaded by the app, and the local server only listens on 127.0.0.1. Telemetry, which is on by default, is queued on disk when you are offline and sent later, unless you turn telemetry off.</p></div>
-      </details>
-      <details>
-        <summary>Is it free? Do I need an account?</summary>
-        <div class="a"><p>Yes. Live Recorder Studio is free and MIT-licensed, with no subscription, watermark or monthly recording credits. The app itself needs no account. For reliable live detection you set up a TikTok cookie profile once using the built-in helper. The profile is a login session stored on your PC, and the app never displays it.</p></div>
-      </details>
-      <details>
-        <summary>Does it delete old recordings automatically?</summary>
-        <div class="a"><p>No. The <strong>Auto-delete recordings after</strong> setting is off by default (0 means never delete). If you turn it on and set a number of days, such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything.</p></div>
-      </details>
-      <details>
-        <summary>Why does SmartScreen say “Unknown publisher”?</summary>
-        <div class="a"><p>The exe is not Authenticode-signed yet; there is no code-signing certificate. SmartScreen is expected to warn on a first download. Verify the file first (URL, SHA-256 and build attestation), and only then decide. Downloads should only ever come from <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">this repo’s Releases page</a>.</p></div>
-      </details>
-      <details>
-        <summary>Can it record several creators at once?</summary>
-        <div class="a"><p>Yes. Several recordings can run concurrently, up to the “Max concurrent” limit you set (9 by default), each saved into its own per-creator folder under <span class="mono">Videos\TikTokRecorder\</span>. Auto-record is per account: turn on the master switch in Settings and the per-account toggle, and recording starts when that creator goes live.</p></div>
-      </details>
-      <details>
-        <summary>What happens if the connection drops mid-recording?</summary>
-        <div class="a"><p>The capture is built to survive CDN reconnects, timestamp jumps and short network blips instead of freezing or ending early. Dead time from a disconnect is cut, so a file can be shorter than the real stream. If a creator ends abruptly and the CDN drops the stream, the recording still finishes and converts to MP4.</p></div>
-      </details>
-      <details>
-        <summary>Where do recordings go, and can I trim them?</summary>
-        <div class="a"><p>Recordings, thumbnails and sidecars live under <span class="mono">Videos\TikTokRecorder\</span> by default. From Recordings you can play a file, then hit Edit to trim by dragging in/out handles or marking points while it plays. Precise export re-encodes for frame-accurate cuts; Fast copies the stream to the nearest keyframe. Either way the result is a new <span class="mono">_trim.mp4</span> file and the original is untouched. <strong>Optimize</strong> makes a file seekable and <strong>Repair</strong> fixes older timestamp-jump files.</p></div>
-      </details>
-      <details>
-        <summary>Is there an Android version?</summary>
-        <div class="a"><p>The Android port is paused. It still needs a real phone to answer whether TikTok accepts an Android connection properly, whether a phone survives a long background recording, and whether on-device conversion works. The research and spikes are in the repo if you have a device and want to help.</p></div>
-      </details>
+<section class="band" id="faq" aria-labelledby="faq-heading">
+  <div class="wrap faq">
+    <h2 id="faq-heading">Before you install</h2>
+    <div>
+      <details><summary>Does it work offline?</summary><p>No. Checking who is live and capturing a stream both need an internet connection. Your recordings are saved on your PC and never uploaded by the app, and the local server only listens on 127.0.0.1. Telemetry, which is on by default, is queued on disk when you are offline and sent later, unless you turn telemetry off.</p></details>
+      <details><summary>Is it free? Do I need an account?</summary><p>Yes. Live Recorder Studio is free and MIT-licensed, with no subscription, watermark or monthly recording credits. The app itself needs no account. For reliable live detection you set up a TikTok cookie profile once using the built-in helper. The profile is a login session stored on your PC, and the app never displays it.</p></details>
+      <details><summary>Does it delete old recordings automatically?</summary><p>No. The Auto-delete recordings after setting is off by default (0 means never delete). If you turn it on and set a number of days, such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything.</p></details>
+      <details><summary>Why does SmartScreen say “Unknown publisher”?</summary><p>The exe is not Authenticode-signed yet; there is no code-signing certificate. SmartScreen is expected to warn on a first download. Verify the file first (URL, SHA-256 and build attestation), and only then decide. Downloads should only ever come from this repo’s Releases page.</p></details>
+      <details><summary>Can it record several creators at once?</summary><p>Yes. Several recordings can run concurrently, up to the “Max concurrent” limit you set (9 by default), each saved into its own per-creator folder under Videos\TikTokRecorder\. Auto-record is per account: turn on the master switch in Settings and the per-account toggle, and recording starts when that creator goes live.</p></details>
+      <details><summary>What happens if the connection drops mid-recording?</summary><p>The capture is built to survive CDN reconnects, timestamp jumps and short network blips instead of freezing or ending early. Dead time from a disconnect is cut, so a file can be shorter than the real stream. If a creator ends abruptly and the CDN drops the stream, the recording still finishes and converts to MP4.</p></details>
+      <details><summary>Where do recordings go, and can I trim them?</summary><p>Recordings are saved under Videos\TikTokRecorder\ by default, in a folder for each creator. From Recordings you can play a file, then hit Edit to trim by dragging in/out handles or marking points while it plays. Precise export re-encodes for frame-accurate cuts; Fast copies the stream to the nearest keyframe. Either way the clip is a new file in the same creator folder and the original is untouched. Optimize makes a file seekable and Repair fixes older timestamp-jump files.</p></details>
+      <details><summary>Is there an Android version?</summary><p>The Android port is paused. It still needs a real phone to answer whether TikTok accepts an Android connection properly, whether a phone survives a long background recording, and whether on-device conversion works. The research and spikes are in the repo if you have a device and want to help.</p></details>
     </div>
   </div>
 </section>
 </main>
 
-<section class="cta-band" aria-labelledby="cta-heading">
-  <div class="wrap cta-in">
-    <div>
-      <h2 id="cta-heading">Keep the LIVE before it disappears</h2>
-      <p>Free, open source, and local to your Windows PC. Download from the official GitHub Releases page.</p>
-    </div>
-    <div class="cta-actions">
-      <a class="btn btn-primary" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a>
-      <a class="btn btn-quiet" href="/how-to-record-tiktok-live/">Read the recording guide</a>
-    </div>
-  </div>
-</section>
-
-<footer class="site-foot">
+<footer class="site-foot dark">
   <div class="wrap">
-    <div class="foot-grid">
-      <div class="foot-brand">
-        <a class="brand" href="/" aria-label="TikTok Live Recorder Studio: home">
-          <img class="brand-logo" src="assets/live-recorder-studio-logo.svg" alt="" width="32" height="32">
-          Live Recorder Studio
-        </a>
-        <p>A Windows app for previewing TikTok LIVE streams and saving them as MP4s on your own PC.</p>
-        <a class="foot-kofi" href="https://ko-fi.com/jvfrxn"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.351 2.715c-2.7 0-4.986.025-6.83.26C2.078 3.285 0 5.154 0 8.61c0 3.506.182 6.13 1.585 8.493 1.584 2.701 4.233 4.182 7.662 4.182h.83c4.209 0 6.494-2.234 7.637-4a9.5 9.5 0 0 0 1.091-2.338C21.792 14.688 24 12.22 24 9.208v-.415c0-3.247-2.13-5.507-5.792-5.87-1.558-.156-2.65-.208-6.857-.208m0 1.947c4.208 0 5.09.052 6.571.182 2.624.311 4.13 1.584 4.13 4v.39c0 2.156-1.792 3.844-3.87 3.844h-.935l-.156.649c-.208 1.013-.597 1.818-1.039 2.546-.909 1.428-2.545 3.064-5.922 3.064h-.805c-2.571 0-4.831-.883-6.078-3.195-1.09-2-1.298-4.155-1.298-7.506 0-2.181.857-3.402 3.012-3.714 1.533-.233 3.559-.26 6.39-.26m6.547 2.287c-.416 0-.65.234-.65.546v2.935c0 .311.234.545.65.545 1.324 0 2.051-.754 2.051-2s-.727-2.026-2.052-2.026m-10.39.182c-1.818 0-3.013 1.48-3.013 3.142 0 1.533.858 2.857 1.949 3.897.727.701 1.87 1.429 2.649 1.896a1.47 1.47 0 0 0 1.507 0c.78-.467 1.922-1.195 2.623-1.896 1.117-1.039 1.974-2.364 1.974-3.897 0-1.662-1.247-3.142-3.039-3.142-1.065 0-1.792.545-2.338 1.298-.493-.753-1.246-1.298-2.312-1.298"/></svg>Support on Ko-fi</a>
-      </div>
-      <nav class="foot-col" aria-label="Site">
-        <h3>Site</h3>
-        <ul>
-          <li><a href="/">Home</a></li>
-          <li><a href="/tiktok-live-recorder/">TikTok Live Recorder</a></li>
-          <li><a href="/how-to-record-tiktok-live/">How to record TikTok LIVE</a></li>
-          <li><a href="/pricing/">Pricing comparison</a></li>
-        </ul>
-      </nav>
-      <nav class="foot-col" aria-label="Project">
-        <h3>Project</h3>
-        <ul>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">GitHub releases</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio">Source code on GitHub</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">All wiki pages</a></li>
-        </ul>
-      </nav>
-      <nav class="foot-col" aria-label="Wiki">
-        <h3>Wiki</h3>
-        <ul>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Installation">Installation</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Cookies">Cookies setup</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">Privacy and telemetry</a></li>
-        </ul>
-      </nav>
+    <div class="foot">
+      <div><h2>Keep the LIVE before it disappears</h2><div class="row"><a class="btn main" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a><a class="btn line" href="https://ko-fi.com/jvfrxn">Support on Ko-fi</a></div></div>
+      <div><h3>Site</h3><ul><li><a href="/tiktok-live-recorder/">TikTok Live Recorder</a></li><li><a href="/how-to-record-tiktok-live/">How to record</a></li><li><a href="/pricing/">Pricing</a></li></ul></div>
+      <div><h3>Project</h3><ul><li><a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Releases</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio">Source code</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio/issues">Report a bug</a></li></ul></div>
+      <div><h3>Help</h3><ul><li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Installation">Installation</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Cookies">Cookies setup</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">All wiki pages</a></li></ul></div>
     </div>
-    <div class="foot-legal">
-      <p><strong>Not affiliated with TikTok.</strong> This project is not affiliated with or endorsed by TikTok. Record only with permission, and follow TikTok’s terms and your local law. Use at your own risk.</p>
-      <p>Built with MyGo for window, tray, installer packaging and signed updater. Based on Michele0303/tiktok-live-recorder. MIT licensed; copyright © 2023 Michele; © 2026 fervids and contributors. Demo feeds on this page are invented and use no real creators.</p>
-      <p>© <span id="year">2026</span> Live Recorder Studio contributors.</p>
+    <div class="legal">
+      <p>Not affiliated with or endorsed by TikTok. Record only with permission, and follow TikTok's terms and your local law. Use at your own risk.</p>
+      <p>Built with MyGo. Based on <a href="https://github.com/Michele0303/tiktok-live-recorder">Michele0303/tiktok-live-recorder</a>. MIT licensed; copyright © 2023 Michele; © 2026 fervids and contributors.</p>
     </div>
   </div>
 </footer>
-
 <script>
-(function(){
-  "use strict";
-  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  function pad(n){ return (n<10?"0":"")+n; }
-  function fmtTC(sec){
-    sec = Math.max(0, Math.floor(sec));
-    var h = Math.floor(sec/3600), m = Math.floor(sec%3600/60), s = sec%60;
-    return pad(h)+":"+pad(m)+":"+pad(s);
-  }
-  function fmtMS(sec){
-    var m = Math.floor(sec/60), s = sec - m*60;
-    return pad(m)+":"+(s<10?"0":"")+s.toFixed(1);
-  }
-  function fmtFrames(sec){
-    var f = Math.round((sec%1)*30);
-    if(f===30){ f=0; sec+=1; }
-    var base = fmtTC(sec);
-    return base+":"+pad(f);
-  }
-
-  /* ---------- Hero monitor wall ---------- */
-  var wall = document.getElementById("wall");
-  var tiles = Array.prototype.slice.call(wall.querySelectorAll(".mon"));
-  var wallStatus = document.getElementById("wallStatus");
-
-  tiles.forEach(function(t){
-    t._liveAt = Date.now();
-    t._recAt = null;
-    t._recFrozen = 0;
+{
+  const said = document.getElementById("said"), pad = n => String(n).padStart(2, "0");
+  const lives = [...document.querySelectorAll(".live")].map((el, i) => ({ el, label: el.querySelector(".tag span"), since: Date.now() - [258, 0, 161][i] * 1000 }));
+  const on = l => l.el.getAttribute("aria-pressed") === "true";
+  const tick = () => lives.forEach(l => {
+    const s = Math.floor((Date.now() - l.since) / 1000);
+    l.label.textContent = on(l) ? pad(Math.floor(s / 60)) + ":" + pad(s % 60) : "Live";
   });
-
-  function setTile(t, state){
-    t.dataset.state = state;
-    var handle = t.dataset.handle.replace("@","");
-    var stateEl = t.querySelector(".mon-state");
-    if(state==="offline"){
-      stateEl.textContent = "Offline";
-      t.setAttribute("aria-pressed","false");
-      t.setAttribute("aria-label", handle+", offline. Activate to preview.");
-    } else if(state==="live"){
-      stateEl.textContent = "Preview";
-      t.setAttribute("aria-pressed","false");
-      t.setAttribute("aria-label", handle+", preview. Activate to start recording.");
-      t._liveAt = Date.now() - (t._liveElapsed||0)*1000;
-    } else {
-      stateEl.textContent = "Recording";
-      t.setAttribute("aria-pressed","true");
-      t.setAttribute("aria-label", handle+", recording. Activate to stop recording.");
-      t._recAt = Date.now();
-      t._recFrozen = 0;
+  lives.forEach(l => l.el.addEventListener("click", () => {
+    const start = !on(l), d = new Date(), n = l.el.dataset.n;
+    l.el.setAttribute("aria-pressed", start);
+    if (start) {
+      l.since = +d;
+      l.file = "Videos\\TikTokRecorder\\" + n + "\\" + n + " - " + [d.getFullYear(), pad(d.getMonth() + 1), pad(d.getDate())].join("-") + " " + [d.getHours(), d.getMinutes(), d.getSeconds()].map(pad).join("-") + ".mp4";
     }
-  }
+    const b = document.createElement("b");
+    b.textContent = l.file || "Videos\\TikTokRecorder\\" + n + "\\";
+    said.replaceChildren(start ? "Demo: recording @" + n + ". In the app, this would save as " : "Demo: stopped @" + n + ". In the app, the MP4 would be in ", b);
+    tick();
+  }));
+  tick(); setInterval(tick, 1000);
 
-  tiles.forEach(function(t){
-    t.addEventListener("click", function(){
-      var s = t.dataset.state;
-      var h = t.dataset.handle;
-      if(s==="offline"){
-        setTile(t,"live");
-        wallStatus.innerHTML = "<strong>"+h+"</strong> is live in the demo. Click the tile again to start recording it.";
-      } else if(s==="live"){
-        setTile(t,"recording");
-        wallStatus.innerHTML = "<strong>"+h+"</strong> is recording in the demo. Its timecode is running. Click to stop.";
-      } else {
-        t._liveElapsed = 0;
-        setTile(t,"live");
-        wallStatus.innerHTML = "<strong>"+h+"</strong> stopped. In the app this is where the MP4 is finished and saved under Recordings.";
-      }
-    });
-  });
-
-  function resetWall(){
-    tiles.forEach(function(t){
-      t.dataset.state = "offline";
-      t.querySelector(".mon-state").textContent = "Offline";
-      t.setAttribute("aria-pressed","false");
-      var h = t.dataset.handle.replace("@","");
-      t.setAttribute("aria-label", h+", offline. Activate to preview.");
-      t._recAt = null; t._liveElapsed = 0;
-    });
-  }
-
-  function finalWall(){
-    setTile(tiles[0],"live");
-    setTile(tiles[3],"live");
-    setTile(tiles[1],"recording");
-    setTile(tiles[4],"recording");
-    tiles[1]._recAt = Date.now()-258000;
-    tiles[4]._recAt = Date.now()-161000;
-    wallStatus.innerHTML = "Two feeds are recording in the demo. In the app, stopping saves a finished MP4 with a thumbnail.";
-  }
-
-  if(reduced){
-    finalWall();
-  } else {
-    resetWall();
-    var seq = [
-      [650,  function(){ setTile(tiles[1],"live"); }],
-      [1350, function(){ setTile(tiles[3],"live"); }],
-      [2050, function(){ setTile(tiles[1],"recording"); }],
-      [2750, function(){ setTile(tiles[4],"live"); }],
-      [3450, function(){ setTile(tiles[4],"recording"); }],
-      [4150, function(){ setTile(tiles[0],"live"); }]
-    ];
-    seq.forEach(function(item){ setTimeout(item[1], item[0]); });
-  }
-
-  setInterval(function(){
-    var now = Date.now();
-    tiles.forEach(function(t){
-      var tc = t.querySelector("[data-tc]");
-      if(t.dataset.state==="recording" && t._recAt){
-        tc.textContent = fmtTC((now - t._recAt)/1000);
-      } else if(t.dataset.state==="live"){
-        tc.textContent = fmtTC((now - t._liveAt)/1000);
-      } else {
-        tc.textContent = "00:00:00";
-      }
-    });
-  }, 200);
-
-  /* ---------- Multiview demo ---------- */
-  var mtiles = Array.prototype.slice.call(document.querySelectorAll(".mtile"));
-  var slotNum = document.getElementById("slotNum");
-  var pgmCount = document.getElementById("pgmCount");
-  function syncMulti(){
-    var n = 0;
-    mtiles.forEach(function(t){
-      var on = t.dataset.on==="true";
-      if(on) n++;
-      var row = document.getElementById(t.dataset.folder);
-      if(row){
-        row.classList.toggle("is-rec", on);
-        row.querySelector(".st").textContent = on ? "Recording" : "Stopped";
-        var dot = row.querySelector(".tally");
-        if(dot) dot.style.background = on ? "var(--red)" : "#334150";
-      }
-    });
-    slotNum.textContent = n;
-    pgmCount.textContent = n + " recording";
-  }
-  mtiles.forEach(function(t){
-    t.addEventListener("click", function(){
-      var on = t.dataset.on==="true";
-      t.dataset.on = on ? "false" : "true";
-      t.setAttribute("aria-pressed", on ? "false" : "true");
-      t.querySelector(".mt-state").textContent = on ? "Stopped" : "Recording";
-      var name = t.querySelector(".mt-name").textContent;
-      t.setAttribute("aria-label", name.replace("@","")+", "+(on?"stopped. Activate to start recording.":"recording. Activate to stop."));
-      syncMulti();
-    });
-  });
-  syncMulti();
-
-  /* ---------- Trim demo ---------- */
-  var TOTAL = 90, FPS = 30;
-  var inRange = document.getElementById("inRange"),
-      outRange = document.getElementById("outRange"),
-      inOut = document.getElementById("inOut"),
-      outOut = document.getElementById("outOut"),
-      selDur = document.getElementById("selDur"),
-      curTc = document.getElementById("curTc"),
-      track = document.getElementById("track"),
-      selRegion = document.getElementById("selRegion"),
-      dimL = document.getElementById("dimL"),
-      dimR = document.getElementById("dimR"),
-      hIn = document.getElementById("hIn"),
-      hOut = document.getElementById("hOut"),
-      playhead = document.getElementById("playhead"),
-      playBtn = document.getElementById("playBtn"),
-      playIcon = document.getElementById("playIcon"),
-      modeNote = document.getElementById("modeNote");
-
-  var playT = 12, playing = false, lastTs = null, rafId = null;
-
-  function clamp(v,a,b){ return Math.min(b, Math.max(a, v)); }
-
-  function renderTrim(){
-    var i = parseFloat(inRange.value), o = parseFloat(outRange.value);
-    var ip = i/TOTAL*100, op = o/TOTAL*100;
-    selRegion.style.left = ip+"%";
-    selRegion.style.width = (op-ip)+"%";
-    dimL.style.left = "0"; dimL.style.width = ip+"%";
-    dimR.style.left = op+"%"; dimR.style.width = (100-op)+"%";
-    hIn.style.left = ip+"%";
-    hOut.style.left = op+"%";
-    playhead.style.left = (playT/TOTAL*100)+"%";
-    inOut.textContent = fmtMS(i);
-    outOut.textContent = fmtMS(o);
-    selDur.textContent = fmtMS(o-i);
-    curTc.textContent = fmtFrames(playT);
-  }
-
-  function syncRanges(fromIn){
-    var i = parseFloat(inRange.value), o = parseFloat(outRange.value);
-    if(o - i < 0.1){
-      if(fromIn){ i = o - 0.1; inRange.value = i.toFixed(1); }
-      else { o = i + 0.1; outRange.value = o.toFixed(1); }
-    }
-    if(playT < i) playT = i;
-    if(playT > o) playT = o;
-    renderTrim();
-  }
-  inRange.addEventListener("input", function(){ syncRanges(true); });
-  outRange.addEventListener("input", function(){ syncRanges(false); });
-
-  function dragHandle(el, range, isIn){
-    el.addEventListener("pointerdown", function(ev){
-      ev.preventDefault();
-      el.setPointerCapture(ev.pointerId);
-      function move(e){
-        var r = track.getBoundingClientRect();
-        var v = clamp((e.clientX - r.left)/r.width*TOTAL, 0, TOTAL);
-        v = Math.round(v*10)/10;
-        range.value = v.toFixed(1);
-        syncRanges(isIn);
-      }
-      function up(){
-        el.removeEventListener("pointermove", move);
-        el.removeEventListener("pointerup", up);
-        el.removeEventListener("pointercancel", up);
-      }
-      el.addEventListener("pointermove", move);
-      el.addEventListener("pointerup", up);
-      el.addEventListener("pointercancel", up);
-    });
-  }
-  dragHandle(hIn, inRange, true);
-  dragHandle(hOut, outRange, false);
-
-  function setPlayIcon(){
-    playIcon.innerHTML = playing ? '<path d="M6 4h4v16H6zM14 4h4v16h-4z"/>' : '<path d="M7 4.5v15l13-7.5z"/>';
-    playBtn.setAttribute("aria-pressed", playing ? "true" : "false");
-    playBtn.setAttribute("aria-label", playing ? "Pause demo clip" : "Play demo clip");
-  }
-  function stepLoop(ts){
-    if(!playing) return;
-    if(lastTs===null) lastTs = ts;
-    var dt = (ts - lastTs)/1000;
-    lastTs = ts;
-    var i = parseFloat(inRange.value), o = parseFloat(outRange.value);
-    playT += dt;
-    if(playT >= o) playT = i;
-    renderTrim();
-    rafId = requestAnimationFrame(stepLoop);
-  }
-  playBtn.addEventListener("click", function(){
-    playing = !playing;
-    lastTs = null;
-    setPlayIcon();
-    if(playing){ rafId = requestAnimationFrame(stepLoop); }
-    else if(rafId){ cancelAnimationFrame(rafId); }
-  });
-
-  document.getElementById("stepBack").addEventListener("click", function(){
-    playT = clamp(playT - 1/FPS, 0, TOTAL); renderTrim();
-  });
-  document.getElementById("stepFwd").addEventListener("click", function(){
-    playT = clamp(playT + 1/FPS, 0, TOTAL); renderTrim();
-  });
-  document.getElementById("markIn").addEventListener("click", function(){
-    inRange.value = playT.toFixed(1); syncRanges(true);
-  });
-  document.getElementById("markOut").addEventListener("click", function(){
-    outRange.value = playT.toFixed(1); syncRanges(false);
-  });
-
-  var modeRadios = document.querySelectorAll('input[name="mode"]');
-  Array.prototype.forEach.call(modeRadios, function(r){
-    r.addEventListener("change", function(){
-      modeNote.textContent = (r.value==="precise")
-        ? "Precise re-encodes, so the cut is frame-accurate. The original recording is not changed."
-        : "Fast copies the stream and snaps to the nearest keyframe, so the cut can land slightly early or late. The original recording is not changed.";
-    });
-  });
-
-  renderTrim();
-
-  /* ---------- Copy buttons ---------- */
-  document.querySelectorAll(".copy-btn").forEach(function(btn){
-    btn.addEventListener("click", function(){
-      var code = document.getElementById(btn.dataset.copy);
-      var text = code ? code.textContent : "";
-      var done = function(){
-        var old = btn.textContent;
-        btn.textContent = "Copied";
-        setTimeout(function(){ btn.textContent = old; }, 1600);
-      };
-      if(navigator.clipboard && navigator.clipboard.writeText){
-        navigator.clipboard.writeText(text).then(done, done);
-      } else { done(); }
-    });
-  });
-
-  /* ---------- Direct latest download ---------- */
-  var dlButtons = document.querySelectorAll('.btn-primary[href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"]');
-  if(dlButtons.length && window.fetch){
-    fetch("https://api.github.com/repos/fervids/Live-Recorder-Studio/releases/latest", {headers: {"Accept": "application/vnd.github+json"}})
-      .then(function(r){ return r.ok ? r.json() : null; })
-      .then(function(rel){
-        if(!rel || !rel.assets) return;
-        function pick(pred){
-          for(var i=0; i<rel.assets.length; i++){
-            if(pred(rel.assets[i].name)) return rel.assets[i];
-          }
-          return null;
-        }
-        var asset = pick(function(n){ return n.indexOf("-setup-") !== -1 && /\.exe$/i.test(n); })
-          || pick(function(n){ return /\.exe$/i.test(n); })
-          || pick(function(n){ return /win64\.zip$/i.test(n); });
-        if(asset && asset.browser_download_url){
-          dlButtons.forEach(function(b){ b.href = asset.browser_download_url; });
-        }
-      })
-      .catch(function(){ /* keep the fallback link to the releases page */ });
-  }
-
-  document.getElementById("year").textContent = new Date().getFullYear();
-})();
+  document.querySelectorAll(".copy").forEach(b => b.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = "Copied"; }
+    catch { b.textContent = "Couldn't copy"; }
+    setTimeout(() => b.textContent = "Copy", 2000);
+  }));
+}
 </script>
 <script>
 (function(){
