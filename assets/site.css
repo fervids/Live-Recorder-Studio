@@ -92,8 +92,9 @@ pre{margin:10px 0 0;padding:16px;border-radius:10px;background:var(--ink);color:
 .faq{display:grid;grid-template-columns:4fr 8fr;gap:24px clamp(32px,5vw,80px)}
 
 .badges{justify-content:center;gap:16px 20px;padding-bottom:20px}
-.listed{justify-content:center;gap:4px 24px;padding-bottom:clamp(40px,5vw,64px);color:var(--slate)}
+.listed{justify-content:center;align-items:center;gap:4px 24px;padding-bottom:clamp(40px,5vw,64px);color:var(--slate)}
 .listed a{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--ink);font-weight:600;text-decoration:none}.listed a:hover{text-decoration:underline}
+@media(max-width:600px){.listed span{flex-basis:100%;text-align:center}}
 .site-foot{padding-block:clamp(48px,6vw,80px) 32px}
 .foot{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:36px}
 .foot h2{margin-bottom:22px}.foot h3{font-size:1rem;margin-bottom:6px}.foot li a{display:inline-block;padding:5px 0;color:var(--mist);text-decoration:none}.foot li a:hover{color:#fff;text-decoration:underline}
