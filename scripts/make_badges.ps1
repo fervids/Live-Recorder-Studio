@@ -22,8 +22,9 @@ $stateGo = Get-Content (Join-Path $root 'internal/state/state.go') -Raw
 if ($stateGo -notmatch 'var Version = "([^"]+)"') { throw 'Version not found in internal/state/state.go' }
 $version = $Matches[1]
 
-$font = 'font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" dominant-baseline="central"'
+$font = 'font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif"'
 
+# Text y is a baseline: tile middle + 0.35 x font size centres the capitals.
 # Average advance in em for semibold sans text; textLength absorbs the rest.
 function Measure-Text([string]$text, [double]$size) {
     $em = 0.0
@@ -57,8 +58,8 @@ foreach ($b in $badges) {
   <g clip-path="url(#c)"><rect width="$w" height="28" fill="#161B22"/><rect x="$split" width="$w" height="28" fill="$($b.Color)" fill-opacity="0.16"/></g>
   <rect x="0.5" y="0.5" width="$($w - 1)" height="27" rx="6.5" fill="none" stroke="$($b.Color)" stroke-opacity="0.4"/>
   <g transform="translate(11 7)" fill="none" stroke="$($b.Color)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">$($b.Icon)</g>
-  <text x="32" y="14.5" $font font-size="12" font-weight="500" fill="#B4BDC8" textLength="$lw">$($b.Label)</text>
-  <text x="$($split + 10)" y="14.5" $font font-size="12" font-weight="700" fill="$($b.Color)" textLength="$vw">$($b.Value)</text>
+  <text x="32" y="18.2" $font font-size="12" font-weight="500" fill="#B4BDC8" textLength="$lw">$($b.Label)</text>
+  <text x="$($split + 10)" y="18.2" $font font-size="12" font-weight="700" fill="$($b.Color)" textLength="$vw">$($b.Value)</text>
 "@
 }
 
@@ -73,6 +74,6 @@ foreach ($b in $buttons) {
     Write-Svg $b.File $w 44 $b.Text @"
   <rect x="0.75" y="0.75" width="$($w - 1.5)" height="42.5" rx="10" fill="$($b.Fill)" stroke="$($b.Stroke)" stroke-width="1.5"/>
   <g transform="translate(18 12)" fill="none" stroke="$($b.Ink)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">$($b.Icon)</g>
-  <text x="48" y="22.5" $font font-size="15" font-weight="700" fill="$($b.Ink)" textLength="$tw">$($b.Text)</text>
+  <text x="48" y="27.25" $font font-size="15" font-weight="700" fill="$($b.Ink)" textLength="$tw">$($b.Text)</text>
 "@
 }
