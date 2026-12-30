@@ -347,7 +347,7 @@
               <div><b>3</b><span>Come back here and press <b>Save cookies</b>. We'll store them and use them for all your accounts.</span></div>
             </div>
             <button class="btn btn-primary" id="cookieHelperStart">Start cookie helper</button>
-            <p class="muted">The helper window is temporary and separate from your browser. Cookies go straight into this app and stay on this PC.</p>
+            <p class="muted">The helper window is temporary and separate from your browser. Cookies go straight into this app, are stored on this PC, and are sent only to TikTok.</p>
           </div>
         </div>
         <div class="card">
@@ -357,7 +357,7 @@
           </div>
           <div class="cookie-tutorial">
             <p>In Edge or Chrome, install the <b>Cookie-Editor</b> extension, log in to <a href="https://www.tiktok.com" target="_blank" rel="noopener">tiktok.com</a>, click the extension, then <b>Export → JSON</b>. Paste the result in the form below.</p>
-            <p class="muted">This JSON contains your login session, so don't share it. Profiles stay on this PC, aren't shown in the app, and are left out of backups. Cookies expire, so repeat this when checks start failing.</p>
+            <p class="muted">This JSON contains your login session, so don't share it. Profiles are stored on this PC, are sent only to TikTok, aren't shown in the app, and are left out of backups. Cookies expire, so repeat this when checks start failing.</p>
           </div>
         </div>
         <div class="card">
@@ -698,7 +698,7 @@
               </div>
               <div class="settings-group">
                 <div class="setting-row">
-                  <div class="setting-copy"><label for="setUseTikrec">Use third-party room-ID service (tikrec)</label><span>Helps resolve live room IDs when TikTok's own lookup is thin.</span></div>
+                  <div class="setting-copy"><label for="setUseTikrec">Use third-party room-ID service (tikrec)</label><span>When TikTok's own lookup doesn't return a room ID, sends the creator's handle to tikrec.com. With this off, the app still falls back to tiktok.eulerstream.com.</span></div>
                   <label class="switch"><input type="checkbox" id="setUseTikrec" /><i></i></label>
                 </div>
                 <div class="setting-row setting-row-stack">
@@ -852,11 +852,11 @@
             <section class="settings-panel" data-panel="privacy" role="tabpanel">
               <div class="settings-panel-head">
                 <h2>Privacy &amp; telemetry</h2>
-                <p>Optional health reports that help spot breakage. Recording content is never included.</p>
+                <p>Usage and health reports that help spot breakage. On by default. Recording content is never included.</p>
               </div>
               <div class="settings-group">
                 <div class="setting-row">
-                  <div class="setting-copy"><label for="setTelemetry">Send anonymous telemetry</label><span>App health and counts only; on by default.</span></div>
+                  <div class="setting-copy"><label for="setTelemetry">Send usage telemetry</label><span>Includes the TikTok handles you track. On by default.</span></div>
                   <label class="switch"><input type="checkbox" id="setTelemetry" /><i></i></label>
                 </div>
                 <div class="setting-row setting-row-stack">
@@ -864,8 +864,9 @@
                   <details class="setting-details" open>
                     <summary>What's sent and what's never sent</summary>
                     <div id="telemetryInfo">
-                      <p><strong>Sent:</strong> app version, launch and heartbeat times, session length, recording counts and sizes, short error codes, the TikTok handles you track, rough hardware info (CPU/GPU model, cores, RAM, OS version), and a random installation ID stored on this PC. The collector server uses your public IP only transiently and in memory to determine your country and rate-limit requests; it stores only the country code (never the IP) on an admin-only record for that install.</p>
-                      <p><strong>Never sent:</strong> stream URLs, room IDs, filenames, cookies, account notes, hostname, Windows username, or any video. Turning telemetry off stops collection and asks the server to delete this installation's record.</p>
+                      <p><strong>Sent:</strong> the TikTok handles you track (up to 200) and which one each recording belongs to, app version, launch and exit times, session length, recording durations and sizes, short error codes, some settings and library totals, hardware info (CPU model, cores, RAM, disk space, OS version), timezone, and a random installation ID. The ID stays the same between launches, so reports from this install are linked. The server uses your public IP to work out your country and rate-limit requests; it stores the country code, never the IP itself.</p>
+                      <p><strong>When:</strong> at launch, every 5 minutes while the app is running (including in the tray), at exit, and when a recording starts, finishes or fails or the app logs an error. Events are deleted after 90 days. The latest summary for this install, including the handles, is kept until you turn telemetry off.</p>
+                      <p><strong>Never in telemetry:</strong> stream URLs, room IDs, filenames, cookies, account notes, hostname, Windows username, or any video. Turning telemetry off stops collection and asks the server to delete this installation's data.</p>
                     </div>
                   </details>
                 </div>
@@ -892,7 +893,7 @@
             </span>
             <div class="feedback-hero-copy">
               <h2>Send feedback</h2>
-              <p>Notes go to the maintainer through the same anonymous telemetry channel as app health reports.</p>
+              <p>Notes go to the maintainer through the same channel as usage telemetry.</p>
             </div>
             <span class="feedback-status is-on" id="feedbackStatusPill" role="status" aria-live="polite"><i aria-hidden="true"></i><span>Checking telemetry…</span></span>
           </div>
@@ -959,7 +960,7 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.7 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.8 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>
                 <div>
                   <strong>Leave private details out</strong>
-                  <span>Feedback uses the anonymous telemetry channel. Don't include cookies, passwords, stream links, or filenames; the server redacts URLs and tokens anyway.</span>
+                  <span>Feedback is stored with this install's telemetry ID. Don't include cookies, passwords, stream links, or filenames; the server also removes URLs, email addresses and long tokens before storing it.</span>
                 </div>
               </div>
 
@@ -981,7 +982,7 @@
                 <svg viewBox="0 0 24 24"><path d="m5 13 4.5 4.5L19 8"/></svg>
               </span>
               <h3>Thanks for sending that</h3>
-              <p>Your note is in the maintainer's dashboard through the anonymous telemetry channel. Fixes and changes ship through the usual releases.</p>
+              <p>Your note is in the maintainer's dashboard. Fixes and changes ship through the usual releases.</p>
               <button class="btn btn-ghost" id="feedbackAnother">Send another</button>
             </div>
           </div>
@@ -992,7 +993,7 @@
                 <svg viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.7 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.8 7.5-9.5V6L12 3Z"/><path d="m4 4 16 16"/></svg>
               </span>
               <h3 id="feedbackDisabledTitle">Feedback needs telemetry</h3>
-              <p id="feedbackDisabledText">Anonymous telemetry is turned off, so this form can't send anything. Turn it on in Settings, or use GitHub Issues instead.</p>
+              <p id="feedbackDisabledText">Usage telemetry is turned off, so this form can't send anything. Turn it on in Settings, or use GitHub Issues instead.</p>
               <div class="feedback-disabled-actions">
                 <button class="btn btn-primary" id="feedbackOpenSettings">Turn on telemetry in Settings</button>
                 <a class="btn btn-ghost" href="https://github.com/fervids/Live-Recorder-Studio/issues/new" target="_blank" rel="noopener">Open GitHub Issues ↗</a>
@@ -1006,7 +1007,7 @@
               <ol class="feedback-steps">
                 <li>
                   <span class="feedback-step-n">1</span>
-                  <div><strong>Sent anonymously</strong><small>Tagged with this install's random ID, with no account or stream details.</small></div>
+                  <div><strong>Sent without your name</strong><small>Tagged with this install's random ID, the same one used for telemetry.</small></div>
                 </li>
                 <li>
                   <span class="feedback-step-n">2</span>

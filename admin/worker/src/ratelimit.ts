@@ -1,7 +1,7 @@
 // Fixed-window rate limiting on top of the Store counters.
 //
 // Limits are expressed in *events* per window. A healthy desktop install
-// sends at most a handful of events per minute (heartbeat every 15 min), so
+// sends at most a handful of events per minute (heartbeat every 5 min), so
 // these ceilings only ever trip on bugs or abuse. Revise them only with
 // evidence from /api/admin/health.
 

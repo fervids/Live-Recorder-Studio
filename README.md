@@ -27,7 +27,7 @@
 
 Live Recorder Studio is a free, open-source **TikTok LIVE recorder** for Windows 10/11. Add the creators you follow, preview up to 36 streams in Multiview, auto-record them when they go live, and save original-quality MP4s locally with no subscription, watermark or cloud uploads.
 
-I built it to save streams without a paid service or sending my viewing habits to someone's server. Recordings, accounts and cookies stay on this PC: the built-in server only listens on `127.0.0.1`, and the app opens in its own window. Screenshots and a live demo are on the [website](https://studio.ianlab.net.eu.org/).
+I built it to save streams without a paid service or handing my recordings to someone's server. Recordings are saved on your PC, the built-in server only listens on `127.0.0.1`, and the app opens in its own window. Usage telemetry is on by default and includes the creators you track; [Privacy](#privacy) says what is sent and how to turn it off. Screenshots and a live demo are on the [website](https://studio.ianlab.net.eu.org/).
 
 ## Features
 
@@ -88,11 +88,17 @@ The in-app MyGo updater only talks to GitHub Releases over HTTPS from allow-list
 
 ## Privacy
 
-Recordings, accounts and cookies stay on your PC, and nothing is uploaded unless you set up a webhook yourself.
+Recordings are saved on your PC and the app never uploads them. Cookie profiles are stored on your PC and sent only to TikTok. Your creator list is stored on your PC too, but the handles in it are also sent to other services:
 
-Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. It sends a random installation ID, app version, launch and heartbeat times, recording counts and durations, tracked creator handles, coarse hardware info and coarse error codes. The server sees your public IP transiently to derive a country code and a short-lived salted rate-limit hash, and stores only the country code (never the IP) alongside the installation ID for country-level analytics. It never receives stream URLs, filenames, cookies, your IP address from the app side, or any recording content.
+- **Telemetry**, on by default, described below.
+- **Room lookup.** When TikTok's own lookup doesn't return a room ID, the app sends that creator's handle to `tikrec.com`, then to `tiktok.eulerstream.com`. You can turn off tikrec in **Settings → Integrations**; the second fallback has no switch.
+- **Webhook and Discord Rich Presence**, both off until you set them up. Webhook messages can include the creator's handle, the live title, the recording's filename and error text, never the recording itself.
 
-Turn it off in **Settings → Send anonymous telemetry** (or set `TLR_TELEMETRY=0`) to delete the queued events on this PC and ask the server to erase that installation. Full details are in [Privacy and telemetry](wiki/Privacy-and-Telemetry.md).
+Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. While the app is running, including in the tray, it sends a report at launch, every 5 minutes, at exit, and when a recording starts, finishes or fails. Reports contain a random installation ID, app version, session times, recording durations and sizes, the handles of the creators you track (up to 200) and which one each recording belongs to, some settings and library totals, hardware info (CPU model, RAM, disk space, Windows version) and short error codes. The server uses your public IP to work out a country code and a temporary salted rate-limit hash; it stores the country code with the installation ID, never the IP itself. Telemetry never includes stream URLs, filenames, cookies or any recording content.
+
+The installation ID is random and there is no name or email attached, but it stays the same between launches, so reports from one install are linked. Events are deleted after 90 days. The latest summary for each install, including its tracked handles, is kept until telemetry is turned off.
+
+Turn it off in **Settings → Privacy → Send usage telemetry** (or set `TLR_TELEMETRY=0` before starting the app) to delete the queued events on this PC and ask the server to erase that installation. Full details are in [Privacy and telemetry](wiki/Privacy-and-Telemetry.md).
 
 ## Android
 

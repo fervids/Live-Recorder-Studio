@@ -15,7 +15,8 @@
 | Theme | Dark | Dark or light |
 | Window material | Flat | Flat (default), Liquid Glass, or Mica |
 | Automatic update checks | On | Checks at startup and every 15 minutes while the app is running |
-| Anonymous telemetry | On | See [Privacy and telemetry](Privacy-and-Telemetry.md) |
+| Room lookup through tikrec | On | Sends a creator's handle to `tikrec.com` when TikTok's own lookup doesn't return a room ID |
+| Send usage telemetry | On | Includes the creators you track; see [Privacy and telemetry](Privacy-and-Telemetry.md) |
 
 ## Window material
 

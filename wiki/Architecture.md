@@ -16,7 +16,7 @@ TikTok Live Recorder Studio is a Go desktop app (MyGo/WebView2). A single Go bin
 - `internal/paths/` — paths and data locations.
 - `internal/cookiehelper/` — guided cookie helper.
 - `internal/updater/` — signed MyGo auto-updates against GitHub Releases.
-- `internal/telemetry/` — anonymous telemetry queue and send.
+- `internal/telemetry/` — usage telemetry queue and send.
 - `internal/videoedit/` — trimming, optimize, repair.
 - `internal/stream/` — stream/proxy helpers, HLS playlist rewriting.
 - `internal/discordrpc/` — Discord Rich Presence IPC.

@@ -20,7 +20,7 @@ Add/remove creators, live status, last checked, notes, tags, priority, cookie pr
 
 ## Cookies
 
-One-click cookie helper and profiles. Cookie names and values never leave the machine.
+One-click cookie helper and profiles. Cookie names and values are only ever sent to TikTok.
 
 ## Recordings
 

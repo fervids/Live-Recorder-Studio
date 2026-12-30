@@ -1516,8 +1516,8 @@ export default function App() {
             </Section>
 
             <footer className="border-t border-line-soft pt-6 pb-4 text-[11px] leading-relaxed text-ink-muted">
-              Anonymous telemetry only. Events are retained for 90 days, then pruned daily. Only a server-derived
-              country code is stored per installation (never an IP address) and erased on opt-out; no stream URLs or
+              Events are retained for 90 days, then pruned daily. Installation rows, including tracked creator handles
+              and a server-derived country code (never an IP address), are kept until opt-out; no stream URLs or
               filenames are stored.
               Desktop clients have telemetry on by default and can turn it off in Settings or with TLR_TELEMETRY=0.
             </footer>

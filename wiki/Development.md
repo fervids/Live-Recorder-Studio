@@ -49,7 +49,7 @@ There is no Authenticode certificate yet, so release exes stay unsigned (SmartSc
 - `internal/tiktok/`, `internal/recorder/`, `internal/scheduler/`, `internal/liveinfo/` — TikTok API, capture, auto-record, live status.
 - `internal/cookiehelper/` — guided cookie helper.
 - `internal/updater/` — signed MyGo auto-updates.
-- `internal/telemetry/` — anonymous telemetry queue and send.
+- `internal/telemetry/` — usage telemetry queue and send.
 - `internal/videoedit/` — trimming, optimize, repair.
 - `internal/stream/` — stream/proxy helpers, HLS playlist rewriting.
 - `internal/discordrpc/` — Discord Rich Presence IPC.

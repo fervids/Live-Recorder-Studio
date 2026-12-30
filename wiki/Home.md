@@ -18,8 +18,8 @@
 - Frame-by-frame scrubbing with a proxy-backed preview; trim clips without touching the original file
 - Tracks viewers, sessions and recording time; account avatars cached for instant rendering
 - All outbound requests behave like one coherent human browser session
-- Recordings, accounts and cookies stay on your PC
-- Anonymous telemetry (on by default; one checkbox to turn off)
+- Recordings are saved on your PC and never uploaded by the app; cookies are sent only to TikTok
+- Usage telemetry, including the creators you track (on by default; one checkbox to turn off)
 - Checks for signed updates while the app is running, shows release notes, and warns before restarting during a recording
 
 ## Pages

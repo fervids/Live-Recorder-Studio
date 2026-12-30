@@ -8,4 +8,4 @@ See [Development](Development.md).
 
 ## Security
 
-See [SECURITY.md](../SECURITY.md). Your recordings, accounts and cookies stay on your PC; the local server only binds to `127.0.0.1`. Cookie profiles contain login secrets — never share them. Backups leave cookie values out on purpose. Settings backups can contain proxy or webhook URLs.
+See [SECURITY.md](../SECURITY.md). The app never uploads recordings, and sends cookies only to TikTok; the local server only binds to `127.0.0.1`. See [Privacy and telemetry](Privacy-and-Telemetry.md) for what does leave the PC. Cookie profiles contain login secrets — never share them. Backups leave cookie values out on purpose. Settings backups can contain proxy or webhook URLs.

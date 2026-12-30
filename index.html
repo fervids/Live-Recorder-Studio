@@ -58,7 +58,7 @@
     "Save MP4 recordings and thumbnails on your PC",
     "Built-in player and trim editor with precise and fast export",
     "Optimize and repair recording files",
-    "Optional anonymous telemetry that can be turned off"
+    "Usage telemetry, on by default, that can be turned off in Settings"
   ]
 }
 </script>
@@ -97,7 +97,7 @@
       "name": "Does it work offline?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "No. Checking who is live and capturing a stream both need an internet connection. Your recordings, accounts and cookie profiles stay on this PC, and the local server only listens on 127.0.0.1. Anonymous telemetry events are queued on disk when you are offline and sent later, unless you turn telemetry off."
+        "text": "No. Checking who is live and capturing a stream both need an internet connection. Your recordings are saved on your PC and never uploaded by the app, and the local server only listens on 127.0.0.1. Telemetry, which is on by default, is queued on disk when you are offline and sent later, unless you turn telemetry off."
       }
     },
     {
@@ -679,7 +679,7 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
   <div class="wrap">
     <div class="stats-head">
       <div>
-        <p class="stats-live"><span class="stats-pulse" aria-hidden="true"></span><span id="statsStatus">Live from anonymous telemetry</span></p>
+        <p class="stats-live"><span class="stats-pulse" aria-hidden="true"></span><span id="statsStatus">Live from usage telemetry</span></p>
         <h2 id="stats-heading">What Studio has been recording this week</h2>
       </div>
       <p class="stats-meta">Rolling 7 days across installs with telemetry on<br><strong id="statsDetail">14 active installs &#183; 12 countries</strong></p>
@@ -701,7 +701,7 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
         <p class="stat-sub">saved locally to MP4</p>
       </div>
     </div>
-    <p class="stats-foot">Totals come from the anonymous telemetry collector. No recordings, stream URLs or IP addresses are uploaded. <a href="https://telemetry.ianlab.net.eu.org/api/stats" rel="noopener">Check the live JSON</a>.</p>
+    <p class="stats-foot">Totals are added up from usage telemetry, which is on by default. It never includes recordings or stream URLs, and IP addresses are not stored. <a href="https://telemetry.ianlab.net.eu.org/api/stats" rel="noopener">Check the live JSON</a>.</p>
   </div>
 </section>
 
@@ -897,7 +897,7 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
     <div class="sec-head">
       <p class="sec-label">Privacy</p>
       <h2 id="priv-heading">Your recordings stay on your PC</h2>
-      <p>The built-in server only listens on <span class="mono">127.0.0.1</span> and the app opens in its own window. Your recordings are not uploaded unless you set up a webhook yourself.</p>
+      <p>The built-in server only listens on <span class="mono">127.0.0.1</span> and the app opens in its own window. The app never uploads your recordings. It does send usage telemetry by default, including the creators you track, and you can turn that off.</p>
     </div>
 
     <div class="diagram">
@@ -916,21 +916,21 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
           <p>Studio app, local server on 127.0.0.1, accounts database and cookie profiles.</p>
           <div class="subs">
             <div class="sub"><strong>Recordings</strong><span class="mono">Videos\TikTokRecorder\</span></div>
-            <div class="sub"><strong>Accounts</strong><span>gui_state.sqlite3, local only</span></div>
-            <div class="sub"><strong>Cookies</strong><span>profiles stay on this machine</span></div>
+            <div class="sub"><strong>Accounts</strong><span>list kept in gui_state.sqlite3</span></div>
+            <div class="sub"><strong>Cookies</strong><span>stored here, sent only to TikTok</span></div>
           </div>
         </div>
       </div>
       <div class="node-tel">
         <span class="tel-tag">On by default, easy to turn off</span>
-        <p><strong>Anonymous telemetry</strong> is on by default and sends counts only — a random install ID, app version, recording counts and durations, tracked handles, and coarse hardware and error codes — so breakage shows up from real installs. It never sends stream URLs, filenames, cookies, or any recording content. Turn it off anytime in <strong>Settings → Send anonymous telemetry</strong> (or set <span class="mono">TLR_TELEMETRY=0</span> to force it off); queued events on this PC are deleted and the server erases that installation.</p>
-        <span class="tel-tag mono">90-day retention</span>
+        <p><strong>Usage telemetry</strong> is on by default so breakage shows up from real installs. It sends the handles of the creators you track and which one each recording belongs to, recording durations and sizes, app version, some settings, hardware info and error codes, all under a random install ID that stays the same between launches. It never sends stream URLs, filenames, cookies, or any recording content. Turn it off anytime in <strong>Settings → Privacy → Send usage telemetry</strong> (or set <span class="mono">TLR_TELEMETRY=0</span> before starting the app); queued events on this PC are deleted and the app asks the server to erase that installation.</p>
+        <span class="tel-tag mono">Events deleted after 90 days</span>
       </div>
     </div>
 
     <div class="priv-cols">
       <div>
-        <h3>Never sent</h3>
+        <h3>Never in telemetry</h3>
         <div class="chip-row">
           <span class="nchip no">Stream and profile URLs</span>
           <span class="nchip no">Room IDs</span>
@@ -942,11 +942,11 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
       </div>
       <div>
         <h3>Stored locally</h3>
-        <p>Cookie profiles contain your login session. The app never shows their values, backups leave them out, and you should never share the exported JSON.</p>
+        <p>Cookie profiles contain your login session. The app sends them only to TikTok, never shows their values, backups leave them out, and you should never share the exported JSON.</p>
         <p><strong>Auto-delete is off by default</strong> (0 means never delete). If you set a retention period such as 90 days, finished recordings older than that are permanently deleted during cleanup. Set it back to 0 to keep everything.</p>
       </div>
     </div>
-    <p class="priv-foot">The app itself never sends an IP address, but any server necessarily sees your public IP when the app connects. The telemetry collector uses it only transiently in memory to determine your country and compute a short-lived salted rate-limit hash; it stores only the country code (never the IP) on that installation’s record, visible only in the maintainer’s authenticated dashboard, and erased with everything else when you turn telemetry off. Full details are in the <a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">privacy and telemetry wiki page</a>.</p>
+    <p class="priv-foot">Any server the app contacts sees your public IP. The telemetry collector uses it to work out your country and a temporary salted rate-limit hash, and stores the country code, never the IP itself. The latest summary for each install, including tracked handles, is kept until telemetry is turned off. Separately, when TikTok’s own lookup doesn’t return a room ID, the app sends that creator’s handle to tikrec.com (optional, on by default) and then tiktok.eulerstream.com. If you set up a webhook, it receives notification text such as handles, live titles and filenames. Full details are in the <a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Privacy-and-Telemetry">privacy and telemetry wiki page</a>.</p>
   </div>
 </section>
 
@@ -1064,7 +1064,7 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
     <div class="faq-list">
       <details>
         <summary>Does it work offline?</summary>
-        <div class="a"><p>No. Checking who is live and capturing a stream both need an internet connection. Your recordings, accounts and cookie profiles stay on this PC, and the local server only listens on 127.0.0.1. Anonymous telemetry events are queued on disk when you are offline and sent later, unless you turn telemetry off.</p></div>
+        <div class="a"><p>No. Checking who is live and capturing a stream both need an internet connection. Your recordings are saved on your PC and never uploaded by the app, and the local server only listens on 127.0.0.1. Telemetry, which is on by default, is queued on disk when you are offline and sent later, unless you turn telemetry off.</p></div>
       </details>
       <details>
         <summary>Is it free? Do I need an account?</summary>
