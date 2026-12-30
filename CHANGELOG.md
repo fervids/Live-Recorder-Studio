@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.4.5
+
+- **Fail the load when saved data cannot be read.** A damaged database loaded partly without an error, and the next save erased the rest.
+- **Show progress and errors for longer trims.** Trims over 4 seconds never published their job. Repair now also waits for Optimize on the same file.
+- **Record the next live while the last one converts.** Also keep cookie profile order on edit, follow creators who change their username, keep HLS footage that could not be appended, and protect MP4s still being written.
+
 ## 9.4.4
 
 - **Interrupted recordings are finished for you.** If the app closed, crashed or lost power before a recording was converted to MP4, it now finishes the job the next time it starts. This includes recordings left behind by earlier versions.
