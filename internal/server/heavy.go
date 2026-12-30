@@ -157,6 +157,15 @@ func (s *Server) submitHeavy(key string, work func() map[string]any) (map[string
 	return snap, token, true
 }
 
+// publishHeavy records a running job's interim result for pollers.
+func (s *Server) publishHeavy(key string, result map[string]any) {
+	s.heavyMu.Lock()
+	defer s.heavyMu.Unlock()
+	if job, ok := s.heavy[s.heavyInflight[key]]; ok {
+		applyHeavyResult(job, result)
+	}
+}
+
 func tokenKey(t string) string { return t }
 
 func applyHeavyResult(job *heavyJob, result map[string]any) {
