@@ -2,10 +2,12 @@ package state
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/scheduler"
@@ -39,7 +41,7 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		return scheduler.AccountRef{}, false
 	}
 	recording := false
-	if job, has := s.jobs[key]; has && job.IsRunning() {
+	if job, has := s.jobs[key]; has && capturing(job) {
 		recording = true
 	}
 	return scheduler.AccountRef{
@@ -230,6 +232,8 @@ func (s *State) ActiveRecordingPaths() map[string]bool {
 	for _, j := range jobs {
 		if outFile := j.Stats().OutputFile; outFile != "" {
 			out[resolveForCompare(outFile)] = true
+			// The MP4 being written while the raw capture converts.
+			out[resolveForCompare(ffconv.Renamed(outFile, ".mp4"))] = true
 		}
 	}
 	return out
@@ -392,19 +396,14 @@ func (s *State) SetUpdateMeta(key, value string) {
 // would end live captures.
 func (s *State) ActiveRecordingNames() []string {
 	s.mu.Lock()
-	jobs := make(map[string]*recorder.Job, len(s.jobs))
-	for k, j := range s.jobs {
-		jobs[k] = j
-	}
+	jobs := s.runningJobPointersLocked()
 	s.mu.Unlock()
 	var names []string
-	for k, j := range jobs {
-		if j != nil && j.IsRunning() {
-			names = append(names, k)
-		}
+	for _, j := range jobs {
+		names = append(names, strings.ToLower(j.Username))
 	}
 	sort.Strings(names)
-	return names
+	return slices.Compact(names)
 }
 
 // IsActiveRecordingPath reports whether p (canonicalized) is the output

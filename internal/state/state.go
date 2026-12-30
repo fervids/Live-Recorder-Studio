@@ -598,7 +598,8 @@ type State struct {
 
 	// fetchOverride replaces the network fetcher in checkAccountClaimed
 	// (unit tests only; nil in production).
-	fetchOverride func(username, liveURL, roomID string) liveinfo.Info
+	fetchOverride       func(username, liveURL, roomID string) liveinfo.Info
+	recorderAPIOverride func() recorder.API // tests only: keeps StartRecording offline
 	// cookieProbeOverride replaces the network probe (unit tests only).
 	cookieProbeOverride func(cookies []httpclient.CookiePair) string
 
@@ -1307,6 +1308,45 @@ func normalizeAccountKeys(names []string) []string {
 		keys = append(keys, key)
 	}
 	return keys
+}
+
+func moveKey[V any](m map[string]V, from, to string) {
+	if v, ok := m[from]; ok {
+		m[to] = v
+		delete(m, from)
+	}
+}
+
+// renameAccountLocked follows a creator who changed their TikTok username and
+// returns the key the account is stored under. A running job or another
+// tracked account with that name keeps the old one. Caller holds s.mu.
+func (s *State) renameAccountLocked(key string, acc *Account, name string) string {
+	newKey := strings.ToLower(name)
+	if newKey == key {
+		acc.Username = name
+		return key
+	}
+	job := s.jobs[key]
+	if _, taken := s.accounts[newKey]; taken || (job != nil && job.IsRunning()) {
+		return key
+	}
+	acc.Username = name
+	moveKey(s.accounts, key, newKey)
+	moveKey(s.stats, key, newKey)
+	moveKey(s.jobs, key, newKey)
+	moveKey(s.jobProgress, key, newKey)
+	moveKey(s.manualStop, key, newKey)
+	moveKey(s.resumePending, key, newKey)
+	moveKey(s.offlineSince, key, newKey)
+	moveKey(s.nextCheck, key, newKey)
+	moveKey(s.checkBackoff, key, newKey)
+	moveKey(s.lastJobEnd, key, newKey)
+	for i, k := range s.order {
+		if k == key {
+			s.order[i] = newKey
+		}
+	}
+	return newKey
 }
 
 func (s *State) RemoveAccount(name string) {

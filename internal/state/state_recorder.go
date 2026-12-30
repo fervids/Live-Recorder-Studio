@@ -778,6 +778,7 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		}
 	}
 
+	renamed := false
 	wasLive := accNow.Live
 	unknown := info.IsUnknown
 	effectiveLive := info.IsLive || (unknown && wasLive)
@@ -844,7 +845,10 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		accNow.AvatarCacheRetryAt = float64(time.Now().Unix()) + 3600
 	}
 	if resolvedName := SanitizeUsername(info.Username); resolvedName != "" && !manualRoom {
-		accNow.Username = resolvedName
+		newKey := s.renameAccountLocked(key, accNow, resolvedName)
+		if renamed = newKey != key; renamed {
+			key, name = newKey, newKey
+		}
 	}
 	if info.RoomID != "" && !manualRoom {
 		accNow.RoomResolvedAt = float64(time.Now().Unix())
@@ -937,6 +941,11 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 			s.Log("info", fmt.Sprintf("Stream reconnected — resuming recording for @%s.", accUsername))
 			s.StartRecording(name, true)
 		}
+	}
+	if renamed {
+		s.Log("info", fmt.Sprintf("@%s is now @%s on TikTok.", accUsername, key))
+		s.Save()
+		s.broadcastAccounts()
 	}
 	s.Broadcast("account", map[string]any{"account": pubNoStreams})
 	if becameLive {
@@ -1087,6 +1096,12 @@ func (s *State) runningJobCount() int {
 	return n
 }
 
+// capturing reports whether job is still recording the live. A job that is only
+// converting must not keep the creator's next live from being recorded.
+func capturing(job *recorder.Job) bool {
+	return job.IsRunning() && job.Stats().Status != "converting"
+}
+
 // StartRecording mirrors start_recording.
 func (s *State) StartRecording(name string, automatic bool) map[string]any {
 	key := strings.ToLower(name)
@@ -1122,7 +1137,7 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 	}
 	delete(s.manualStop, key)
 	if existing, has := s.jobs[key]; has {
-		if existing.IsRunning() {
+		if capturing(existing) {
 			pub := s.publicAccountLocked(acc, true)
 			s.mu.Unlock()
 			return pub
@@ -1131,7 +1146,7 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 	}
 	running := 0
 	for _, j := range s.jobs {
-		if j.IsRunning() {
+		if capturing(j) {
 			running++
 		}
 	}
@@ -1177,6 +1192,9 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		PrefetchedStreams: prefetched,
 		PrefetchedAt:      prefetchedAt,
 		NewAPI: func(proxyOverride string) recorder.API {
+			if s.recorderAPIOverride != nil {
+				return s.recorderAPIOverride()
+			}
 			return tiktok.NewAPI(tiktok.Options{
 				Proxy:           proxyOverride,
 				Cookies:         cookies,
@@ -1316,6 +1334,10 @@ func (s *State) onJobStats(key string, stats recorder.Stats, job *recorder.Job) 
 	superseded := job != nil && s.jobs[key] != job
 	if !superseded {
 		s.noteJobProgressLocked(key, job, stats)
+		if stats.Status == "converting" {
+			// The capture is over; the live flag may still be its tail.
+			s.lastJobEnd[key] = epochNow()
+		}
 	}
 	s.mu.Unlock()
 	if superseded {
@@ -1355,53 +1377,55 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		var session map[string]any
 		accepts := false
 		s.mu.Lock()
-		if !superseded {
-			if accRef, ok := s.accounts[key]; ok {
+		if accRef, ok := s.accounts[key]; ok {
+			if !superseded {
 				s.lastJobEnd[key] = float64(time.Now().Unix())
 				delete(s.jobProgress, key)
-				accepts = true
-				if stats.Status == "error" {
-					kind, _, _ := telemetry.ClassifyError(cleanMessage, "recording")
-					accRef.LastFailureKind = kind
-					// Phase 1c: arm resume for a dropped live stream (not a
-					// permanent failure such as ffmpeg missing or disk full).
-					if kind == "stream_unavailable" || kind == "stream_stalled" {
-						if accRef.AutoRecord {
-							s.resumePending[key] = true
-							s.offlineSince[key] = float64(time.Now().Unix())
-						}
+			}
+			// A superseded job still made a recording: count it, but leave
+			// the retry state to the job that replaced it.
+			accepts = true
+			if !superseded && stats.Status == "error" {
+				kind, _, _ := telemetry.ClassifyError(cleanMessage, "recording")
+				accRef.LastFailureKind = kind
+				// Phase 1c: arm resume for a dropped live stream (not a
+				// permanent failure such as ffmpeg missing or disk full).
+				if kind == "stream_unavailable" || kind == "stream_stalled" {
+					if accRef.AutoRecord {
+						s.resumePending[key] = true
+						s.offlineSince[key] = float64(time.Now().Unix())
 					}
-				} else if stats.Status == "done" {
-					accRef.LastFailureKind = ""
-					delete(s.resumePending, key)
-					delete(s.offlineSince, key)
 				}
-				st, ok := s.stats[key]
-				if !ok {
-					st = map[string]any{"samples": [][]int64{}, "sessions": int64(0), "seconds": 0.0}
-					s.stats[key] = st
+			} else if !superseded && stats.Status == "done" {
+				accRef.LastFailureKind = ""
+				delete(s.resumePending, key)
+				delete(s.offlineSince, key)
+			}
+			st, ok := s.stats[key]
+			if !ok {
+				st = map[string]any{"samples": [][]int64{}, "sessions": int64(0), "seconds": 0.0}
+				s.stats[key] = st
+			}
+			elapsed := stats.Elapsed
+			if elapsed > 0 {
+				st["sessions"] = safeNonnegativeInt(st["sessions"]) + 1
+				st["seconds"] = safeNonnegativeFloat(st["seconds"]) + elapsed
+				ended := float64(time.Now().Unix())
+				started := stats.StartedAt
+				if started == 0 {
+					started = ended - elapsed
 				}
-				elapsed := stats.Elapsed
-				if elapsed > 0 {
-					st["sessions"] = safeNonnegativeInt(st["sessions"]) + 1
-					st["seconds"] = safeNonnegativeFloat(st["seconds"]) + elapsed
-					ended := float64(time.Now().Unix())
-					started := stats.StartedAt
-					if started == 0 {
-						started = ended - elapsed
-					}
-					session = map[string]any{
-						"username": usernameForLog,
-						"start":    started,
-						"end":      ended,
-						"seconds":  round1(elapsed),
-						"status":   stats.Status,
-						"output":   stats.OutputFile,
-					}
-					s.sessionsLog = append(s.sessionsLog, session)
-					if len(s.sessionsLog) > 200 {
-						s.sessionsLog = s.sessionsLog[len(s.sessionsLog)-200:]
-					}
+				session = map[string]any{
+					"username": usernameForLog,
+					"start":    started,
+					"end":      ended,
+					"seconds":  round1(elapsed),
+					"status":   stats.Status,
+					"output":   stats.OutputFile,
+				}
+				s.sessionsLog = append(s.sessionsLog, session)
+				if len(s.sessionsLog) > 200 {
+					s.sessionsLog = s.sessionsLog[len(s.sessionsLog)-200:]
 				}
 			}
 		}

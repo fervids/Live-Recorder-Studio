@@ -354,7 +354,7 @@ func (s *Scheduler) reconcileAutoRecordings() int {
 		if acc.Recording {
 			continue
 		}
-		if _, _, running, _ := s.Host.JobProgress(key); running {
+		if _, _, running, status := s.Host.JobProgress(key); running && status != "converting" {
 			continue
 		}
 		if s.Host.IsStarting(key) {

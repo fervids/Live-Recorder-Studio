@@ -1000,10 +1000,13 @@ function isBusy(acc) {
   const s = recStatus(acc);
   return s === "stopping" || s === "converting";
 }
+// A converting job has let go of the live, so the next recording may start.
+function recButtonDisabled(acc) {
+  return recStatus(acc) === "stopping";
+}
 function recButtonText(acc) {
   const s = recStatus(acc);
   if (s === "stopping") return "Stopping…";
-  if (s === "converting") return "Converting…";
   return isRecording(acc) ? "Stop" : "Record";
 }
 
@@ -1599,8 +1602,7 @@ function renderHero() {
   audio.setAttribute("aria-pressed", String(state.audioEnabled));
   audio.classList.toggle("active", state.audioEnabled);
   const recording = isRecording(acc);
-  const busy = isBusy(acc);
-  const status = recStatus(acc);
+  const busy = recButtonDisabled(acc);
   btn.disabled = busy || (!acc.live && !recording);
   btn.title = !acc.live && !recording ? "Account is offline. Check live first" : "";
   btn.classList.toggle("recording", recording);
@@ -1608,7 +1610,7 @@ function renderHero() {
   // Job ticks call renderHero several times a second. Replacing innerHTML
   // recreates the button's children on every tick and can swallow a click.
   const btnHtml = busy
-    ? `<span class="rec-dot"></span> ${status === "stopping" ? "Stopping…" : "Converting…"}`
+    ? `<span class="rec-dot"></span> Stopping…`
     : recording
       ? '<span class="rec-dot"></span> Stop recording'
       : '<span class="rec-dot"></span> Start recording';
@@ -2181,7 +2183,7 @@ function renderGrid(live) {
       <div class="tile-badge${isRecording(acc) ? " rec" : ""}"><i></i>${isRecording(acc) ? "REC" : "LIVE"}</div>
       <div class="tile-actions">
         <button data-pause title="Pause this feed">❚ ❚</button>
-        <button data-rec class="${isRecording(acc) ? "rec" : ""}" ${isBusy(acc) ? "disabled" : ""}>${recButtonText(acc)}</button>
+        <button data-rec class="${isRecording(acc) ? "rec" : ""}" ${recButtonDisabled(acc) ? "disabled" : ""}>${recButtonText(acc)}</button>
         <button data-expand>Expand</button>
       </div>
       <div class="expand-hint" data-expand title="Open in hero player"></div>
@@ -2236,7 +2238,7 @@ function updateGridMeta(live) {
     if (rec) {
       rec.textContent = recButtonText(acc);
       rec.classList.toggle("rec", isRecording(acc));
-      rec.disabled = isBusy(acc);
+      rec.disabled = recButtonDisabled(acc);
     }
     const badge = el.querySelector(".tile-badge");
     if (badge && !el.classList.contains("is-reconnecting") && !el.classList.contains("is-error")) {
@@ -2801,7 +2803,7 @@ function buildAccountRow(acc, idx) {
       </div>
       <div class="acc-actions">
         <button class="mini-btn" data-act="check">Check</button>
-        <button class="mini-btn acc-record-btn ${recording ? "recording" : ""}" data-act="record" ${isBusy(acc) ? "disabled" : ""}>
+        <button class="mini-btn acc-record-btn ${recording ? "recording" : ""}" data-act="record" ${recButtonDisabled(acc) ? "disabled" : ""}>
           ${recButtonText(acc)}
         </button>
         <div class="menu-wrap">
@@ -3119,10 +3121,6 @@ async function toggleRecord(acc) {
     toast(`@${acc.username} is already stopping…`);
     return;
   }
-  if (status === "converting") {
-    toast(`@${acc.username} is still converting the last file…`);
-    return;
-  }
   const recording = isRecording(acc);
   // Snapshot before optimistic updates so a rejected request can roll back
   // both start and stop without leaving a stuck button.
@@ -3145,7 +3143,7 @@ async function toggleRecord(acc) {
       const res = await api(`/api/accounts/${encodeURIComponent(acc.username)}/record`, { method: "POST" });
       if (res && res.account) Object.assign(acc, res.account);
       if (res && res.account && res.account.job_status === "converting") {
-        toast(`@${acc.username} is still converting the last file…`);
+        toast(`Could not start @${acc.username}. Check Activity`, "warn");
       } else {
         toast(`Recording @${acc.username}`, "success");
       }
@@ -5436,7 +5434,7 @@ function waitForHeavyJob(heavyToken, editToken) {
         // flight. Re-check before applying ANY result, rejection or UI update.
         if (editToken !== state.editToken) { reject(new Error("cancelled")); return; }
         const job = data?.job || {};
-        if (job.id) { resolve(job.id); return; }
+        if (job.job?.id) { resolve(job.job.id); return; }
         if (job.status === "error") { reject(new Error(job.error || "Trim failed")); return; }
         showEditProgress(0, "Queued, waiting for a trim slot…");
       } catch (e) {
