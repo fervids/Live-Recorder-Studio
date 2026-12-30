@@ -1,0 +1,122 @@
+name: Tests
+
+# Fast feedback before a release: the same Go checks the release build runs,
+# plus the admin/ dashboard tests. This workflow only tests. It never
+# packages, signs or publishes, and it uses no secrets, so it is safe to run
+# on pull requests from forks. Release builds stay in go-build.yml.
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# A newer push to the same pull request replaces the older run. Every commit
+# on main keeps its own complete result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  go-windows:
+    name: Go tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      # go test must never send telemetry to the production collector from a
+      # CI runner (same guard as go-build.yml).
+      TLR_TELEMETRY: "0"
+      TLR_TEST_BUILD: "0"
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: go.sum
+
+      # Same key as go-build.yml, so the workflows share compiled packages.
+      - name: Cache Go build cache
+        uses: actions/cache@v6
+        with:
+          path: ~\AppData\Local\go-build
+          key: ${{ runner.os }}-gocache-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            ${{ runner.os }}-gocache-
+
+      # Without ffmpeg and ffprobe on PATH the integration tests skip
+      # themselves, so a failed download fails the job instead.
+      - name: Install FFmpeg
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sources = @(
+            'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip',
+            'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip'
+          )
+          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg.zip'
+          $downloaded = $false
+          foreach ($uri in $sources) {
+            for ($attempt = 1; $attempt -le 3 -and -not $downloaded; $attempt++) {
+              try {
+                Write-Host "Downloading $uri (attempt $attempt/3)..."
+                Invoke-WebRequest -Uri $uri -OutFile $zip
+                $downloaded = $true
+              } catch {
+                Write-Host "Download failed: $(($_.Exception.Message -split "`n")[0])"
+                if ($attempt -lt 3) { Start-Sleep -Seconds (10 * $attempt) }
+              }
+            }
+            if ($downloaded) { break }
+          }
+          if (-not $downloaded) { throw 'FFmpeg download failed from all mirrors' }
+          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg'
+          Expand-Archive -Path $zip -DestinationPath $dest
+          $bin = Get-ChildItem -Path $dest -Recurse -Filter 'ffmpeg.exe' |
+                 Select-Object -First 1 -ExpandProperty DirectoryName
+          if (-not $bin) { throw 'ffmpeg.exe was not found in the downloaded archive' }
+          if (-not (Test-Path (Join-Path $bin 'ffprobe.exe'))) { throw 'ffprobe.exe was not found beside ffmpeg.exe' }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Vet
+        run: go vet ./...
+
+      # Still runs when vet fails, so one run reports both.
+      - name: Test
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        run: go test ./...
+
+  admin:
+    name: Admin dashboard tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Test
+        run: npm test
