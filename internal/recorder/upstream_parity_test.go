@@ -88,7 +88,7 @@ func TestRecordURLsDispatchesHLSBeforeFLV(t *testing.T) {
 	}
 	out := filepath.Join(t.TempDir(), "mixed_flv.mp4")
 	job := enduranceJob(api, out)
-	job.FFmpegPath = phase5MissingFFmpeg(t) // HLS group fails fast; FLV group must still run
+	job.FFmpegPath = missingFFmpeg(t) // HLS group fails fast; FLV group must still run
 	defer job.closeStop()
 
 	err := job.recordURLs(job.stopContext(), api, "creator", "123",

@@ -38,13 +38,6 @@ func EnsureAppDataDir() string {
 // StateDBPath is the live embedded SQLite state database.
 func StateDBPath() string { return filepath.Join(AppDataDir(), "gui_state.sqlite3") }
 
-// AvatarCacheDir holds cached account avatar images (base64 text files).
-func AvatarCacheDir() string {
-	dir := filepath.Join(AppDataDir(), "avatar_cache")
-	_ = os.MkdirAll(dir, 0o755)
-	return dir
-}
-
 // CookiesPath mirrors paths.cookies_path(): an explicit data-dir override
 // always wins; otherwise a source-checkout cookie file stays in use.
 // The Go build has no source tree beside the exe, so the legacy check looks

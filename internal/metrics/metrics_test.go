@@ -8,7 +8,7 @@ package metrics
 
 import "testing"
 
-func TestPhase5MetricsLegacyAndOutcomeKeys(t *testing.T) {
+func TestMetricsLegacyAndOutcomeKeys(t *testing.T) {
 	r := NewRegistry()
 	r.Bump("room_info", 3)
 	if got := r.Snapshot()["room_info"]; got != float64(3) {
@@ -51,7 +51,7 @@ func TestPhase5MetricsLegacyAndOutcomeKeys(t *testing.T) {
 	}
 }
 
-func TestPhase5MetricsSlowResponsePenalizesLegacyEngineOnceControlled(t *testing.T) {
+func TestMetricsSlowResponsePenalizesLegacyEngineOnceControlled(t *testing.T) {
 	// test_fix_utils slow-response cases at registry level: a clean outcome
 	// records counters without error, and throttled outcomes still count.
 	r := NewRegistry()

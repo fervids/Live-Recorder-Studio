@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func phase5SetMeta(t *testing.T, st *Store, value string) {
+func setMeta(t *testing.T, st *Store, value string) {
 	t.Helper()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -22,7 +22,7 @@ func phase5SetMeta(t *testing.T, st *Store, value string) {
 	}
 }
 
-func phase5MetaValue(t *testing.T, st *Store) string {
+func metaValue(t *testing.T, st *Store) string {
 	t.Helper()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -33,7 +33,7 @@ func phase5MetaValue(t *testing.T, st *Store) string {
 	return v
 }
 
-func phase5Payload(theme string) Payload {
+func payload(theme string) Payload {
 	p := DefaultPayload()
 	p.Settings = map[string]any{"theme": theme}
 	p.Order = []string{"creator"}
@@ -45,7 +45,7 @@ func phase5Payload(theme string) Payload {
 }
 
 // test_missing_database_yields_safe_defaults
-func TestPhase5MissingDatabaseDefaults(t *testing.T) {
+func TestMissingDatabaseDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "does-not-exist-yet.sqlite3")
 	st, err := Open(path)
 	if err != nil {
@@ -65,16 +65,16 @@ func TestPhase5MissingDatabaseDefaults(t *testing.T) {
 }
 
 // test_unreadable_version_is_normalised
-func TestPhase5UnreadableVersionNormalised(t *testing.T) {
+func TestUnreadableVersionNormalised(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "s.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	if err := st.Save(phase5Payload("weird")); err != nil {
+	if err := st.Save(payload("weird")); err != nil {
 		t.Fatal(err)
 	}
-	phase5SetMeta(t, st, "not-a-number")
+	setMeta(t, st, "not-a-number")
 	p, err := st.Load()
 	if err != nil {
 		t.Fatalf("Load with unreadable version: %v", err)
@@ -89,23 +89,23 @@ func TestPhase5UnreadableVersionNormalised(t *testing.T) {
 
 // test_older_schema_version_is_upgraded_in_place: Python's load()
 // rewrites an older meta version to the current schema in place.
-func TestPhase5OlderSchemaUpgradedInPlace(t *testing.T) {
+func TestOlderSchemaUpgradedInPlace(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "s.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	want := phase5Payload("old")
+	want := payload("old")
 	if err := st.Save(want); err != nil {
 		t.Fatal(err)
 	}
-	phase5SetMeta(t, st, "0")
+	setMeta(t, st, "0")
 
 	p, err := st.Load()
 	if err != nil {
 		t.Fatalf("Load(v0): %v", err)
 	}
-	if got := phase5MetaValue(t, st); got != fmt.Sprint(CurrentSchemaVersion) {
+	if got := metaValue(t, st); got != fmt.Sprint(CurrentSchemaVersion) {
 		t.Errorf("v0 meta not upgraded in place on load (meta=%q schema_version=%d), want meta=%d after load (Python test_older_schema_version_is_upgraded_in_place)",
 			got, p.SchemaVersion, CurrentSchemaVersion)
 	}
@@ -115,7 +115,7 @@ func TestPhase5OlderSchemaUpgradedInPlace(t *testing.T) {
 }
 
 // test_concurrent_saves_are_consistent
-func TestPhase5ConcurrentSavesConsistent(t *testing.T) {
+func TestConcurrentSavesConsistent(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "s.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
@@ -127,7 +127,7 @@ func TestPhase5ConcurrentSavesConsistent(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if err := st.Save(phase5Payload(fmt.Sprintf("thread-%d", i))); err != nil {
+			if err := st.Save(payload(fmt.Sprintf("thread-%d", i))); err != nil {
 				errs <- err
 			}
 		}(i)
@@ -151,13 +151,13 @@ func TestPhase5ConcurrentSavesConsistent(t *testing.T) {
 }
 
 // test_new_instance_sees_saved_data
-func TestPhase5ReopenSeesSavedData(t *testing.T) {
+func TestReopenSeesSavedData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "s.sqlite3")
 	st, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Save(phase5Payload("persisted")); err != nil {
+	if err := st.Save(payload("persisted")); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
@@ -181,7 +181,7 @@ func TestPhase5ReopenSeesSavedData(t *testing.T) {
 // stats half is order-dependent in Go maps — Python dicts keep insertion
 // order — so only the account collision, which Go normalises by key, is
 // asserted here).
-func TestPhase5CaseCollisionsDoNotRollbackSave(t *testing.T) {
+func TestCaseCollisionsDoNotRollbackSave(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "s.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
@@ -218,7 +218,7 @@ func TestPhase5CaseCollisionsDoNotRollbackSave(t *testing.T) {
 // and must not silently delete the file. Python quarantines it to
 // *.corrupt-*; Go has no quarantine (see report), so this asserts only the
 // no-panic / file-preserved part that holds today.
-func TestPhase5CorruptFileNotSilentlyDeleted(t *testing.T) {
+func TestCorruptFileNotSilentlyDeleted(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gui_state.sqlite3")
 	bad := []byte("this is not a sqlite database at all")
@@ -246,18 +246,18 @@ func TestPhase5CorruptFileNotSilentlyDeleted(t *testing.T) {
 // Use-after-close must fail soft, not panic: background job events can
 // reach Save after test/app shutdown closed the store (CI panic,
 // 2026-12-14: nil *sql.DB in versionLocked via onJobEvent).
-func TestPhase5UseAfterCloseFailsSoft(t *testing.T) {
+func TestUseAfterCloseFailsSoft(t *testing.T) {
 	st, err := Open(filepath.Join(t.TempDir(), "s.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Save(phase5Payload("x")); err != nil {
+	if err := st.Save(payload("x")); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Save(phase5Payload("y")); err != ErrClosed {
+	if err := st.Save(payload("y")); err != ErrClosed {
 		t.Errorf("Save after Close = %v, want ErrClosed", err)
 	}
 	if _, err := st.Load(); err != ErrClosed {

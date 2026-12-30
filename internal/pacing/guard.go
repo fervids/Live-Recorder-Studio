@@ -112,22 +112,6 @@ func (g *Guard) ClaimDelay() time.Duration {
 	return rem + time.Duration(jitter*float64(time.Second))
 }
 
-// Observe classifies one response and updates the shared guard accordingly.
-// effective status should already map WAF/challenge HTML to 403. It returns
-// the remaining shared cooldown after the update.
-func (g *Guard) Observe(status int, headers http.Header, body []byte, respectRetryAfter bool, capS, adaptive float64) time.Duration {
-	throttled := IsThrottleStatus(status) || (IsChallengeBody(body) && status < 400)
-	retryAfter := ""
-	if respectRetryAfter && headers != nil {
-		retryAfter = headers.Get("Retry-After")
-	}
-	if throttled || retryAfter != "" {
-		return g.ReportThrottle(status, headers, respectRetryAfter, capS, adaptive)
-	}
-	g.ReportClean()
-	return g.Remaining()
-}
-
 // IsThrottleStatus reports statuses that mean the upstream is throttling us.
 func IsThrottleStatus(status int) bool {
 	return status == http.StatusTooManyRequests ||

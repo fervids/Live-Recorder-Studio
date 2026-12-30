@@ -147,9 +147,6 @@ func formatTimestamp(value float64) string {
 	return text
 }
 
-// FormatTimestamp is formatTimestamp exported for argv inspection/tests.
-func FormatTimestamp(value float64) string { return formatTimestamp(value) }
-
 // h264EncoderArgs mirrors utils.encoder.encoder_args(encoder, crf=crf)
 // with no bitrate (encoder.py:87), parameterized by crf because ffconv's
 // EncoderArgs fixes crf=23 while trims use crf=20 (video_editor.py:541).

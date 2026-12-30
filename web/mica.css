@@ -205,7 +205,7 @@ body[data-mica="on"] .toast {
   border: 1px solid var(--mica-border);
   box-shadow: var(--mica-flyout-shadow);
 }
-body[data-mica="on"] .edit-tooltip, body[data-mica="on"] .scrub-tooltip,
+body[data-mica="on"] .edit-tooltip,
 body[data-mica="on"] .zoom-group {
   background: var(--mica-strong);
   border: 1px solid var(--mica-border-2);

@@ -14,54 +14,54 @@ import (
 )
 
 const (
-	phase5OldRoom = "7718807701517503284"
-	phase5NewRoom = "7718811537510501128"
+	oldRoom = "7718807701517503284"
+	newRoom = "7718811537510501128"
 )
 
-type phase5FakeAPI struct {
+type fakeAPI struct {
 	calls        []string
 	freshRoom    string
 	freshErr     error
 	resolveCount int
 }
 
-func (f *phase5FakeAPI) GetRoomAndUserFromURL(context.Context, string) (string, string, error) {
-	return "itx.saneeeee_", phase5OldRoom, nil
+func (f *fakeAPI) GetRoomAndUserFromURL(context.Context, string) (string, string, error) {
+	return "itx.saneeeee_", oldRoom, nil
 }
-func (f *phase5FakeAPI) GetUserFromRoomID(context.Context, string) (string, error) {
+func (f *fakeAPI) GetUserFromRoomID(context.Context, string) (string, error) {
 	return "itx.saneeeee_", nil
 }
-func (f *phase5FakeAPI) GetRoomIDFromUser(_ context.Context, user string) (string, error) {
+func (f *fakeAPI) GetRoomIDFromUser(_ context.Context, user string) (string, error) {
 	f.calls = append(f.calls, "get_room_id_from_user:"+user)
 	if f.freshErr != nil {
 		return "", f.freshErr
 	}
 	return f.freshRoom, nil
 }
-func (f *phase5FakeAPI) ResolveStream(_ context.Context, roomID, _ string) (bool, map[string]any, []tiktok.Stream, error) {
+func (f *fakeAPI) ResolveStream(_ context.Context, roomID, _ string) (bool, map[string]any, []tiktok.Stream, error) {
 	f.calls = append(f.calls, "resolve_stream:"+roomID)
 	f.resolveCount++
-	if roomID == phase5NewRoom {
+	if roomID == newRoom {
 		return true, map[string]any{"data": map[string]any{"status": "2", "user_count": float64(254)}},
 			[]tiktok.Stream{{URL: "https://cdn.example/new.flv", Format: "flv"}}, nil
 	}
 	return false, map[string]any{"data": map[string]any{"status": "4"}}, nil, nil
 }
-func (f *phase5FakeAPI) Close() {}
+func (f *fakeAPI) Close() {}
 
-func phase5Fetcher(api *phase5FakeAPI) *Fetcher {
+func fetcher(api *fakeAPI) *Fetcher {
 	return &Fetcher{NewAPI: func() API { return api }}
 }
 
 // test_dead_cached_room_reresolves_by_username
-func TestPhase5StaleRoomReresolvesByUsername(t *testing.T) {
-	api := &phase5FakeAPI{freshRoom: phase5NewRoom}
-	info := phase5Fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", phase5OldRoom)
+func TestStaleRoomReresolvesByUsername(t *testing.T) {
+	api := &fakeAPI{freshRoom: newRoom}
+	info := fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", oldRoom)
 	if !info.IsLive {
 		t.Fatalf("info = %+v, want live via the fresh room", info)
 	}
-	if info.RoomID != phase5NewRoom {
-		t.Errorf("room_id = %q, want the fresh room %q", info.RoomID, phase5NewRoom)
+	if info.RoomID != newRoom {
+		t.Errorf("room_id = %q, want the fresh room %q", info.RoomID, newRoom)
 	}
 	if info.RawStatus != "2" {
 		t.Errorf("raw_status = %q, want 2", info.RawStatus)
@@ -72,9 +72,9 @@ func TestPhase5StaleRoomReresolvesByUsername(t *testing.T) {
 }
 
 // test_same_room_returned_means_no_second_resolve
-func TestPhase5StaleRoomSameRoomNoSecondResolve(t *testing.T) {
-	api := &phase5FakeAPI{freshRoom: phase5OldRoom}
-	info := phase5Fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", phase5OldRoom)
+func TestStaleRoomSameRoomNoSecondResolve(t *testing.T) {
+	api := &fakeAPI{freshRoom: oldRoom}
+	info := fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", oldRoom)
 	if info.IsLive {
 		t.Fatal("info live via the same dead room, want offline")
 	}
@@ -84,9 +84,9 @@ func TestPhase5StaleRoomSameRoomNoSecondResolve(t *testing.T) {
 }
 
 // test_reresolve_failure_keeps_affirmative_offline
-func TestPhase5StaleRoomReresolveFailureKeepsOffline(t *testing.T) {
-	api := &phase5FakeAPI{freshRoom: phase5NewRoom, freshErr: errors.New("Error extracting RoomID")}
-	info := phase5Fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", phase5OldRoom)
+func TestStaleRoomReresolveFailureKeepsOffline(t *testing.T) {
+	api := &fakeAPI{freshRoom: newRoom, freshErr: errors.New("Error extracting RoomID")}
+	info := fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", oldRoom)
 	if info.IsLive {
 		t.Fatal("info live after failed re-resolution, want affirmative offline")
 	}
@@ -96,7 +96,7 @@ func TestPhase5StaleRoomReresolveFailureKeepsOffline(t *testing.T) {
 }
 
 // test_empty_avatar_url_list_does_not_abort_parsing
-func TestPhase5ParseRoomPayloadEmptyAvatarList(t *testing.T) {
+func TestParseRoomPayloadEmptyAvatarList(t *testing.T) {
 	payload := map[string]any{"data": map[string]any{
 		"status": "2",
 		"owner":  map[string]any{"display_id": "creator", "avatar_large": map[string]any{"url_list": []any{}}},
@@ -114,7 +114,7 @@ func TestPhase5ParseRoomPayloadEmptyAvatarList(t *testing.T) {
 	}
 }
 
-func TestPhase5ParseRoomPayloadNilAndNumbers(t *testing.T) {
+func TestParseRoomPayloadNilAndNumbers(t *testing.T) {
 	info := ParseRoomPayload(nil, "99")
 	if info.RoomID != "99" || info.Username != "" || info.Viewers != 0 {
 		t.Errorf("nil payload info = %+v, want only the room id preserved", info)

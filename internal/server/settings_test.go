@@ -14,7 +14,7 @@ import (
 )
 
 // test_settings_validation_rejects_external_path_and_accepts_bare_exe
-func TestPhase5FFmpegPathSettingsValidation(t *testing.T) {
+func TestFFmpegPathSettingsValidation(t *testing.T) {
 	ts := newTestServer(t)
 	code, out, _ := call(t, ts, "PUT", "/api/settings", `{"ffmpeg_path":"ffmpeg.exe"}`)
 	if code != 200 {
@@ -27,7 +27,7 @@ func TestPhase5FFmpegPathSettingsValidation(t *testing.T) {
 }
 
 // test_wrong_loopback_port_is_rejected (mutation Origin form)
-func TestPhase5WrongLoopbackPortOriginRejected(t *testing.T) {
+func TestWrongLoopbackPortOriginRejected(t *testing.T) {
 	ts := newTestServer(t)
 	req, _ := http.NewRequest("POST", ts.URL+"/api/logs/clear", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -44,7 +44,7 @@ func TestPhase5WrongLoopbackPortOriginRejected(t *testing.T) {
 }
 
 // test_stats_export_samples_still_works
-func TestPhase5StatsExportSamplesStillWorks(t *testing.T) {
+func TestStatsExportSamplesStillWorks(t *testing.T) {
 	ts := newTestServer(t)
 	resp, err := ts.Client().Get(ts.URL + "/api/stats/export?kind=sessions")
 	if err != nil {
@@ -63,9 +63,9 @@ func TestPhase5StatsExportSamplesStillWorks(t *testing.T) {
 // test_default_name_is_source_stem_plus_trim +
 // test_other_extension_is_replaced_with_mp4 +
 // test_collision_appends_numeric_suffix (collision numbering itself is
-// pinned in phase5_server_test.go via videoOutputPath) +
+// pinned in _server_test.go via videoOutputPath) +
 // test_dots_inside_name_are_preserved
-func TestPhase5VideoOutputNameDerivation(t *testing.T) {
+func TestVideoOutputNameDerivation(t *testing.T) {
 	source := filepath.Join("out", "TK_creator_2026.mp4")
 	cases := []struct {
 		raw  any
@@ -153,7 +153,7 @@ func TestFilenameTemplateSetting(t *testing.T) {
 // tests/test_fix_webapp.py test_options_returns_405: Python answers OPTIONS
 // explicitly (405 after the host check, no CORS advertisement) instead of
 // BaseHTTPRequestHandler's 501.
-func TestPhase5OptionsReturns405(t *testing.T) {
+func TestOptionsReturns405(t *testing.T) {
 	ts := newTestServer(t)
 	req, _ := http.NewRequest("OPTIONS", ts.URL+"/api/accounts", nil)
 	resp, err := ts.Client().Do(req)

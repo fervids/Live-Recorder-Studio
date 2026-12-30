@@ -112,11 +112,6 @@ var roomIDPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`"room_id"\s*:\s*(\d+)`),
 }
 
-// GetRoomIDFromLivePage mirrors _get_room_id_from_live_page.
-func (a *API) GetRoomIDFromLivePage(ctx context.Context, user string) string {
-	return a.getRoomIDFromLivePage(ctx, user)
-}
-
 func (a *API) getRoomIDFromLivePage(ctx context.Context, user string) string {
 	metrics.Bump("room_lookup_page", 1)
 	resp, err := a.getBrowser(ctx, BaseURL+"/@"+user+"/live", fingerprint.KindNav, "", nil, true, false)

@@ -62,7 +62,7 @@ func TestWSAETIMEDOUTClassification(t *testing.T) {
 }
 
 func TestWSAETIMEDOUTMidStreamReconnectsAndSaves(t *testing.T) {
-	flv, ffmpeg := phase5RealFLV(t)
+	flv, ffmpeg := realFLV(t)
 	api := &enduranceAPI{
 		resolve: func(int, string, string) (bool, map[string]any, []tiktok.Stream, error) {
 			return true, nil, []tiktok.Stream{{URL: "https://cdn/a.flv", Format: "flv"}}, nil
@@ -108,7 +108,7 @@ func TestWSAETIMEDOUTMidStreamReconnectsAndSaves(t *testing.T) {
 }
 
 func TestWSAETIMEDOUTOnConnectRetries(t *testing.T) {
-	flv, ffmpeg := phase5RealFLV(t)
+	flv, ffmpeg := realFLV(t)
 	api := &enduranceAPI{
 		resolve: func(int, string, string) (bool, map[string]any, []tiktok.Stream, error) {
 			return true, nil, []tiktok.Stream{{URL: "https://cdn/a.flv", Format: "flv"}}, nil

@@ -274,12 +274,6 @@ func (p *Pacer) SetOutcomeHook(hook func(kind string, status int, latencyMs floa
 	p.mu.Unlock()
 }
 
-func (p *Pacer) OutcomeHook() func(kind string, status int, latencyMs float64) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.onOutcome
-}
-
 func (p *Pacer) cooldownLocked() float64 {
 	return math.Max(0, p.cooldownUntil-p.clock())
 }

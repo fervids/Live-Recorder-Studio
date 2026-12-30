@@ -632,17 +632,6 @@ func (a *API) GetLiveURLs(ctx context.Context, roomID, user string) ([]string, e
 	return urls, nil
 }
 
-func (a *API) GetLiveURL(ctx context.Context, roomID, user string) (string, error) {
-	urls, err := a.GetLiveURLs(ctx, roomID, user)
-	if err != nil {
-		return "", err
-	}
-	if len(urls) > 0 {
-		return urls[0], nil
-	}
-	return "", nil
-}
-
 // DownloadLiveStream mirrors download_live_stream: emit chunks via callback;
 // retries only before the first byte (TLS failures), session refresh between.
 func (a *API) DownloadLiveStream(ctx context.Context, liveURL string, emit func([]byte) bool) error {

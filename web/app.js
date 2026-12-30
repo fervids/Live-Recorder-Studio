@@ -736,10 +736,6 @@ function closeReleaseNotes() {
   state.modalReturnFocus = null;
 }
 
-async function refreshUpdateStatus() {
-  try { applyUpdateStatus((await api("/api/update/status")).update); } catch (_) {}
-}
-
 async function checkForUpdates() {
   updateCheckRequested = true;
   toast("Checking for updates…", "info");
@@ -2057,10 +2053,6 @@ async function pauseGridTile(acc) {
     tile.replaceWith(buildPausedTile(acc));
     applyGridLayout();
   }
-}
-
-function isGridPaused(name) {
-  return state.gridPaused.has(userKey(name));
 }
 
 function renderGrid(live) {
@@ -4881,45 +4873,6 @@ async function fetchFilmstripData(rec) {
   })();
   state.filmstripRequests.set(key, request);
   return request;
-}
-
-function waitVideoMetadata(v, timeoutMs = 4000) {
-  if (v.readyState >= 1 && Number.isFinite(v.duration) && v.duration > 0) {
-    return Promise.resolve(true);
-  }
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (ok) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      v.removeEventListener("loadedmetadata", onReady);
-      v.removeEventListener("error", onError);
-      resolve(ok);
-    };
-    const onReady = () => finish(true);
-    const onError = () => finish(false);
-    const timer = setTimeout(() => finish(v.readyState >= 1), timeoutMs);
-    v.addEventListener("loadedmetadata", onReady);
-    v.addEventListener("error", onError);
-  });
-}
-
-function waitVideoFrame(v, timeoutMs = 1000) {
-  if (!v || v.readyState >= 2) return Promise.resolve();
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      v.removeEventListener("loadeddata", onLoaded);
-      resolve();
-    };
-    const onLoaded = () => finish();
-    const timer = setTimeout(finish, timeoutMs);
-    v.addEventListener("loadeddata", onLoaded, { once: true });
-  });
 }
 
 function unloadScrubVideo() {

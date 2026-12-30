@@ -215,15 +215,6 @@ func runTrimFFmpeg(ctx context.Context, args []string, duration float64, tracker
 	return nil
 }
 
-// exitCodeOf extracts a process exit code, or -1 (Python's signal death).
-func exitCodeOf(err error) int {
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return -1
-}
-
 // runFFmpegSimple runs ffmpeg to completion discarding stdout/stderr (like
 // the DEVNULL/PIPE captures in optimize/repair; stderr detail is never
 // returned). label phrases the generic messages ("optimizing", ...).

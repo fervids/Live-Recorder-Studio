@@ -25,7 +25,6 @@ import (
 
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
-	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
 // Policy constants mirroring stream.py lines 100-115.
@@ -220,14 +219,6 @@ func isTLSError(err error) bool {
 		}
 	}
 	return false
-}
-
-// statusError mirrors requests' raise_for_status (4xx/5xx only).
-func statusError(status int, rawURL string) error {
-	if status >= 400 {
-		return &tiktok.HTTPStatusError{Code: status, URL: rawURL}
-	}
-	return nil
 }
 
 // ---------------------------------------------------------------------------

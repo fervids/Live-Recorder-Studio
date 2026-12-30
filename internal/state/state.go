@@ -544,8 +544,6 @@ func normalizeTags(v any) []string {
 	return out
 }
 
-func int64Ptr(v int64) *int64 { return &v }
-
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
@@ -1487,17 +1485,6 @@ func (s *State) ProviderFor(acc *Account) platform.Provider {
 		if p := platform.Get(acc.Platform); p != nil {
 			return p
 		}
-	}
-	return platform.Get("tiktok")
-}
-
-// PlatformFor is a convenience for callers that only have a username.
-func (s *State) PlatformFor(name string) platform.Provider {
-	key := strings.ToLower(strings.TrimSpace(name))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if acc, ok := s.accounts[key]; ok {
-		return s.ProviderFor(acc)
 	}
 	return platform.Get("tiktok")
 }

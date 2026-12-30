@@ -1,8 +1,0 @@
-# Spike run artifacts: binaries, live backend endpoint, screenshots, sockets.
-*.exe
-*.sock
-*.log
-port.txt
-preview.json
-headers.json
-s2-shot.png

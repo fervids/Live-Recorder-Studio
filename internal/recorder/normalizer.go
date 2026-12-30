@@ -2,7 +2,7 @@ package recorder
 
 // FlvTimestampNormalizer is the Go port of FlvTimestampNormalizer
 // (src/gui/recorder_service.py), byte-verified against the Python original
-// in Phase 0 (spikes/mygo-phase0/s3-normalizer, 110/110 differential runs).
+// in Phase 0 (110/110 differential runs).
 
 import "bytes"
 
@@ -30,10 +30,6 @@ type FlvTimestampNormalizer struct {
 // Splices/Reconnects/AvcConfigChanged expose counters for callers outside
 // the recorder package (preview piping lives in internal/stream).
 func (n *FlvTimestampNormalizer) Splices() int { return n.splices }
-
-func (n *FlvTimestampNormalizer) Reconnects() int { return n.reconnects }
-
-func (n *FlvTimestampNormalizer) AvcConfigChanged() bool { return n.avcConfigChanged }
 
 func NewFlvTimestampNormalizer() *FlvTimestampNormalizer {
 	return &FlvTimestampNormalizer{
@@ -92,15 +88,6 @@ func (n *FlvTimestampNormalizer) Feed(chunk []byte) []byte {
 		n.pendingResync = true
 	}
 	return out
-}
-
-func (n *FlvTimestampNormalizer) partialHeaderPending() bool {
-	tail := n.buffer
-	if len(tail) > 12 {
-		tail = tail[len(tail)-12:]
-	}
-	i := bytes.LastIndex(tail, []byte("FLV"))
-	return i >= 0 && len(tail)-i < 13
 }
 
 func (n *FlvTimestampNormalizer) findReconnectHeader() (int, int, bool) {

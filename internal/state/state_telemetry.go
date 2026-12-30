@@ -160,11 +160,11 @@ func (s *State) TelemetryPublic() map[string]any {
 			endpoint = telemetry.DefaultEndpoint
 		}
 		return map[string]any{
-			"enabled_setting":    enabledSetting,
-			"disabled_by_build":  blocked,
-			"install_id":         "",
-			"queued":             0,
-			"endpoint":           endpoint,
+			"enabled_setting":   enabledSetting,
+			"disabled_by_build": blocked,
+			"install_id":        "",
+			"queued":            0,
+			"endpoint":          endpoint,
 		}
 	}
 	return map[string]any{

@@ -18,21 +18,6 @@ type kvPair struct {
 	v any
 }
 
-func encodeState(installID string, queue []json.RawMessage) []byte {
-	var b strings.Builder
-	b.WriteString(`{"install_id": `)
-	writeJSONString(&b, installID)
-	b.WriteString(`, "queue": [`)
-	for i, ev := range queue {
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		b.Write(ev)
-	}
-	b.WriteString(`]}`)
-	return []byte(b.String())
-}
-
 func encodePayload(events []json.RawMessage) []byte {
 	var b strings.Builder
 	b.WriteString(`{"events": [`)

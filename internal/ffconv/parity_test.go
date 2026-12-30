@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-func phase5Write(t *testing.T, path, content string) {
+func write(t *testing.T, path, content string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
@@ -23,12 +23,12 @@ func phase5Write(t *testing.T, path, content string) {
 	}
 }
 
-func phase5MissingExe(t *testing.T) string {
+func missingExe(t *testing.T) string {
 	t.Helper()
 	return filepath.Join(t.TempDir(), "definitely-not-an-ffmpeg-xyz.exe")
 }
 
-func phase5GenFLV(t *testing.T, ffmpeg, out string) {
+func genFLV(t *testing.T, ffmpeg, out string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		t.Fatal(err)
@@ -44,15 +44,15 @@ func phase5GenFLV(t *testing.T, ffmpeg, out string) {
 
 // test_recorder_health.test_failed_conversion_keeps_honestly_named_flv
 // test_recording_regressions.test_failed_conversion_removes_partial_mp4
-func TestPhase5ConvertFailureKeepsHonestFLVAndRemovesPartial(t *testing.T) {
+func TestConvertFailureKeepsHonestFLVAndRemovesPartial(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "TK_creator_x_flv.mp4")
-	phase5Write(t, src, "FLVDATA")
+	write(t, src, "FLVDATA")
 	// A stale partial output from a previous failed attempt must be removed.
-	phase5Write(t, filepath.Join(dir, "TK_creator_x.mp4"), "PARTIAL")
-	phase5Write(t, filepath.Join(dir, "TK_creator_x.tmp1.mp4"), "PARTIAL")
+	write(t, filepath.Join(dir, "TK_creator_x.mp4"), "PARTIAL")
+	write(t, filepath.Join(dir, "TK_creator_x.tmp1.mp4"), "PARTIAL")
 
-	final, ok := Convert(ConvertOptions{Output: src, FFmpegPath: phase5MissingExe(t)})
+	final, ok := Convert(ConvertOptions{Output: src, FFmpegPath: missingExe(t)})
 	if ok {
 		t.Fatal("Convert with a missing ffmpeg binary reported success")
 	}
@@ -77,14 +77,14 @@ func TestPhase5ConvertFailureKeepsHonestFLVAndRemovesPartial(t *testing.T) {
 }
 
 // test_recorder_health.test_successful_conversion_deletes_raw_capture
-func TestPhase5ConvertSuccessDeletesRaw(t *testing.T) {
+func TestConvertSuccessDeletesRaw(t *testing.T) {
 	ffmpeg := ResolveFFmpeg("ffmpeg")
 	if !FFmpegAvailable(ffmpeg) {
 		t.Skip("ffmpeg not available")
 	}
 	dir := t.TempDir()
 	src := filepath.Join(dir, "TK_creator_x_flv.mp4")
-	phase5GenFLV(t, ffmpeg, src)
+	genFLV(t, ffmpeg, src)
 
 	final, ok := Convert(ConvertOptions{Output: src, FFmpegPath: ffmpeg})
 	if !ok {
@@ -102,14 +102,14 @@ func TestPhase5ConvertSuccessDeletesRaw(t *testing.T) {
 }
 
 // test_recording_regressions.test_output_path_with_flv_in_directory
-func TestPhase5ConvertOutputInFlvNamedDir(t *testing.T) {
+func TestConvertOutputInFlvNamedDir(t *testing.T) {
 	ffmpeg := ResolveFFmpeg("ffmpeg")
 	if !FFmpegAvailable(ffmpeg) {
 		t.Skip("ffmpeg not available")
 	}
 	parent := filepath.Join(t.TempDir(), "archive_flv.mp4")
 	src := filepath.Join(parent, "TK_creator_x_flv.mp4")
-	phase5GenFLV(t, ffmpeg, src)
+	genFLV(t, ffmpeg, src)
 
 	final, ok := Convert(ConvertOptions{Output: src, FFmpegPath: ffmpeg})
 	if !ok {
@@ -125,7 +125,7 @@ func TestPhase5ConvertOutputInFlvNamedDir(t *testing.T) {
 }
 
 // test_new_features NVENC/bitrate + test_fix_batch_r1 amf per-frame QP.
-func TestPhase5EncoderArgsTable(t *testing.T) {
+func TestEncoderArgsTable(t *testing.T) {
 	cases := []struct {
 		name     string
 		encoder  string
@@ -166,7 +166,7 @@ func TestPhase5EncoderArgsTable(t *testing.T) {
 }
 
 // test_ffmpeg_resolver resolution rules (Go single-string configured path).
-func TestPhase5ResolveFFmpegRules(t *testing.T) {
+func TestResolveFFmpegRules(t *testing.T) {
 	// Explicit absolute path preserved verbatim.
 	if got := ResolveFFmpeg(`C:\custom\ffmpeg.exe`); got != `C:\custom\ffmpeg.exe` {
 		t.Errorf("explicit abs = %q", got)
@@ -197,7 +197,7 @@ func TestPhase5ResolveFFmpegRules(t *testing.T) {
 	}
 }
 
-func TestPhase5ResolveFFprobeSibling(t *testing.T) {
+func TestResolveFFprobeSibling(t *testing.T) {
 	// test_ffmpeg_resolver sibling-probe cases.
 	explicit := filepath.Join("customdir", "ffmpeg.exe")
 	want := filepath.Join("customdir", "ffprobe.exe")
@@ -215,7 +215,7 @@ func TestPhase5ResolveFFprobeSibling(t *testing.T) {
 	}
 }
 
-func TestPhase5FFmpegAvailableExplicit(t *testing.T) {
+func TestFFmpegAvailableExplicit(t *testing.T) {
 	// test_ffmpeg_resolver availability cases.
 	if !FFmpegAvailable(os.Args[0]) && func() bool { _, err := os.Stat(os.Args[0]); return err == nil }() {
 		t.Error("existing explicit file reported unavailable")
@@ -223,7 +223,7 @@ func TestPhase5FFmpegAvailableExplicit(t *testing.T) {
 	if exe, err := os.Executable(); err == nil && !FFmpegAvailable(exe) {
 		t.Error("existing explicit executable reported unavailable")
 	}
-	if FFmpegAvailable(phase5MissingExe(t)) {
+	if FFmpegAvailable(missingExe(t)) {
 		t.Error("missing explicit file reported available")
 	}
 	if !strings.Contains(MissingFFmpegMessage, "ffmpeg_path") || !strings.Contains(MissingFFmpegMessage, "PATH") {
@@ -231,10 +231,10 @@ func TestPhase5FFmpegAvailableExplicit(t *testing.T) {
 	}
 }
 
-func TestPhase5DetectEncoderMissingBinaryFails(t *testing.T) {
+func TestDetectEncoderMissingBinaryFails(t *testing.T) {
 	// fix_batch_r3 encoder-probe failure handling: no working encoder, and
 	// the failure is memoised (second call fails the same way, fast).
-	bogus := phase5MissingExe(t)
+	bogus := missingExe(t)
 	if _, err := DetectEncoder(bogus); err == nil {
 		t.Fatal("DetectEncoder with a missing binary succeeded, want error")
 	} else if !strings.Contains(err.Error(), "no working H.264 encoder") {

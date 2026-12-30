@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-func phase5Lower(h map[string]string) map[string]string {
+func lower(h map[string]string) map[string]string {
 	out := make(map[string]string, len(h))
 	for k, v := range h {
 		out[strings.ToLower(k)] = v
@@ -17,18 +17,18 @@ func phase5Lower(h map[string]string) map[string]string {
 	return out
 }
 
-func phase5Blob(h map[string]string) string {
+func blob(h map[string]string) string {
 	parts := []string{}
-	for k, v := range phase5Lower(h) {
+	for k, v := range lower(h) {
 		parts = append(parts, k+"="+v)
 	}
 	return strings.ToLower(strings.Join(parts, " "))
 }
 
-var phase5BrandRe = regexp.MustCompile(`"?([A-Za-z0-9_ .\-/]+?)"?\s*;\s*v="?(\d+)`)
+var brandRe = regexp.MustCompile(`"?([A-Za-z0-9_ .\-/]+?)"?\s*;\s*v="?(\d+)`)
 
 // test_unsupported_chrome_majors_coerce_to_a_native_target
-func TestPhase5UnsupportedMajorsCoerce(t *testing.T) {
+func TestUnsupportedMajorsCoerce(t *testing.T) {
 	cases := []struct{ requested, wantVersion string }{
 		{"chrome136", "136"},
 		{"chrome152", "152"},
@@ -54,7 +54,7 @@ func TestPhase5UnsupportedMajorsCoerce(t *testing.T) {
 }
 
 // test_pinned_impersonate_with_a_different_major_is_ignored
-func TestPhase5PinnedImpersonateDifferentMajorIgnored(t *testing.T) {
+func TestPinnedImpersonateDifferentMajorIgnored(t *testing.T) {
 	p := NewProfile("136", "en-US", "chrome118", true, "auto", "1")
 	if p.Version != "136" {
 		t.Fatalf("version = %s, want 136", p.Version)
@@ -64,11 +64,11 @@ func TestPhase5PinnedImpersonateDifferentMajorIgnored(t *testing.T) {
 	}
 	headers := p.FullHeaders(KindXHR, "https://www.tiktok.com/@creator/live", "")
 	versions := map[string]bool{}
-	for k, v := range phase5Lower(headers) {
+	for k, v := range lower(headers) {
 		if !strings.HasPrefix(k, "sec-ch-ua") {
 			continue
 		}
-		for _, m := range phase5BrandRe.FindAllStringSubmatch(v, -1) {
+		for _, m := range brandRe.FindAllStringSubmatch(v, -1) {
 			// Python helper strips every non-alphanumeric char, so
 			// "Not.A/Brand" normalises to the GREASE brand "notabrand".
 			var brand strings.Builder
@@ -89,7 +89,7 @@ func TestPhase5PinnedImpersonateDifferentMajorIgnored(t *testing.T) {
 }
 
 // test_ua_matches_its_target_os_and_client_hints (all supported majors)
-func TestPhase5UAOSCoherenceAllMajors(t *testing.T) {
+func TestUAOSCoherenceAllMajors(t *testing.T) {
 	for _, major := range SupportedVersions() {
 		p := NewProfile(major, "en-US", "", true, "auto", "1")
 		ua := p.UserAgent()
@@ -116,7 +116,7 @@ func TestPhase5UAOSCoherenceAllMajors(t *testing.T) {
 }
 
 // test_locale_and_no_obsolete_grease_brand
-func TestPhase5LocaleAndNoObsoleteGrease(t *testing.T) {
+func TestLocaleAndNoObsoleteGrease(t *testing.T) {
 	p := DefaultProfile()
 	if got := p.FullHeaders(KindNav, "", "")["Accept-Language"]; got != "en-US,en;q=0.9" {
 		t.Errorf("nav Accept-Language = %q, want en-US,en;q=0.9", got)
@@ -129,7 +129,7 @@ func TestPhase5LocaleAndNoObsoleteGrease(t *testing.T) {
 			p.HeadersFor(kind, "https://www.tiktok.com/@creator/live", ""),
 			p.FullHeaders(kind, "https://www.tiktok.com/@creator/live", ""),
 		} {
-			if strings.Contains(phase5Blob(headers), "not/a)brand") {
+			if strings.Contains(blob(headers), "not/a)brand") {
 				t.Errorf("kind %s headers carry the obsolete grease brand: %v", kind, headers)
 			}
 		}
@@ -137,14 +137,14 @@ func TestPhase5LocaleAndNoObsoleteGrease(t *testing.T) {
 }
 
 // test_none_fetch_site_never_travels_with_a_referer
-func TestPhase5NoneFetchSiteNeverWithReferer(t *testing.T) {
+func TestNoneFetchSiteNeverWithReferer(t *testing.T) {
 	p := NewProfile("136", "en-US", "", true, "auto", "12345678901234567890")
 	for _, kind := range []string{KindNav, KindXHR, KindMedia, KindAPI} {
 		for _, headers := range []map[string]string{
 			p.HeadersFor(kind, "https://www.tiktok.com/@creator/live", "https://www.tiktok.com/"),
 			p.FullHeaders(kind, "https://www.tiktok.com/@creator/live", "https://www.tiktok.com/"),
 		} {
-			low := phase5Lower(headers)
+			low := lower(headers)
 			if low["sec-fetch-site"] == "none" {
 				if _, hasRef := low["referer"]; hasRef {
 					t.Errorf("kind %s: Sec-Fetch-Site none travelled with a Referer: %v", kind, headers)
@@ -155,7 +155,7 @@ func TestPhase5NoneFetchSiteNeverWithReferer(t *testing.T) {
 }
 
 // test_xhr_headers_request_cors_without_navigation_fields
-func TestPhase5XHRHeadersNoNavigationFields(t *testing.T) {
+func TestXHRHeadersNoNavigationFields(t *testing.T) {
 	p := DefaultProfile()
 	nav := p.FullHeaders(KindNav, "https://www.tiktok.com/@creator/live", "")
 	effective := map[string]string{}
@@ -169,7 +169,7 @@ func TestPhase5XHRHeadersNoNavigationFields(t *testing.T) {
 		p.FullHeaders(KindXHR, "https://www.tiktok.com/@creator/live", ""),
 		effective,
 	} {
-		low := phase5Lower(headers)
+		low := lower(headers)
 		if low["sec-fetch-mode"] != "cors" {
 			t.Errorf("xhr sec-fetch-mode = %q, want cors", low["sec-fetch-mode"])
 		}
@@ -186,13 +186,13 @@ func TestPhase5XHRHeadersNoNavigationFields(t *testing.T) {
 }
 
 // test_third_party_headers_still_have_no_browser_metadata
-func TestPhase5ThirdPartyNoBrowserMetadata(t *testing.T) {
+func TestThirdPartyNoBrowserMetadata(t *testing.T) {
 	p := NewProfile("136", "en-US", "", true, "auto", "12345678901234567890")
 	for _, headers := range []map[string]string{
 		p.HeadersFor(KindAPI, "https://cdn.example/flv", ""),
 		p.FullHeaders(KindAPI, "https://cdn.example/flv", ""),
 	} {
-		low := phase5Lower(headers)
+		low := lower(headers)
 		for k := range low {
 			if strings.HasPrefix(k, "sec-fetch-") || strings.HasPrefix(k, "sec-ch-ua") || k == "origin" || k == "x-device-id" {
 				t.Errorf("third-party headers leak browser metadata %q: %v", k, headers)
@@ -202,13 +202,13 @@ func TestPhase5ThirdPartyNoBrowserMetadata(t *testing.T) {
 }
 
 // test_media_headers_look_like_a_browser_subresource_fetch
-func TestPhase5MediaFullHeadersShape(t *testing.T) {
+func TestMediaFullHeadersShape(t *testing.T) {
 	p := NewProfile("136", "en-US", "", true, "auto", "12345678901234567890")
 	for _, u := range []string{
 		"https://v16-default.tiktokcdn.com/video.flv",
 		"https://www.tiktok.com/webcast/room/info/",
 	} {
-		low := phase5Lower(p.FullHeaders(KindMedia, u, ""))
+		low := lower(p.FullHeaders(KindMedia, u, ""))
 		if low["sec-fetch-dest"] != "video" {
 			t.Errorf("%s dest = %q, want video", u, low["sec-fetch-dest"])
 		}
@@ -232,9 +232,9 @@ func TestPhase5MediaFullHeadersShape(t *testing.T) {
 }
 
 // test_full_headers_are_a_coherent_complete_set
-func TestPhase5FullNavHeadersCoherent(t *testing.T) {
+func TestFullNavHeadersCoherent(t *testing.T) {
 	p := DefaultProfile()
-	low := phase5Lower(p.FullHeaders(KindNav, "https://www.tiktok.com/@creator/live", "https://www.tiktok.com/"))
+	low := lower(p.FullHeaders(KindNav, "https://www.tiktok.com/@creator/live", "https://www.tiktok.com/"))
 	for _, key := range []string{"user-agent", "accept", "accept-language", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "upgrade-insecure-requests"} {
 		if _, ok := low[key]; !ok {
 			t.Errorf("full nav headers missing %q: %v", key, low)
@@ -256,7 +256,7 @@ func TestPhase5FullNavHeadersCoherent(t *testing.T) {
 		t.Errorf("nav referer = %q, want it preserved", low["referer"])
 	}
 	for _, kind := range []string{KindNav, KindXHR, KindMedia, KindAPI} {
-		l := phase5Lower(p.FullHeaders(kind, "", ""))
+		l := lower(p.FullHeaders(kind, "", ""))
 		if l["user-agent"] != p.UserAgent() {
 			t.Errorf("kind %s full UA mismatch", kind)
 		}
@@ -266,14 +266,14 @@ func TestPhase5FullNavHeadersCoherent(t *testing.T) {
 		if _, ok := l["accept-language"]; !ok {
 			t.Errorf("kind %s full headers missing Accept-Language", kind)
 		}
-		if strings.Contains(phase5Blob(l), "not/a)brand") {
+		if strings.Contains(blob(l), "not/a)brand") {
 			t.Errorf("kind %s full headers carry obsolete grease brand", kind)
 		}
 	}
 }
 
 // test_is_tiktok_host
-func TestPhase5IsTikTokHost(t *testing.T) {
+func TestIsTikTokHost(t *testing.T) {
 	cases := []struct {
 		url  string
 		want bool
