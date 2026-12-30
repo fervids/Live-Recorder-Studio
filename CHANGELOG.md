@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.3.1
+
+- **Recording no longer fails with "only 0.0 GB free" when the disk has space.** If the recordings folder and the folder above it didn't exist yet, the free-space check read the disk as full and blocked every recording. It now measures the drive the folder will be created on.
+- **Privacy wording now says what the app sends.** The app's Settings, Feedback and Cookies pages now call it usage telemetry and say it is on by default and includes the creators you track. They also say when a creator's handle goes to a room-ID lookup service. What the app sends has not changed, and you can still turn telemetry off in Settings -> Privacy.
+- **The bundled FFmpeg is now a fixed, checked version.** Each build includes FFmpeg 9.1 and stops if the download doesn't match its published SHA-256 checksum.
+
 ## 9.3.0
 
 - **Reconnects no longer leave stutter or duplicate seconds in a recording.** When TikTok rotates the stream connection, the app joins the pieces at a keyframe, cuts the overlap the server sends again, and keeps repeated setup tags from confusing the player. If FFmpeg reports damaged timestamps, the MP4 comes out more than 5 seconds short, or the stream changes codec, the raw FLV stays beside the MP4 for repair.
