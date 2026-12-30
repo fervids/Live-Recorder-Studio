@@ -1,10 +1,22 @@
 # Changelog
 
+## 9.4.2
+
+- **The app has a new look.** Navy and cyan in the dark and light themes, with a title on every page and a simpler sidebar. Red now only means live or recording.
+- **Studio fits your window.** The preview sizes itself so the recording buttons and live accounts stay in view. Live accounts are compact cards you click to switch the preview.
+- **The activity meter is an RGB equaliser.** It speeds up while recording and goes grey when nobody is live. If Windows is set to reduce motion, it stays still.
+- **Accounts, Recordings and Stats are easier to read.** Priority shows only when you set one, thumbnails are bigger, and the comparison chart has a legend.
+- **Fixes.** Light theme: Stop buttons and live badges are red again, and viewer counts over the video are readable. Settings no longer runs off the side of narrow windows. The "Cookies are required" message goes away once cookies are set up.
+
+Your settings, accounts and recordings are not changed.
+
 ## 9.4.1
 
 - **Creator folders now show just your videos.** Thumbnails, timeline strips and recording details move to a hidden `.recorder-data` folder beside them. Existing folders are tidied when the app starts.
 - **Smooth-scrubbing copies take far less space.** In tests they were about a fifth of their old size, and only the newest three are kept. Old copies are deleted, and a new one is made the next time you open a video, so scrubbing may be less smooth for the first few minutes.
 - **Failed recordings no longer leave empty files behind.** Existing 0-byte `.flv` files in creator folders are deleted. A creator's folder is also removed when you delete the last video in it.
+
+Your recordings, and any `.flv` files with video in them, are not changed. If you go back to an older version, it won't show some recording details and will make new thumbnails next to your videos.
 
 ## 9.4.0
 
