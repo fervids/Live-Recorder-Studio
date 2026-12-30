@@ -758,7 +758,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* -------------------------------------------------------------- test build */
-// A test build (testing branch / TLR_TEST_BUILD=1) announces itself: sidebar
+// A test build (TLR_TEST_BUILD=1) announces itself: sidebar
 // tag + persistent banner + window title. Nothing here can be dismissed: the
 // point is that nobody mistakes a test build for a release.
 const TEST_BUILD_TITLE = "TEST BUILD — TikTok Live Recorder — Studio";
