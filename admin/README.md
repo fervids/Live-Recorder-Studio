@@ -310,7 +310,7 @@ Migration `0005_dedupe.sql` adds two server-side fingerprints:
   cleanup endpoint also folds session-split rows and stray snapshot-less
   fragments into their identified machine.
 
-Existing rows are cleaned up with "Clean duplicates now" on the dashboard,
+Existing rows are cleaned up with "Clean duplicates" on the Health page,
 which calls `POST /api/admin/dedupe` (cookie auth also needs the
 `X-TLR-Admin: 1` header). The legacy IP-based anonymous fragment dedupe
 fallback (grouping snapshot-less rows by `last_ip`) was removed: without
@@ -354,11 +354,11 @@ list. Country names and centroids come from `mledoze/countries`
 `web/public/flags/LICENSE`). All assets are bundled locally — no external
 map tiles, CDNs, API keys, or runtime network requests.
 
-The header indicator reflects real ingestion health. `API healthy` means
-events are arriving without an elevated client error rate. `Elevated client
+The sidebar indicator reflects real ingestion health. `Healthy` means
+events are arriving without an elevated client error rate. `Many client
 errors` means at least 5 error events and 20% or more of the last hour's events
 were `app_error` or `recording_failed`. That is a client-side error signal, not
-an API outage; `API unreachable` is shown when the dashboard cannot reach the
+an API outage; `Server unreachable` is shown when the dashboard cannot reach the
 Worker.
 
 ## Security notes
