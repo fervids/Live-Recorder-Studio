@@ -1,19 +1,28 @@
 @import "tailwindcss";
 
+/* Same colours as the desktop app (web/styles.css) and fonts as the website. */
 @theme {
-  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace;
+  --font-sans: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --font-display: "Archivo", "Source Sans 3", "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
 
-  --color-canvas: #09090b;
-  --color-surface: #111113;
-  --color-surface-2: #18181b;
-  --color-line: #27272b;
-  --color-line-soft: #1e1e22;
-  --color-ink: #f4f4f5;
-  --color-ink-soft: #a1a1aa;
-  --color-ink-muted: #71717a;
-  --color-accent: #5eead4;
-  --color-accent-dim: #2c8075;
+  --color-canvas: #070a0e;
+  --color-side: #0b1016;
+  --color-surface: #111820;
+  --color-surface-2: #19222c;
+  --color-line: #2a3644;
+  --color-line-soft: #1b2530;
+  --color-ink: #f2f6fa;
+  --color-ink-soft: #c2cdd8;
+  --color-ink-muted: #94a3b2;
+  --color-accent: #58d6e8;
+  --color-accent-ink: #051a1f;
+  --color-good: #57d096;
+  --color-warn: #f5c15c;
+  --color-bad: #ff8a9d;
+  /* Chart fills: checked for contrast and colour blindness on --color-surface. */
+  --color-mark: #2fa8bc;
+  --color-mark-bad: #e0506a;
 }
 
 :root {
@@ -25,103 +34,69 @@ body {
   background-color: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.5;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
 :focus-visible {
-  outline: 2px solid #5eead4;
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
 
 ::selection {
-  background-color: rgba(94, 234, 212, 0.28);
+  background-color: rgba(88, 214, 232, 0.3);
 }
 
-::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-::-webkit-scrollbar-thumb {
-  background: #35353a;
-  border-radius: 8px;
-  border: 2px solid var(--color-canvas);
-}
-::-webkit-scrollbar-track {
-  background: transparent;
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-line) transparent;
 }
 
 @layer components {
   .panel {
-    @apply rounded-xl border border-line bg-surface;
+    @apply min-w-0 rounded-2xl bg-surface;
   }
   .panel-head {
-    @apply flex flex-wrap items-center justify-between gap-3 border-b border-line-soft px-5 py-4;
+    @apply flex flex-wrap items-center justify-between gap-3 px-6 pt-5;
   }
   .panel-title {
-    @apply text-[13px] font-semibold tracking-[-0.01em] text-ink;
+    @apply font-display text-[17px] font-bold tracking-[-0.01em] text-ink;
   }
   .panel-subtitle {
-    @apply mt-0.5 text-xs text-ink-muted;
-  }
-  .panel-body {
-    @apply p-5;
-  }
-  .section-head {
-    @apply mb-3 flex flex-wrap items-end justify-between gap-3;
-  }
-  .section-title {
-    @apply text-sm font-semibold tracking-[-0.01em] text-ink;
-  }
-  .section-subtitle {
-    @apply mt-0.5 text-xs text-ink-muted;
+    @apply text-sm text-ink-muted;
   }
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-md border border-line bg-surface-2 px-3 py-1.5 text-xs font-medium text-ink-soft transition-colors hover:border-zinc-600 hover:text-ink disabled:cursor-not-allowed disabled:opacity-40;
+    @apply inline-flex min-h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-line bg-surface-2 px-3.5 text-sm font-semibold text-ink-soft transition-colors hover:border-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-45;
   }
   .btn-primary {
-    @apply border-transparent bg-zinc-100 text-zinc-950 hover:bg-white;
-  }
-  .btn-sm {
-    @apply px-2 py-1 text-[11px];
+    @apply border-transparent bg-accent text-accent-ink hover:border-transparent hover:bg-[#8de6f2] hover:text-accent-ink;
   }
   .seg {
-    @apply inline-flex items-center rounded-md border border-line bg-canvas p-0.5;
+    @apply inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-line bg-canvas p-1;
   }
   .seg-btn {
-    @apply rounded px-2.5 py-1 text-xs text-ink-muted transition-colors hover:text-ink;
+    @apply min-h-8 cursor-pointer rounded-md px-3 text-sm font-semibold text-ink-muted transition-colors hover:text-ink aria-pressed:bg-surface-2 aria-pressed:text-ink;
   }
-  .seg-btn-active {
-    @apply bg-surface-2 text-ink shadow-[inset_0_0_0_1px_#34343a];
+  .field {
+    @apply w-full rounded-lg border border-line bg-canvas px-3 py-2 text-[15px] text-ink placeholder:text-ink-muted;
   }
   .badge {
-    @apply inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium leading-tight;
+    @apply inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[13px] font-semibold;
   }
   .badge-neutral {
-    @apply border-line bg-surface-2 text-ink-soft;
+    @apply bg-surface-2 text-ink-soft;
   }
   .badge-good {
-    @apply border-emerald-500/20 bg-emerald-500/10 text-emerald-300;
+    @apply bg-good/15 text-good;
   }
   .badge-warn {
-    @apply border-amber-500/20 bg-amber-500/10 text-amber-300;
+    @apply bg-warn/15 text-warn;
   }
   .badge-bad {
-    @apply border-rose-500/20 bg-rose-500/10 text-rose-300;
+    @apply bg-bad/15 text-bad;
   }
   .badge-info {
-    @apply border-sky-500/20 bg-sky-500/10 text-sky-300;
-  }
-  .badge-violet {
-    @apply border-violet-500/20 bg-violet-500/10 text-violet-300;
-  }
-  .eyebrow {
-    @apply text-[11px] font-medium tracking-[0.04em] text-ink-muted;
-  }
-  .mono {
-    @apply font-mono tabular-nums;
+    @apply bg-accent/15 text-accent;
   }
   .num {
     @apply tabular-nums;
@@ -129,21 +104,11 @@ body {
   .kv-row {
     @apply flex items-baseline justify-between gap-4 border-b border-line-soft py-2 last:border-0;
   }
-  .table-head {
-    @apply border-b border-line text-[11px] font-medium tracking-[0.03em] text-ink-muted;
-  }
-  .table-row {
-    @apply border-b border-line-soft transition-colors hover:bg-white/[0.02] last:border-0;
-  }
-  .empty {
-    @apply flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line px-4 py-10 text-center;
+  .nav-link {
+    @apply flex min-h-11 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold sm:gap-3 sm:px-3 sm:text-[15px] whitespace-nowrap text-ink-muted transition-colors hover:text-ink aria-[current=page]:bg-surface-2 aria-[current=page]:text-ink;
   }
   .skeleton {
-    @apply animate-pulse rounded bg-surface-2;
-  }
-  .scroll-area {
-    @apply overflow-y-auto;
-    scrollbar-color: #35353a transparent;
+    @apply animate-pulse rounded-lg bg-surface-2;
   }
 }
 
