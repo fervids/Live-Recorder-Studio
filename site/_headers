@@ -1,3 +1,4 @@
-# Asset file names aren't hashed, so keep the cache short enough for updates to show.
-/assets/*
+# Screenshot names aren't hashed, so keep the cache short enough for updates to show.
+# site.css is left out: an old copy with a new page would break the layout.
+/assets/screenshots/*
   Cache-Control: public, max-age=86400, stale-while-revalidate=604800

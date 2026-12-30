@@ -28,7 +28,7 @@
 <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap" media="print" onload="this.media='all'">
 <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap"></noscript>
-<link rel="stylesheet" href="/assets/pages.css">
+<link rel="stylesheet" href="/assets/site.css">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -128,253 +128,101 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-head">
   <div class="wrap head-in">
-    <a class="brand" href="/" aria-label="Live Recorder Studio home">
-      <img class="brand-logo" src="/assets/live-recorder-studio-logo.svg" alt="" width="30" height="30">
-      <span>Live Recorder Studio</span>
-    </a>
+    <a class="brand" href="/"><img src="/assets/live-recorder-studio-logo.svg" alt="" width="32" height="32">Live Recorder Studio</a>
     <nav class="main-nav" aria-label="Main">
       <a href="/">Home</a>
       <a href="/tiktok-live-recorder/" aria-current="page">Auto-record</a>
       <a href="/how-to-record-tiktok-live/">How to record</a>
       <a href="/pricing/">Pricing</a>
     </nav>
-    <span class="head-dl"><a class="btn btn-primary btn-small" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download free</a></span>
+    <a class="btn main small" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download</a>
   </div>
 </header>
 <main id="main">
-<section class="pillar-hero" aria-labelledby="pillar-title">
+<section class="dark hero band" aria-labelledby="t">
   <div class="wrap">
-    <p class="hero-kicker"><span class="live-dot" aria-hidden="true"></span>TikTok Live Recorder · Windows 10/11</p>
-    <h1 id="pillar-title">Auto-record every TikTok LIVE you track</h1>
-    <p class="lede">Live Recorder Studio is a free, open-source desktop app that watches the creators you follow and saves their LIVE streams as normal MP4 files on your own PC. No subscription, no monthly credits, no watermark, no cloud uploads.</p>
-    <div class="btn-row">
-      <a class="btn btn-primary" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows — free</a>
-      <a class="btn btn-quiet" href="/how-to-record-tiktok-live/">Follow the 6-step guide</a>
-    </div>
-    <ul class="hero-meta">
-      <li>Free and MIT-licensed</li>
-      <li>Windows 10 and 11</li>
-      <li>Local MP4s, no watermark</li>
-      <li>Auto-record every tracked creator</li>
-    </ul>
-  </div>
-</section>
-
-<div class="stage">
-  <div class="wrap">
-    <div class="shot">
-      <img src="/assets/screenshots/01-studio.png" alt="Live Recorder Studio main window showing the live preview player, active sessions and tracked creators" width="1784" height="961">
-    </div>
-  </div>
-</div>
-
-<div class="ribbon" aria-label="Key capabilities">
-  <div class="wrap ribbon-grid">
-    <div class="ribbon-item"><div class="ribbon-num">36</div><p>Multiview tiles, with 16 previews autoplaying by default</p></div>
-    <div class="ribbon-item"><div class="ribbon-num">9</div><p>Concurrent recordings by default, adjustable in Settings</p></div>
-    <div class="ribbon-item"><div class="ribbon-num">~60s</div><p>Auto-record check interval for tracked accounts</p></div>
-    <div class="ribbon-item"><div class="ribbon-num">$0</div><p>MIT-licensed, no subscription and no added watermark</p></div>
-  </div>
-</div>
-
-<section class="section dark" aria-labelledby="showcase-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="eyebrow">Inside the app</p>
-      <h2 id="showcase-heading">One workspace from preview to trimmed clip</h2>
-      <p>Capture, FFmpeg conversion, playback and frame-accurate trimming all run on your Windows PC.</p>
-    </div>
-    <div class="bento">
-      <article class="bento-card span-8">
-        <span class="pill">Accounts &amp; Multiview</span>
-        <h3>Watch and track every creator in one grid</h3>
-        <p>Paste an <span class="mono">@username</span>, profile URL or live URL. Open a creator to preview the stream, or switch to Multiview for up to 36 tiles with 16 autoplaying by default.</p>
-        <figure class="shot"><img src="/assets/screenshots/02-accounts.png" alt="Tracked accounts list with per-account auto-record toggles in Live Recorder Studio" width="1784" height="961" loading="lazy"></figure>
-      </article>
-      <article class="bento-card span-4">
-        <span class="pill">Reliability</span>
-        <h3>Built for long lives</h3>
-        <p>Reconnects after short network blips, follows rotated stream URLs, retries HLS segments and keeps one continuous timeline before converting to MP4.</p>
-      </article>
-      <article class="bento-card span-4">
-        <span class="pill">Local files</span>
-        <h3>Your folder, your rules</h3>
-        <p>Set the output folder and disk headroom (5 GB free by default). Finished MP4s land in a folder per creator under <span class="mono">Videos\TikTokRecorder\</span>.</p>
-        <figure class="shot"><img src="/assets/screenshots/04-settings.png" alt="Recording settings with output folder, free disk space and retention controls" width="1784" height="961" loading="lazy"></figure>
-      </article>
-      <article class="bento-card span-4">
-        <span class="pill">No watermark</span>
-        <h3>Standard MP4, no overlay</h3>
-        <p>Bundled FFmpeg normalizes timestamps and converts the captured stream to a normal MP4. The app adds no watermark and never uploads your recordings.</p>
-      </article>
-      <article class="bento-card span-4">
-        <span class="pill">Privacy</span>
-        <h3>Recordings stay local</h3>
-        <p>The app never uploads recordings, and sends cookie profiles only to TikTok. Usage telemetry is on by default and includes the creators you track; you can switch it off in Settings. <a href="/#privacy">See what is sent</a>.</p>
-      </article>
-      <article class="bento-card span-8">
-        <span class="pill">Playback &amp; editing</span>
-        <h3>Trim clips without touching the original</h3>
-        <p>Play finished recordings in the built-in player, cut frame-accurate highlights, optimize seekability or repair timestamp glitches — all from the Recordings page.</p>
-        <figure class="shot"><img src="/assets/screenshots/03-recordings.png" alt="Recordings library with local MP4 files, optimize and trim controls" width="1784" height="961" loading="lazy"></figure>
-      </article>
-    </div>
-  </div>
-</section>
-
-<section class="section deep" aria-labelledby="workflow-heading">
-  <div class="wrap">
-    <div class="sec-head">
-      <p class="eyebrow">Three phases</p>
-      <h2 id="workflow-heading">From install to saved clip</h2>
-    </div>
-    <div class="phase-grid">
-      <div class="phase">
-        <span>01</span>
-        <h3>Install and add cookies once</h3>
-        <p>Download the installer or portable zip from GitHub Releases (FFmpeg is bundled). Use the cookie helper once so TikTok reliably sees your tracked creators as live.</p>
-      </div>
-      <div class="phase">
-        <span>02</span>
-        <h3>Pick who to record</h3>
-        <p>Press <strong>Record</strong> while previewing a live, or enable auto-record in Settings and per account to catch creators while you are away.</p>
-      </div>
-      <div class="phase">
-        <span>03</span>
-        <h3>Stop, trim and keep the MP4</h3>
-        <p>Stopping converts the capture to MP4 in the creator's folder. Open it from Recordings to play, trim a clip or optimize seeking.</p>
-      </div>
-    </div>
-    <p class="table-note" style="color:var(--muted)">Want the full walkthrough with every setting explained? Read <a href="/how-to-record-tiktok-live/" style="color:var(--cyan)">how to record a TikTok LIVE on PC</a>.</p>
-  </div>
-</section>
-
-<section class="section dark" id="auto-record" aria-labelledby="auto-record-heading">
-  <div class="wrap split">
-    <div>
-      <p class="eyebrow">Unattended recording</p>
-      <h2 id="auto-record-heading" style="font-size:clamp(1.8rem,3.2vw,2.6rem);font-weight:900">Auto-record every creator you track</h2>
-      <p style="margin-top:16px;color:var(--muted-2)">Turn on the master Auto-record switch in Settings and the per-account toggle for the creators you care about. Studio checks auto-record accounts roughly every 60 seconds and starts recording the moment they go live — with no per-creator paywall or monthly recording credits.</p>
-      <ul class="check-list">
-        <li><strong>No creator limits.</strong> Auto-record every account you follow, up to your concurrent recording limit (9 by default, adjustable in Settings).</li>
-        <li><strong>Keeps going through blips.</strong> Re-resolves expired stream URLs and continues the same recording with continuous timestamps.</li>
-        <li><strong>Reliable detection.</strong> Assign a local cookie profile; without one, TikTok often reports live creators as offline.</li>
-        <li><strong>Stay awake, stay connected.</strong> Sleep, hibernation or closing the app pauses checks and recordings.</li>
-      </ul>
-      <div class="callout warn" style="margin-top:24px"><strong>Retention heads-up:</strong> <strong>Auto-delete recordings after</strong> is off by default (0 = never delete). If you set it to, for example, 90 days, recordings older than that are permanently deleted during cleanup. Leave it at 0 to keep everything.</div>
-      <div class="btn-row" style="margin-top:22px">
-        <a class="btn btn-primary" href="/how-to-record-tiktok-live/#step-5">Set up auto-record</a>
-        <a class="btn btn-quiet" href="https://github.com/fervids/Live-Recorder-Studio/wiki">Troubleshooting wiki</a>
-      </div>
-    </div>
-    <div class="shot">
-      <img src="/assets/screenshots/02-accounts.png" alt="Per-account auto-record toggles on the Accounts page of Live Recorder Studio" width="1784" height="961" loading="lazy">
-    </div>
-  </div>
-</section>
-
-<section class="section deep" aria-labelledby="teaser-heading">
-  <div class="wrap">
-    <div class="teaser">
+    <div class="pitch">
+      <h1 id="t">Auto-record every TikTok LIVE you track</h1>
       <div>
-        <p class="eyebrow" style="margin-bottom:8px">Cost &amp; tradeoff</p>
-        <h3 id="teaser-heading">$0 and local, versus $4.99–$29.99/month in the cloud</h3>
-        <p>Cloud recorders work in any browser or phone without installing anything. Studio is a Windows 10/11 desktop app that keeps unlimited local MP4s with no subscription, monthly LIVE quota or expiring cloud files.</p>
+        <p class="lead">Studio checks your creators about every 60 seconds. When one goes live, it starts recording, even if you're asleep.</p>
+        <div class="row"><a class="btn main" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a><a class="btn line" href="/how-to-record-tiktok-live/#step-5">Set up auto-record</a></div>
+        <small>Your PC needs to be awake and online, with the app running.</small>
       </div>
-      <a class="btn btn-quiet" href="/pricing/">See the full pricing comparison</a>
     </div>
+    <figure class="night"><svg viewBox="0 0 1200 430" role="img" aria-label="Drawing of someone asleep at night while their computer records a live"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#141B4D"/><stop offset="1" stop-color="#3B4FA0"/></linearGradient><linearGradient id="glow" x1="1" x2="0"><stop stop-color="#58D6E8" stop-opacity=".38"/><stop offset="1" stop-color="#58D6E8" stop-opacity="0"/></linearGradient></defs><path fill="#26215E" d="M0 0h1200v430H0z"/><path fill="#2F2A70" d="M560 0h640v352H560z"/><path fill="#1A1645" d="M0 352h1200v78H0z"/><rect x="392" y="34" width="250" height="206" rx="8" fill="#6A62B8"/><path fill="url(#sky)" d="M404 46h226v182H404z"/><circle cx="560" cy="98" r="30" fill="#FFF3CF"/><circle cx="548" cy="90" r="27" fill="#1D2660"/><g fill="#fff"><circle cx="432" cy="76" r="2"/><circle cx="474" cy="112" r="1.6"/><circle cx="492" cy="66" r="2"/><circle cx="604" cy="142" r="1.8"/><circle cx="446" cy="146" r="1.5"/></g><path fill="#10163F" d="M404 228v-40h34v-22h40v34h36v-50h44v36h30v-18h42v60z"/><g fill="#FFC83D"><path d="M448 178h8v10h-8zM526 164h8v10h-8zM542 180h8v10h-8zM608 186h8v10h-8z"/></g><path stroke="#6A62B8" stroke-width="8" d="M517 46v182"/><path fill="url(#glow)" d="M800 90v240L240 352V210z"/><path fill="#7A4A2E" d="M50 190h26v210H50z"/><path fill="#8F5836" d="M50 330h470v44H50zM500 312h24v90h-24zM60 372h16v34H60z"/><path fill="#E8ECFF" d="M76 292h430v42H76z"/><rect x="84" y="250" width="128" height="50" rx="22" fill="#fff"/><circle cx="170" cy="244" r="33" fill="#F2B48A"/><path fill="#3B1A0B" d="M138 252q-8-46 34-46 32 2 34 28-26-10-42 2-6 16-26 16z"/><path stroke="#3B1A0B" stroke-width="3.5" stroke-linecap="round" fill="none" d="M176 246q6 5 12 0M182 260q5 3 9 0"/><path fill="#E11D48" d="M194 332q-6-58 40-64 60-34 120-8 70-24 118 20 34 8 34 52z"/><path fill="#B3123A" d="M300 332q18-44 60-70 70-22 112 18 34 8 34 52z" opacity=".55"/><path fill="#FF6D8C" d="M194 332q-4-34 14-52 20 4 24 52z"/><g fill="#fff" font-family="Archivo,sans-serif" font-weight="800"><text x="222" y="196" font-size="26">z</text><text x="246" y="166" font-size="36">z</text><text x="280" y="126" font-size="48">z</text></g><path fill="#8F5836" d="M690 318h450v22H690z"/><path fill="#6B3D22" d="M712 340h20v72h-20zM1098 340h20v72h-20z"/><path fill="#0B0F14" d="M880 276h60v34h-60z"/><rect x="848" y="306" width="124" height="12" rx="6" fill="#0B0F14"/><rect x="770" y="72" width="284" height="212" rx="14" fill="#0B0F14"/><rect x="782" y="84" width="260" height="188" rx="6" fill="#157A7E"/><path fill="#FFE8A3" opacity=".3" d="M896 84h34l66 188H830z"/><path fill="#FFC83D" d="M894 104q3-16 19-16t19 16z"/><path fill="#D9693A" d="M886 250q-22-42 10-66 5-10-3-20h40q-8 10-3 20 32 24 10 66z"/><ellipse cx="913" cy="164" rx="20" ry="5" fill="#7A2E12"/><path fill="#F2B48A" d="M782 226q50-22 84-20 12 6 2 16-46 6-86 34zM1042 226q-50-22-84-20-12 6-2 16 46 6 86 34z"/><ellipse cx="913" cy="254" rx="66" ry="11" fill="#E9E1D4"/><rect x="794" y="96" width="94" height="28" rx="6" fill="#E11D48"/><circle cx="808" cy="110" r="5" fill="#fff"/><text x="819" y="116" fill="#fff" font-family="Source Sans 3,sans-serif" font-weight="700" font-size="16">02:14:09</text><path fill="#F4EDE2" d="M724 286h34v32h-34z"/><path fill="none" stroke="#F4EDE2" stroke-width="6" d="M726 294h-12v14h12"/><path fill="#1F6F4A" d="M1088 278q-30-44-12-84 18 20 18 60 8-44 34-58 6 48-22 82z"/><path fill="#D9693A" d="M1070 276h52l-7 42h-38z"/></svg></figure>
   </div>
 </section>
 
-<section class="section dark" aria-labelledby="pillar-faq-heading">
+<section class="stats" aria-label="Limits at a glance"><div class="wrap">
+  <div><h2>What it can handle</h2><p>These are the defaults. You can change recordings at once and the free-space limit in Settings.</p></div>
+  <dl><div><dt>recordings at once</dt><dd>9</dd></div><div><dt>creators to track</dt><dd>No cap</dd></div><div><dt>free space kept</dt><dd>5 GB</dd></div></dl>
+</div></section>
+
+<section class="band" id="auto-record" aria-labelledby="ar">
   <div class="wrap">
-    <div class="sec-head">
-      <p class="eyebrow">Questions</p>
-      <h2 id="pillar-faq-heading">TikTok Live Recorder FAQ</h2>
-    </div>
-    <div class="faq-cols">
-      <div class="faq-list faq-dark">
-        <details>
-          <summary>What is the best TikTok Live Recorder?</summary>
-          <div class="a"><p>Live Recorder Studio is a strong choice if you want a free, local, open-source TikTok Live Recorder for Windows. It saves streams as MP4s on your PC, supports auto-record, previews up to 36 streams in Multiview, and includes a trim editor with no subscription or watermark.</p></div>
-        </details>
-        <details>
-          <summary>Is Live Recorder Studio really free?</summary>
-          <div class="a"><p>Yes. Live Recorder Studio is free and MIT-licensed, with no subscription, monthly recording credits, watermark, or cloud storage fee. Download it from GitHub Releases for Windows 10 and 11.</p></div>
-        </details>
-        <details>
-          <summary>Does auto-record work for every creator I track?</summary>
-          <div class="a"><p>Yes. Turn on the master Auto-record switch in Settings and the per-account toggle for each creator. There is no per-creator paywall; auto-record accounts are checked roughly every 60 seconds, and recordings start automatically when they go live, up to your concurrent recording setting.</p></div>
-        </details>
-        <details>
-          <summary>Why did auto-record miss a live stream?</summary>
-          <div class="a"><p>Usually because there is no cookie profile, the PC was asleep or offline, or the stream ended before the check ran. Set up cookies with the built-in helper, keep the PC awake and connected, and keep the app running.</p></div>
-        </details>
-      </div>
-      <div class="faq-list faq-dark">
-        <details>
-          <summary>Does it add a watermark or cap monthly recordings?</summary>
-          <div class="a"><p>No watermark and no monthly recording credits. The captured stream is converted to a standard MP4 with bundled FFmpeg and no extra overlay. Studio records up to 9 streams concurrently by default, adjustable in Settings; your disk space and PC are the practical limits.</p></div>
-        </details>
-        <details>
-          <summary>Do I need TikTok cookies to record LIVE streams?</summary>
-          <div class="a"><p>The app needs no account, but TikTok often reports live creators as offline without a session. Set up a cookie profile once with the built-in helper. It is stored on your PC, sent only to TikTok, and the app never displays its values.</p></div>
-        </details>
-        <details>
-          <summary>Does the TikTok Live Recorder work on Mac or Android?</summary>
-          <div class="a"><p>No. Live Recorder Studio is a Windows 10/11 desktop app for recording TikTok LIVE. The Android port is paused. A cloud recorder can work from a browser on other devices.</p></div>
-        </details>
-      </div>
-    </div>
+    <h2 id="ar">Three things to turn on</h2>
+    <ol class="steps">
+      <li><h3>Cookies</h3><p>Sign in once with the built-in helper. Without that, TikTok often reports live creators as offline and Studio misses them.</p></li>
+      <li><h3>Auto-record in Settings</h3><p>This is the master switch. Nothing records on its own until it's on.</p></li>
+      <li><h3>Auto-record for each creator</h3><p>Switch it on in Accounts for the people you want. The others are still checked, but not recorded.</p></li>
+    </ol>
+    <p class="note"><a href="/how-to-record-tiktok-live/">Follow the full guide, step by step</a></p>
   </div>
 </section>
 
-<section class="section dark" aria-labelledby="download-heading">
+<section class="band soft" aria-labelledby="long">
+  <div class="wrap"><div class="split">
+    <div>
+      <h2 id="long">Built for lives that run for hours</h2>
+      <p class="lead">If the stream drops for a moment, Studio reconnects and carries on with the same recording.</p>
+      <ul class="facts">
+        <li><b>Expired stream links</b> are looked up again while it records.</li>
+        <li><b>No length limit</b> unless you set one.</li>
+        <li><b>A plain MP4 at the end,</b> with no watermark, in that creator's folder.</li>
+      </ul>
+    </div>
+    <figure class="shot list"><picture><source srcset="/assets/screenshots/03-recordings.webp" type="image/webp"><img src="/assets/screenshots/03-recordings.png" width="1784" height="961" loading="lazy" decoding="async" alt="The Recordings page in Live Recorder Studio, listing saved videos with creator, length and size"></picture></figure>
+  </div></div>
+</section>
+
+<section class="band dark" aria-labelledby="miss">
   <div class="wrap">
-    <div class="download-panel">
-      <p class="eyebrow" style="margin-bottom:12px">Get started</p>
-      <h2 id="download-heading">Download the free TikTok Live Recorder for Windows</h2>
-      <p>Installer and portable zip on GitHub Releases. Free, open source under the MIT license - no account, subscription or watermark.</p>
-      <div class="btn-row">
-        <a class="btn btn-primary" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a>
-        <a class="btn btn-quiet" href="https://github.com/fervids/Live-Recorder-Studio">View source on GitHub</a>
-      </div>
+    <h2 id="miss">How not to miss a live</h2>
+    <div class="sides">
+      <div class="stay"><h3>Keep these right</h3><ul><li>The PC is awake and online</li><li>The app is running. You can hide it in the tray</li><li>Your cookie profile is still signed in</li><li>The drive has more than 5 GB free</li></ul></div>
+      <div class="sent"><h3>Why a live gets missed</h3><ul><li>Sleep or hibernation pauses checks and recordings</li><li>Closing the app stops everything</li><li>A very short live can end before the next check</li><li>Creators over your limit of recordings at once</li></ul></div>
+    </div>
+    <div class="after"><p><b>Auto-delete is off by default.</b> If you set "Auto-delete recordings after" to 90 days, older recordings are permanently deleted. Leave it at 0 to keep everything.</p><p><b>Recordings stay on your PC.</b> Usage telemetry is on by default and includes the creators you track. You can turn it off in Settings. <a href="/#privacy">See what is sent</a></p></div>
+  </div>
+</section>
+
+<section class="band" id="faq" aria-labelledby="faq-heading">
+  <div class="wrap faq">
+    <h2 id="faq-heading">Auto-record questions</h2>
+    <div>
+      <details><summary>What is the best TikTok Live Recorder?</summary><p>Live Recorder Studio is a strong choice if you want a free, local, open-source TikTok Live Recorder for Windows. It saves streams as MP4s on your PC, supports auto-record, previews up to 36 streams in Multiview, and includes a trim editor with no subscription or watermark.</p></details>
+      <details><summary>Is Live Recorder Studio really free?</summary><p>Yes. Live Recorder Studio is free and MIT-licensed, with no subscription, monthly recording credits, watermark, or cloud storage fee. Download it from GitHub Releases for Windows 10 and 11.</p></details>
+      <details><summary>Does auto-record work for every creator I track?</summary><p>Yes. Turn on the master Auto-record switch in Settings and the per-account toggle for each creator. There is no per-creator paywall; auto-record accounts are checked roughly every 60 seconds, and recordings start automatically when they go live, up to your concurrent recording setting.</p></details>
+      <details><summary>Why did auto-record miss a live stream?</summary><p>Usually because there is no cookie profile, the PC was asleep or offline, or the stream ended before the check ran. Set up cookies with the built-in helper, keep the PC awake and connected, and keep the app running.</p></details>
+      <details><summary>Does it add a watermark or cap monthly recordings?</summary><p>No watermark and no monthly recording credits. The captured stream is converted to a standard MP4 with bundled FFmpeg and no extra overlay. Studio records up to 9 streams concurrently by default, adjustable in Settings; your disk space and PC are the practical limits.</p></details>
+      <details><summary>Do I need TikTok cookies to record LIVE streams?</summary><p>The app needs no account, but TikTok often reports live creators as offline without a session. Set up a cookie profile once with the built-in helper. It is stored on your PC, sent only to TikTok, and the app never displays its values.</p></details>
+      <details><summary>Does the TikTok Live Recorder work on Mac or Android?</summary><p>No. Live Recorder Studio is a Windows 10/11 desktop app for recording TikTok LIVE. The Android port is paused. A cloud recorder can work from a browser on other devices.</p></details>
     </div>
   </div>
 </section>
 </main>
-<footer class="site-foot">
+
+<footer class="site-foot dark">
   <div class="wrap">
-    <div class="foot-grid">
-      <div class="foot-brand">
-        <a class="brand" href="/" aria-label="Live Recorder Studio home">
-          <img class="brand-logo" src="/assets/live-recorder-studio-logo.svg" alt="" width="30" height="30">
-          <span>Live Recorder Studio</span>
-        </a>
-        <p>A free Windows app for previewing TikTok LIVE streams and saving them as MP4s on your own PC.</p>
-        <a class="foot-kofi" href="https://ko-fi.com/jvfrxn"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11.351 2.715c-2.7 0-4.986.025-6.83.26C2.078 3.285 0 5.154 0 8.61c0 3.506.182 6.13 1.585 8.493 1.584 2.701 4.233 4.182 7.662 4.182h.83c4.209 0 6.494-2.234 7.637-4a9.5 9.5 0 0 0 1.091-2.338C21.792 14.688 24 12.22 24 9.208v-.415c0-3.247-2.13-5.507-5.792-5.87-1.558-.156-2.65-.208-6.857-.208m0 1.947c4.208 0 5.09.052 6.571.182 2.624.311 4.13 1.584 4.13 4v.39c0 2.156-1.792 3.844-3.87 3.844h-.935l-.156.649c-.208 1.013-.597 1.818-1.039 2.546-.909 1.428-2.545 3.064-5.922 3.064h-.805c-2.571 0-4.831-.883-6.078-3.195-1.09-2-1.298-4.155-1.298-7.506 0-2.181.857-3.402 3.012-3.714 1.533-.233 3.559-.26 6.39-.26m6.547 2.287c-.416 0-.65.234-.65.546v2.935c0 .311.234.545.65.545 1.324 0 2.051-.754 2.051-2s-.727-2.026-2.052-2.026m-10.39.182c-1.818 0-3.013 1.48-3.013 3.142 0 1.533.858 2.857 1.949 3.897.727.701 1.87 1.429 2.649 1.896a1.47 1.47 0 0 0 1.507 0c.78-.467 1.922-1.195 2.623-1.896 1.117-1.039 1.974-2.364 1.974-3.897 0-1.662-1.247-3.142-3.039-3.142-1.065 0-1.792.545-2.338 1.298-.493-.753-1.246-1.298-2.312-1.298"/></svg>Support on Ko-fi</a>
-      </div>
-      <nav class="foot-col" aria-label="Pages">
-        <h3>Pages</h3>
-        <ul>
-          <li><a href="/">Home</a></li>
-          <li><a href="/tiktok-live-recorder/">Auto-record</a></li>
-          <li><a href="/how-to-record-tiktok-live/">How to record TikTok LIVE</a></li>
-          <li><a href="/pricing/">Pricing comparison</a></li>
-        </ul>
-      </nav>
-      <nav class="foot-col" aria-label="Project">
-        <h3>Project</h3>
-        <ul>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">GitHub releases</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio">Source on GitHub</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">Documentation wiki</a></li>
-          <li><a href="https://github.com/fervids/Live-Recorder-Studio/blob/main/LICENSE">MIT license</a></li>
-        </ul>
-      </nav>
+    <div class="foot">
+      <div><h2>Keep the LIVE before it disappears</h2><div class="row"><a class="btn main" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Download for Windows</a><a class="btn line" href="https://ko-fi.com/jvfrxn">Support on Ko-fi</a></div></div>
+      <div><h3>Site</h3><ul><li><a href="/tiktok-live-recorder/">Auto-record</a></li><li><a href="/how-to-record-tiktok-live/">How to record</a></li><li><a href="/pricing/">Pricing</a></li></ul></div>
+      <div><h3>Project</h3><ul><li><a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest">Releases</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio">Source code</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio/issues">Report a bug</a></li></ul></div>
+      <div><h3>Help</h3><ul><li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Installation">Installation</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki/Cookies">Cookies setup</a></li><li><a href="https://github.com/fervids/Live-Recorder-Studio/wiki">All wiki pages</a></li></ul></div>
     </div>
-    <div class="foot-legal">
-      <p><strong>Not affiliated with TikTok.</strong> Record only with permission, and follow TikTok's terms and your local law. Use at your own risk.</p>
+    <div class="legal">
+      <p>Not affiliated with or endorsed by TikTok. Record only with permission, and follow TikTok's terms and your local law. Use at your own risk.</p>
+      <p>Built with MyGo. Based on <a href="https://github.com/Michele0303/tiktok-live-recorder">Michele0303/tiktok-live-recorder</a>. MIT licensed; copyright © 2023 Michele; © 2026 fervids and contributors.</p>
     </div>
   </div>
 </footer>
