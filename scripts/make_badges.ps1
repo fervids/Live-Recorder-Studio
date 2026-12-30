@@ -62,11 +62,13 @@ $labelX = $padL + $icon + $iconGap   # 34
 $badges = @(
     @{ File = 'release.svg'; Icon = 'tag';     Text = 'RELEASE';    Value = "v$version"; Color = '#4AC26B' }
     @{ File = 'license.svg'; Icon = 'doc';     Text = 'LICENSE';    Value = 'MIT';       Color = '#6CB6FF' }
+    @{ File = 'nks-hub.svg'; Icon = 'bookmark'; Text = 'LISTED IN'; Value = 'NKS HUB CATALOG'; Color = '#E3B341'; Aria = 'Listed in the NKS Hub catalog' }
 )
 
 $icons = @{
-    tag    = '<path d="M2.2 2.2h4.4L12 7.6 6.6 13H2.2Z"/><circle cx="4.7" cy="4.7" r="0.95" fill="ACCENT" stroke="none"/>'
-    doc    = '<path d="M3.2 1.8h4.8l2.8 2.8v7.6H3.2Z"/><path d="M8 1.8v2.8h2.8M5.4 7.4h3.2M5.4 9.8h3.2"/>'
+    tag      = '<path d="M2.2 2.2h4.4L12 7.6 6.6 13H2.2Z"/><circle cx="4.7" cy="4.7" r="0.95" fill="ACCENT" stroke="none"/>'
+    doc      = '<path d="M3.2 1.8h4.8l2.8 2.8v7.6H3.2Z"/><path d="M8 1.8v2.8h2.8M5.4 7.4h3.2M5.4 9.8h3.2"/>'
+    bookmark = '<path d="M3.8 2.2h6.4v10.6L7 10.2l-3.2 2.6Z"/>'
 }
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -77,8 +79,9 @@ foreach ($b in $badges) {
     $valueX = $labelX + $labelW + $labelGap
     $w = $valueX + $valueW + $padR
     $ic = $icons[$b.Icon].Replace('ACCENT', $b.Color)
+    $aria = if ($b.Aria) { $b.Aria } else { "$($b.Text) $($b.Value)" }
     $svg = @"
-<svg xmlns="http://www.w3.org/2000/svg" width="$([math]::Ceiling($w))" height="32" viewBox="0 0 $([math]::Ceiling($w)) 32" role="img" aria-label="$($b.Text) $($b.Value)">
+<svg xmlns="http://www.w3.org/2000/svg" width="$([math]::Ceiling($w))" height="32" viewBox="0 0 $([math]::Ceiling($w)) 32" role="img" aria-label="$aria">
   <rect x="0.5" y="0.5" width="$([math]::Ceiling($w) - 1)" height="31" rx="15.5" fill="$surface" stroke="$border"/>
   <g transform="translate($padL 9)" fill="none" stroke="$($b.Color)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">$ic</g>
   <text x="$labelX" y="16" dominant-baseline="central" $font font-size="10" font-weight="600" letter-spacing="1.1" fill="$label">$($b.Text)</text>

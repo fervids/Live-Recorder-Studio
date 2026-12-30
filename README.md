@@ -17,6 +17,7 @@
 <p align="center">
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="150" height="32" alt="Latest release v9.3.0"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="132" height="32" alt="MIT license"></a>
+  <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><img src="assets/badges/nks-hub.svg" width="234" height="32" alt="Listed in the NKS Hub catalog"></a>
 </p>
 
 <p align="center">
