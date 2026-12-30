@@ -14,7 +14,7 @@ The MyGo updater only talks to GitHub Releases over HTTPS from its allow-listed 
 
 ## Release process (maintainer)
 
-Bump `Version` in `internal/state/state.go` (or stamp it at build time with `-ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z"`), update `README.md` and add `docs/releases/vX.Y.Z.md` with the highlights (see `docs/releases/TEMPLATE.md`). `scripts/release-notes.ps1` generates the polished GitHub release notes and `CHANGELOG.md` for MyGo's in-app notes. Commit and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. You can set the `FFMPEG_SHA256` repo variable to pin the FFmpeg bundle CI uses.
+Bump `Version` in `internal/state/state.go` (or stamp it at build time with `-ldflags "-X github.com/fervids/Live-Recorder-Studio/internal/state.Version=X.Y.Z"`), update `README.md` and add `docs/releases/vX.Y.Z.md` with the highlights (see `docs/releases/TEMPLATE.md`). `scripts/release-notes.ps1` generates the polished GitHub release notes and `CHANGELOG.md` for MyGo's in-app notes. Commit and push a `vX.Y.Z` tag. CI checks the checksum and attaches the zip, checksum, and Sigstore attestation to the release, and the release is signed with the project update key for the signed delta auto-updater. CI bundles one pinned FFmpeg build and fails if its SHA-256 does not match; see "Updating the bundled FFmpeg" in `CONTRIBUTING.md` to change it.
 
 ## Test builds
 

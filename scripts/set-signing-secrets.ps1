@@ -5,8 +5,7 @@ Publishes the code-signing secrets used by .github/workflows/build.yml.
 .DESCRIPTION
 Prompts for a local Authenticode PFX and its password, base64-encodes the PFX,
 and sets SIGNING_CERTIFICATE_BASE64 / SIGNING_CERT_PASSWORD on the GitHub repo
-with the GitHub CLI. Nothing is echoed to the console. Optionally pins the CI
-FFmpeg download with a SHA-256 variable.
+with the GitHub CLI. Nothing is echoed to the console.
 
 REQUIREMENTS
   1. An OV/EV Authenticode code-signing certificate exported as .pfx
@@ -49,16 +48,6 @@ try {
     Write-Host '[i] Setting SIGNING_CERT_PASSWORD...'
     $password | gh secret set SIGNING_CERT_PASSWORD --repo $repo 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Failed to set SIGNING_CERT_PASSWORD' }
-
-    $pin = Read-Host 'Pin the CI FFmpeg download with a SHA-256 hash? (y/N)'
-    if ($pin -match '^[Yy]') {
-        $sha = (Read-Host 'Expected SHA-256 of ffmpeg-release-essentials.zip').Trim()
-        if ($sha -notmatch '^[0-9a-fA-F]{64}$') {
-            throw 'SHA-256 must be exactly 64 hex characters'
-        }
-        $sha | gh variable set FFMPEG_SHA256 --repo $repo 2>$null
-        if ($LASTEXITCODE -ne 0) { throw 'Failed to set FFMPEG_SHA256' }
-    }
 }
 finally {
     $password = $null
