@@ -6754,7 +6754,7 @@ async function bootstrap() {
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
     state.telemetry = data.telemetry || null;
-    $("#version").textContent = data.version || "9.2.1";
+    $("#version").textContent = data.version || "9.3.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.discord = data.discord || {};

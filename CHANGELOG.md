@@ -1,5 +1,14 @@
 # Changelog
 
+## 9.3.0
+
+- **Reconnects no longer leave stutter or duplicate seconds in a recording.** When TikTok rotates the stream connection, the app joins the pieces at a keyframe, cuts the overlap the server sends again, and keeps repeated setup tags from confusing the player. If FFmpeg reports damaged timestamps, the MP4 comes out more than 5 seconds short, or the stream changes codec, the raw FLV stays beside the MP4 for repair.
+- **Paused lives keep recording, and H.265 converts on older FFmpeg builds.** A room that pauses now counts as live instead of ending the recording. H.265 streams are converted through enhanced FLV with the `hvc1` tag Apple players use, and video that changes resolution mid-stream gets matching sample entries and parameter sets.
+- **Stopping an FLV recording no longer corrupts its final frame.** A stop can land in the middle of an FLV tag; conversion now drops those unfinished bytes. The saved MP4 decodes to the end.
+- **HLS and reconnect handling hold up better.** HLS requests send the browser headers and a 15-second read timeout. The app picks HLS or FLV for each stream URL, not only the first one, and the duration limit counts across retries. A server that keeps closing the stream quickly triggers 4, 8, and 10-second waits, and stalls show up in the log.
+- **Adding a creator is easier when lookup fails.** Enter a numeric room ID or a TikTok link with `room_id` in the add box. Empty or non-JSON TikTok replies are retried, TikRec signing gets two bounded retries, and a one-time tip points to Settings -> Proxy URL when TikTok blocks your IP.
+- **Reveal in folder now opens a visible Explorer window.** The recording is selected, including paths with spaces, commas, or non-Latin characters.
+
 ## 9.2.1
 
 - **Reveal in folder works again on Windows.** The Recordings menu's Reveal in folder action now opens File Explorer with the recording selected, including paths that contain spaces.
