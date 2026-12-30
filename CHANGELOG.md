@@ -1,5 +1,17 @@
 # Changelog
 
+## 9.4.3
+
+- **Creators show up when they go live, even without auto-record.** The app could keep checking a creator's previous LIVE and show them as offline until you checked by hand. They now appear on their own, usually within 30 minutes. Creators with auto-record on were not affected.
+- **You get an alert when your TikTok login expires.** An expired login makes live creators look offline. The app now checks your cookies shortly after it starts, every 6 hours and when you change them, then alerts you once if TikTok has signed you out. It uses the "Notify when a recording fails" setting.
+- **Checking cookies gives the right answer.** The check could say "Cookies are working" for a login that had already expired.
+- **Fewer requests to TikTok.** Checking a creator who is still offline usually takes one request instead of two, which lowers the chance of being rate-limited.
+- **Fixes.** When TikTok refuses a lookup, the creator shows as unknown instead of offline. A failed check no longer clears a creator's name and picture. Private or country-blocked LIVEs are no longer reported as expired cookies, and auto-record no longer waits on cookie status.
+
+This release also includes a code cleanup, plus updates to the README, website and build tools that don't change how the app works.
+
+Your settings, accounts and recordings are not changed.
+
 ## 9.4.2
 
 - **The app has a new look.** Navy and cyan in the dark and light themes, with a title on every page and a simpler sidebar. Red now only means live or recording.
