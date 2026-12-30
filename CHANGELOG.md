@@ -1,8 +1,14 @@
 # Changelog
 
-## 9.5.0
+## 9.4.2
 
-- **Redesign the app.** A cleaner navy look with page titles, a preview that fits the window, compact live cards and an RGB activity meter. The light theme and small windows are easier to read too.
+- **The app has a new look.** Navy and cyan in the dark and light themes, with a title on every page and a simpler sidebar. Red now only means live or recording.
+- **Studio fits your window.** The preview sizes itself so the recording buttons and live accounts stay in view. Live accounts are compact cards you click to switch the preview.
+- **The activity meter is an RGB equaliser.** It speeds up while recording and goes grey when nobody is live. If Windows is set to reduce motion, it stays still.
+- **Accounts, Recordings and Stats are easier to read.** Priority shows only when you set one, thumbnails are bigger, and the comparison chart has a legend.
+- **Fixes.** Light theme: Stop buttons and live badges are red again, and viewer counts over the video are readable. Settings no longer runs off the side of narrow windows. The "Cookies are required" message goes away once cookies are set up.
+
+Your settings, accounts and recordings are not changed.
 
 ## 9.4.1
 
