@@ -39,6 +39,10 @@ I built it to save streams without a paid service or handing my recordings to so
 > [!NOTE]
 > Usage telemetry is on by default and includes the creators you track. [Privacy](#privacy) says what is sent and how to turn it off.
 
+<p align="center">
+  <a href="https://telemetry.ianlab.net.eu.org/api/stats"><img src="https://telemetry.ianlab.net.eu.org/api/stats.svg" width="840" alt="Recordings started, average length and data saved in the last 7 days, from installs with telemetry on"></a>
+</p>
+
 ## Features
 
 - **Auto-record.** Pick the creators to record; their live status is checked about every 60 seconds.

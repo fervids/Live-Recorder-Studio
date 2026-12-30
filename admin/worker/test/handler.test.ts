@@ -129,10 +129,10 @@ describe("telemetry ingestion", () => {
     expect(svgRes.status).toBe(200);
     expect(svgRes.headers.get("Content-Type")).toContain("image/svg+xml");
     const svg = await svgRes.text();
-    expect(svg).toContain("RECORDINGS STARTED");
+    expect(svg).toContain("recordings started");
     expect(svg).toContain("10m 00s");
     expect(svg).toContain("2.0 GB");
-    expect(svg).toContain("2 COUNTRIES");
+    expect(svg).toContain("2 countries");
     expect(svg).not.toContain(INSTALL_A);
   });
 
