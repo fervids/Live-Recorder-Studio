@@ -3,6 +3,7 @@ package liveinfo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,6 +29,9 @@ type Info struct {
 	Streams   []tiktok.Stream
 	Error     string
 	RawStatus string
+	// Unchanged means the cached room is still the latest one and has ended;
+	// the profile fields are not filled in.
+	Unchanged bool
 }
 
 func pickStr(vals ...any) string {
@@ -195,7 +199,7 @@ func ParseRoomPayload(data map[string]any, roomID string) Info {
 type API interface {
 	GetRoomAndUserFromURL(ctx context.Context, url string) (string, string, error)
 	GetUserFromRoomID(ctx context.Context, roomID string) (string, error)
-	GetRoomIDFromUser(ctx context.Context, user string) (string, error)
+	LookupRoom(ctx context.Context, user string) (roomID string, ended bool, err error)
 	ResolveStream(ctx context.Context, roomID, user string) (bool, map[string]any, []tiktok.Stream, error)
 	Close()
 }
@@ -204,6 +208,9 @@ type API interface {
 // (pooling/warming lives in the state layer's fetcher implementation).
 type Fetcher struct {
 	NewAPI func() API
+	// LookupFirst suits accounts last seen offline: one username lookup is
+	// enough when the cached room is still the latest one and has ended.
+	LookupFirst bool
 }
 
 // Fetch mirrors fetch() (never panics; errors fold into Info).
@@ -241,8 +248,22 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			resolvedUser = username
 		}
 	}
+	lookedUp := f.LookupFirst && roomID != "" && username != ""
+	if lookedUp {
+		room, ended, err := api.LookupRoom(ctx, username)
+		var limited *tiktok.RateLimitedError
+		if errors.As(err, &limited) {
+			return Info{Username: username, IsUnknown: true, Error: err.Error()}
+		}
+		if ended && room == roomID {
+			return Info{Username: username, RoomID: roomID, Unchanged: true}
+		}
+		if err == nil && room != "" {
+			resolvedRoom = room
+		}
+	}
 	if resolvedRoom == "" && resolvedUser != "" {
-		room, err := api.GetRoomIDFromUser(ctx, resolvedUser)
+		room, _, err := api.LookupRoom(ctx, resolvedUser)
 		if err != nil || room == "" {
 			msg := ""
 			if err != nil {
@@ -275,8 +296,8 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 	}
 
 	// Stale caller-supplied room re-resolution branch.
-	if !alive && roomID != "" && resolvedUser != "" {
-		if freshRoom, ferr := api.GetRoomIDFromUser(ctx, resolvedUser); ferr == nil && freshRoom != "" && freshRoom != resolvedRoom {
+	if !alive && !lookedUp && roomID != "" && resolvedUser != "" {
+		if freshRoom, _, ferr := api.LookupRoom(ctx, resolvedUser); ferr == nil && freshRoom != "" && freshRoom != resolvedRoom {
 			resolvedRoom = freshRoom
 			alive2, payload2, streams2, err2 := api.ResolveStream(ctx, resolvedRoom, resolvedUser)
 			if err2 != nil {

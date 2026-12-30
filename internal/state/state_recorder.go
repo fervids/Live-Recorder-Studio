@@ -197,8 +197,8 @@ func (p *pooledAPI) GetRoomAndUserFromURL(ctx context.Context, url string) (stri
 func (p *pooledAPI) GetUserFromRoomID(ctx context.Context, roomID string) (string, error) {
 	return p.api.GetUserFromRoomID(ctx, roomID)
 }
-func (p *pooledAPI) GetRoomIDFromUser(ctx context.Context, user string) (string, error) {
-	return p.api.GetRoomIDFromUser(ctx, user)
+func (p *pooledAPI) LookupRoom(ctx context.Context, user string) (string, bool, error) {
+	return p.api.LookupRoom(ctx, user)
 }
 func (p *pooledAPI) ResolveStream(ctx context.Context, roomID, user string) (bool, map[string]any, []tiktok.Stream, error) {
 	return p.api.ResolveStream(ctx, roomID, user)
@@ -685,6 +685,9 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	roomID := accRef.RoomID
 	roomResolvedAt := accRef.RoomResolvedAt
 	manualRoom := roomID != "" && roomResolvedAt == 0
+	// Without a fresh cached avatar the full room payload is still needed.
+	lookupFirst := !accRef.Live && !manualRoom && accRef.avatarCached != "" &&
+		float64(time.Now().Unix())-accRef.AvatarCacheAt <= avatarCacheMaxAgeS
 	s.mu.Unlock()
 
 	cookies, deviceID := s.cookieProfile(accProfile)
@@ -721,6 +724,7 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		}
 	} else {
 		fetcher := s.fetcherFor(cookies, deviceID)
+		fetcher.LookupFirst = lookupFirst
 		info = fetcher.Fetch(context.Background(), accUsername, "", roomID)
 	}
 
@@ -791,10 +795,12 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	accNow.Live = effectiveLive
 	accNow.Viewers = info.Viewers
 	accNow.Likes = info.Likes
-	accNow.Title = info.Title
-	accNow.Nickname = info.Nickname
-	accNow.Avatar = info.AvatarURL
-	accNow.Cover = info.CoverURL
+	if !unknown && !info.Unchanged {
+		accNow.Title = info.Title
+		accNow.Nickname = info.Nickname
+		accNow.Avatar = info.AvatarURL
+		accNow.Cover = info.CoverURL
+	}
 	if info.RoomID != "" {
 		accNow.RoomID = info.RoomID
 	}

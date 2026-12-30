@@ -22,6 +22,7 @@ type fakeAPI struct {
 	calls        []string
 	freshRoom    string
 	freshErr     error
+	freshEnded   bool
 	resolveCount int
 }
 
@@ -31,12 +32,12 @@ func (f *fakeAPI) GetRoomAndUserFromURL(context.Context, string) (string, string
 func (f *fakeAPI) GetUserFromRoomID(context.Context, string) (string, error) {
 	return "itx.saneeeee_", nil
 }
-func (f *fakeAPI) GetRoomIDFromUser(_ context.Context, user string) (string, error) {
+func (f *fakeAPI) LookupRoom(_ context.Context, user string) (string, bool, error) {
 	f.calls = append(f.calls, "get_room_id_from_user:"+user)
 	if f.freshErr != nil {
-		return "", f.freshErr
+		return "", false, f.freshErr
 	}
-	return f.freshRoom, nil
+	return f.freshRoom, f.freshEnded, nil
 }
 func (f *fakeAPI) ResolveStream(_ context.Context, roomID, _ string) (bool, map[string]any, []tiktok.Stream, error) {
 	f.calls = append(f.calls, "resolve_stream:"+roomID)
@@ -92,6 +93,35 @@ func TestStaleRoomReresolveFailureKeepsOffline(t *testing.T) {
 	}
 	if info.IsUnknown {
 		t.Error("failed re-resolution marked unknown, want known offline (IsUnknown=false)")
+	}
+}
+
+func TestLookupFirst(t *testing.T) {
+	cases := []struct {
+		name                     string
+		api                      fakeAPI
+		live, unknown, unchanged bool
+		resolves                 int
+	}{
+		{"same room, ended: one request", fakeAPI{freshRoom: oldRoom, freshEnded: true}, false, false, true, 0},
+		{"new room, live", fakeAPI{freshRoom: newRoom}, true, false, false, 1},
+		{"new room, already ended", fakeAPI{freshRoom: "5", freshEnded: true}, false, false, false, 1},
+		{"same room, not known to have ended", fakeAPI{freshRoom: oldRoom}, false, false, false, 1},
+		{"lookup failed: cached room", fakeAPI{freshErr: errors.New("Error extracting RoomID")}, false, false, false, 1},
+		{"refused: unknown, not offline", fakeAPI{freshErr: &tiktok.RateLimitedError{Msg: "HTTP 403"}}, false, true, false, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := fetcher(&c.api)
+			f.LookupFirst = true
+			info := f.Fetch(context.Background(), "itx.saneeeee_", "", oldRoom)
+			if info.IsLive != c.live || info.IsUnknown != c.unknown || info.Unchanged != c.unchanged {
+				t.Errorf("info = %+v", info)
+			}
+			if lookups := len(c.api.calls) - c.api.resolveCount; lookups != 1 || c.api.resolveCount != c.resolves {
+				t.Errorf("calls = %v, want 1 lookup and %d room checks", c.api.calls, c.resolves)
+			}
+		})
 	}
 }
 
