@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
+	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 )
 
 // isFaststart mirrors AppState._is_faststart (state.py:3588): true when the
@@ -64,6 +65,11 @@ func checkMP4File(path string) error {
 	}
 	if !strings.EqualFold(filepath.Ext(path), ".mp4") {
 		return trimErr("Recording must be an .mp4 file")
+	}
+	// ffmpeg reads only the first connection of a raw capture and still reports
+	// success, so replacing the file with its output would lose footage.
+	if recordings.IsRawCapture(path) {
+		return trimErr("This recording was interrupted. Restart the app to finish it")
 	}
 	return nil
 }

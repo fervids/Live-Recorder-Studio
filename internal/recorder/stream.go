@@ -15,6 +15,28 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
+// diskLimitReached stops the job when free space falls below MinFreeGB. It
+// checks at most every 30 seconds, tracked in lastCheck.
+func (j *Job) diskLimitReached(output string, lastCheck *time.Time) bool {
+	if j.MinFreeGB <= 0 {
+		return false
+	}
+	now := time.Now()
+	if now.Sub(*lastCheck) < 30*time.Second {
+		return false
+	}
+	*lastCheck = now
+	free, _ := paths.DiskUsage(filepath.Dir(output))
+	freeGB := float64(free) / float64(1024*1024*1024)
+	if freeGB >= j.MinFreeGB {
+		return false
+	}
+	j.emit("log", fmt.Sprintf("Low disk space (%.1f GB) — stopping.", freeGB))
+	j.setStats(func(s *Stats) { s.Message = "Stopped: low disk space" })
+	j.closeStop()
+	return true
+}
+
 // recordStream mirrors RecordingJob._record_stream. Chunks are written to
 // output verbatim: repeated FLV headers from reconnects are preserved for the
 // conversion layer to stitch.
@@ -76,29 +98,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		var streamErr error
 
 		// --- per-candidate helpers (closures over the vars above) ---
-		diskLimitReached := func() bool {
-			if j.MinFreeGB <= 0 {
-				return false
-			}
-			now := time.Now()
-			if now.Sub(lastDiskCheck) < 30*time.Second {
-				return false
-			}
-			lastDiskCheck = now
-			dir := filepath.Dir(output)
-			if dir == "" {
-				dir = "."
-			}
-			free, _ := paths.DiskUsage(dir)
-			freeGB := float64(free) / float64(1024*1024*1024)
-			if freeGB >= j.MinFreeGB {
-				return false
-			}
-			j.emit("log", fmt.Sprintf("Low disk space (%.1f GB) — stopping.", freeGB))
-			j.setStats(func(s *Stats) { s.Message = "Stopped: low disk space" })
-			j.closeStop()
-			return true
-		}
+		diskLimitReached := func() bool { return j.diskLimitReached(output, &lastDiskCheck) }
 
 		roomStillLive := func(appendFresh bool) (alive bool, known bool) {
 			return session.checkLive(appendFresh)
@@ -341,6 +341,10 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 					}
 					connectedAt = time.Now()
 					lastChunkAt = time.Time{}
+					// After a stall, the old silence must not cancel this
+					// new connection before it can deliver anything.
+					stall := time.Duration(j.StallTimeout * float64(time.Second))
+					graceEnds := connectedAt.Add(min(reconnectGrace, stall))
 					connections++
 					dctx, cancel := context.WithCancel(j.stopContext())
 					doneWatch := make(chan struct{})
@@ -353,7 +357,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 							case <-doneWatch:
 								return
 							case <-ticker.C:
-								if time.Since(lastChunk) >= time.Duration(j.StallTimeout*float64(time.Second)) {
+								if time.Since(lastChunk) >= stall && time.Now().After(graceEnds) {
 									stallFired.Store(true)
 									cancel()
 									return

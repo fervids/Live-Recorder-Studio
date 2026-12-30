@@ -273,6 +273,7 @@ func (j *Job) runHLSAttempt(ctx context.Context, rawURL, attemptOut string, base
 
 	ticker := time.NewTicker(500 * time.Millisecond)
 	defer ticker.Stop()
+	var lastDiskCheck time.Time
 	var runErr error
 	gracefulStop := false
 loop:
@@ -308,6 +309,9 @@ loop:
 			}
 			break loop
 		case <-ticker.C:
+			if j.diskLimitReached(attemptOut, &lastDiskCheck) {
+				continue // the closed stopCh ends this capture gracefully
+			}
 			j.setStats(func(s *Stats) {
 				s.Elapsed = time.Since(sessionStart).Seconds()
 				s.BytesWritten = baseBytes + fileSizeOf(attemptOut)

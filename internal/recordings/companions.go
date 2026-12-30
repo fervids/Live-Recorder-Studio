@@ -1,6 +1,7 @@
 package recordings
 
 import (
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -43,6 +44,19 @@ func EnsureCompanionDir(recording string) error {
 	}
 	hideDir(dir)
 	return nil
+}
+
+// IsRawCapture reports whether path holds the raw FLV of a recording that was
+// never converted, whatever its extension says.
+func IsRawCapture(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	head := make([]byte, 3)
+	_, err = io.ReadFull(f, head)
+	return err == nil && string(head) == "FLV"
 }
 
 // Tidy cleans up after older versions: it moves the app's files from beside

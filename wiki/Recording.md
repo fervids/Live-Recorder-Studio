@@ -36,6 +36,7 @@ New recordings are named `creator - 2026-12-30 14-05-09.mp4`. Change the pattern
 - Recording writes the stream to disk and normalizes timestamps before FFmpeg converts to MP4.
 - If no encoder is available, only conversion breaks; preview keeps working.
 - Failed conversions keep raw footage as a plain `.flv` instead of an `_flv.mp4`.
+- If the app closes or crashes before a recording is converted, it finishes the conversion the next time it starts. Optimize and Repair refuse these unfinished files.
 - FFmpeg lookup order: `ffmpeg_path` in settings (a name on PATH such as `ffmpeg` / `ffmpeg.exe`, or a binary inside the app folder), then `ffmpeg` on `PATH`, then a bundled or standard install (including `imageio-ffmpeg` if present). An explicit setting always wins.
 
 ## Files in the output folder
