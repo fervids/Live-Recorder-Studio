@@ -2,9 +2,11 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -135,5 +137,56 @@ func TestEmptyPayloadRefused(t *testing.T) {
 	}
 	if err := st.Save(DefaultPayload()); !errors.Is(err, ErrEmptyRefusal) {
 		t.Errorf("Save(empty) err = %v, want ErrEmptyRefusal", err)
+	}
+}
+
+// A damaged page must fail the load: a partial list would be saved back over
+// the accounts that could not be read.
+func TestDamagedDatabaseFailsLoad(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.sqlite3")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := DefaultPayload()
+	for i := 0; i < 400; i++ {
+		p.Accounts = append(p.Accounts, map[string]any{
+			"username": fmt.Sprintf("user%03d", i), "notes": strings.Repeat("n", 200)})
+		p.Settings[fmt.Sprintf("key%03d", i)] = strings.Repeat("s", 200)
+		p.Stats[fmt.Sprintf("user%03d", i)] = map[string]any{"note": strings.Repeat("t", 200)}
+		p.SessionsLog = append(p.SessionsLog, map[string]any{"note": strings.Repeat("l", 200)})
+	}
+	if err := s.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	clean, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const page = 4096
+	partial := 0
+	for off := page; off+page <= len(clean); off += page {
+		data := append([]byte(nil), clean...)
+		for i := off; i < off+page; i++ {
+			data[i] = 0xFF
+		}
+		damaged := filepath.Join(t.TempDir(), "state.sqlite3")
+		if err := os.WriteFile(damaged, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ds, err := Open(damaged)
+		if err != nil {
+			continue
+		}
+		got, err := ds.Load()
+		ds.Close()
+		if err == nil && (len(got.Accounts) != 400 || len(got.Settings) != 400 ||
+			len(got.Stats) != 400 || len(got.SessionsLog) != 400) {
+			partial++
+		}
+	}
+	if partial > 0 {
+		t.Errorf("%d damaged copies loaded with data missing and no error", partial)
 	}
 }

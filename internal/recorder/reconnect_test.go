@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -61,5 +62,31 @@ func TestHLSStopsOnLowDiskSpace(t *testing.T) {
 	_ = job.recordHLS(context.Background(), &downloadFake{}, "creator", "123", []string{srv.URL + "/live.m3u8"}, out)
 	if st := job.Stats(); st.Status != "stopped" || st.Message != "Stopped: low disk space" {
 		t.Errorf("status = %q %q, want stopped for low disk space", st.Status, st.Message)
+	}
+}
+
+// Footage that cannot be added to the recording stays on disk.
+func TestHLSAttemptSurvivesFailedAppend(t *testing.T) {
+	dir := t.TempDir()
+	attempt := filepath.Join(dir, "a.hls-part.flv")
+	footage := append([]byte("FLV"), bytes.Repeat([]byte{1}, 4096)...)
+	if err := os.WriteFile(attempt, footage, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	output := filepath.Join(dir, "a_flv.mp4")
+	if err := os.WriteFile(output, []byte("FLV-earlier"), 0o444); err != nil { // read-only: append fails
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(output, 0o644) })
+	job := NewJob(&Job{Username: "creator"})
+	if _, err := job.saveHLSAttempt(output, attempt); err == nil {
+		t.Fatal("append to a read-only file succeeded")
+	}
+	kept, _ := filepath.Glob(filepath.Join(dir, "*part*.flv"))
+	if len(kept) != 1 {
+		t.Fatalf("kept files = %v, want the unsaved footage", kept)
+	}
+	if got, _ := os.ReadFile(kept[0]); !bytes.Equal(got, footage) {
+		t.Error("kept footage differs")
 	}
 }

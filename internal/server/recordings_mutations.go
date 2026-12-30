@@ -236,6 +236,11 @@ func (s *Server) recordingRepairHandler(w http.ResponseWriter, r *http.Request, 
 		if s.isActiveRecording(rec) {
 			return map[string]any{"ok": false, "status": "error", "error": "Recording is currently in progress"}
 		}
+		release, claimed := claimOptimize(rec, true)
+		if !claimed {
+			return map[string]any{"ok": false, "status": "error", "error": "Recording is being optimized"}
+		}
+		defer release()
 		if _, err := videoedit.Repair(context.Background(), ffmpegPath, rec); err != nil {
 			return map[string]any{
 				"ok": false, "status": "error",
@@ -527,7 +532,8 @@ func (s *Server) trimHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx
 	s.State.Log("info", fmt.Sprintf("Trimming %s [%.2fs → %.2fs] to %s (%s mode).",
 		filepath.Base(source), startSec, endSec, outputName, mode))
 
-	snap, token, _ := s.submitHeavy(trimHeavyKey(source, startSec, endSec, mode, outputPath, outputName), func() map[string]any {
+	key := trimHeavyKey(source, startSec, endSec, mode, outputPath, outputName)
+	snap, token, _ := s.submitHeavy(key, func() map[string]any {
 		if s.isActiveRecording(source) {
 			return map[string]any{"status": "error", "error": "Recording is currently in progress"}
 		}
@@ -555,17 +561,20 @@ func (s *Server) trimHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx
 		if err != nil {
 			return map[string]any{"status": "error", "error": err.Error()}
 		}
-		result := map[string]any{
-			"status": "running",
-			"job":    job.Public(),
-			"path":   outputPath,
-			"name":   outputName,
+		snapshot := func() map[string]any {
+			pub := job.Public()
+			return map[string]any{
+				"status": pub["status"], "error": pub["error"],
+				"job": pub, "path": outputPath, "name": outputName,
+			}
 		}
+		// The UI needs the job id now to show progress, not when it is over.
+		s.publishHeavy(key, snapshot())
 		select {
 		case <-doneCh:
 		case <-time.After(7200 * time.Second):
 		}
-		return result
+		return snapshot()
 	})
 
 	// Short poll for the job id to be published (mirror Python).

@@ -157,6 +157,19 @@ func randomHex(nBytes int) string {
 	return hex.EncodeToString(b)
 }
 
+// rewriteCookieFile saves a profile file with its old modification time:
+// profiles are ordered by it, and accounts refer to them by position.
+func rewriteCookieFile(path string, v any) error {
+	st, statErr := os.Stat(path)
+	if err := atomicWriteJSON(path, v); err != nil {
+		return err
+	}
+	if statErr != nil {
+		return nil
+	}
+	return os.Chtimes(path, st.ModTime(), st.ModTime())
+}
+
 func (s *State) cookieProfilePath(name string) string {
 	slugSrc := strings.TrimSpace(name)
 	if slugSrc == "" {
@@ -261,7 +274,7 @@ func (s *State) UpdateCookieProfile(index int, data map[string]any) ([]map[strin
 		if !s.profileStillAt(idx, path, &listPos) {
 			return nil, "", false
 		}
-		if err := atomicWriteJSON(path, lst); err != nil {
+		if err := rewriteCookieFile(path, lst); err != nil {
 			return nil, "", false
 		}
 		return s.CookieProfilesPublic(), "", true
@@ -289,7 +302,7 @@ func (s *State) UpdateCookieProfile(index int, data map[string]any) ([]map[strin
 	if !s.profileStillAt(idx, path, nil) {
 		return nil, "", false
 	}
-	if err := atomicWriteJSON(path, rawMap); err != nil {
+	if err := rewriteCookieFile(path, rawMap); err != nil {
 		return nil, "", false
 	}
 	return s.CookieProfilesPublic(), "", true
@@ -344,7 +357,7 @@ func (s *State) DeleteCookieProfile(index int) ([]map[string]any, bool) {
 	if rawIsList {
 		remaining := append(append([]any{}, lst[:listPos]...), lst[listPos+1:]...)
 		if len(remaining) > 0 {
-			_ = atomicWriteJSON(path, remaining)
+			_ = rewriteCookieFile(path, remaining)
 		} else {
 			_ = atomicWriteJSON(path, map[string]any{"name": "cookie-1", "cookies": map[string]any{}})
 		}

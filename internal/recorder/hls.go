@@ -133,7 +133,7 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 		var appended int64
 		var flushErr error
 		if fileSizeOf(attemptOut) >= minStreamBytes {
-			appended, flushErr = appendHLSAttemptFLV(output, attemptOut)
+			appended, flushErr = j.saveHLSAttempt(output, attemptOut)
 		}
 		_ = os.Remove(attemptOut)
 		if flushErr != nil {
@@ -332,6 +332,22 @@ loop:
 		return fmt.Errorf("HLS capture failed: %v", runErr), stderr.String(), gracefulStop
 	}
 	return nil, stderr.String(), gracefulStop
+}
+
+// saveHLSAttempt adds one attempt to output. If that fails (disk full), output
+// is cut back to its earlier footage and the attempt is kept beside it.
+func (j *Job) saveHLSAttempt(output, attempt string) (int64, error) {
+	before := fileSizeOf(output)
+	n, err := appendHLSAttemptFLV(output, attempt)
+	if err == nil {
+		return n, nil
+	}
+	_ = os.Truncate(output, before)
+	kept := ffconv.Renamed(output, fmt.Sprintf("_part%d.flv", time.Now().UnixMilli()))
+	if rerr := os.Rename(attempt, kept); rerr == nil {
+		j.emit("log", "Kept the unsaved footage as "+filepathBase(kept))
+	}
+	return 0, err
 }
 
 // appendHLSAttemptFLV appends one completed ffmpeg FLV attempt to output
