@@ -19,6 +19,7 @@ Copy-Item "$PSScriptRoot\_redirects" "$public\_redirects" -Force
 Copy-Item "$PSScriptRoot\_headers" "$public\_headers" -Force
 Copy-Item "$PSScriptRoot\sitemap.xml" "$public\sitemap.xml" -Force
 Copy-Item "$root\assets\site.css" "$public\assets\site.css" -Force
+Copy-Item "$root\assets\listings" "$public\assets\listings" -Recurse -Force
 Copy-Item "$PSScriptRoot\pages\*" "$public\" -Recurse -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.svg" "$public\assets\live-recorder-studio-logo.svg" -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.png" "$public\assets\live-recorder-studio-logo.png" -Force

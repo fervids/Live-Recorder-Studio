@@ -6,6 +6,7 @@
   Badges: a dark tile with an icon and label, and a tinted value.
   Buttons: Download is filled in the app's cyan; Ko-fi is outlined, so there
   is one obvious thing to click.
+  Listings: the directory's own logo (assets/listings/) and its name.
 
   Text is pinned to its measured width with textLength, so a badge looks the
   same whichever font the viewer has. The release version is read from
@@ -45,9 +46,6 @@ $badges = @(
     @{ File = 'release.svg'; Label = 'Release'; Value = "v$version"; Color = '#62D8EF'; Icon = '<path d="M2 2h4.6L12 7.4 7.4 12 2 6.6Z"/><path d="M4.6 4.6h.01"/>' }
     @{ File = 'platform.svg'; Label = 'Windows'; Value = '10 / 11'; Color = '#6CB6FF'; Icon = '<path d="M1.8 2.4h10.4v7.2H1.8ZM4.6 12.2h4.8M7 9.6v2.6"/>' }
     @{ File = 'license.svg'; Label = 'License'; Value = 'MIT'; Color = '#7EE2A8'; Icon = '<path d="M3 1.6h5l3 3v7.8H3ZM5.4 7h3.2M5.4 9.6h3.2"/>' }
-    @{ File = 'nks-hub.svg'; Label = 'Listed in'; Value = 'NKS Hub'; Color = '#F2C14E'; Icon = '<path d="M3.6 1.8h6.8v10.4L7 9.6l-3.4 2.6Z"/>' }
-    @{ File = 'mygo.svg'; Label = 'Listed in'; Value = 'MyGo Showcase'; Color = '#C4A7FF'; Icon = '<path d="M1.8 2.6h10.4v8.8H1.8ZM1.8 5.4h10.4M3.8 4h.01"/>' }
-    @{ File = 'awesome-local-first.svg'; Label = 'Listed in'; Value = 'Awesome Local-First'; Color = '#FF9EC7'; Icon = '<path d="M7 1.8l1.6 3.4 3.7.5-2.7 2.6.7 3.7L7 10.2 3.7 12l.7-3.7L1.7 5.7l3.7-.5Z"/>' }
 )
 foreach ($b in $badges) {
     $lw = Measure-Text $b.Label 12
@@ -62,6 +60,25 @@ foreach ($b in $badges) {
   <text x="32" y="18.2" $font font-size="12" font-weight="500" fill="#B4BDC8" textLength="$lw">$($b.Label)</text>
   <text x="$($split + 10)" y="18.2" $font font-size="12" font-weight="700" fill="$($b.Color)" textLength="$vw">$($b.Value)</text>
 "@
+}
+
+# --- Listings: directory logo + name, one file per GitHub theme --------------------
+# Logos are embedded because an SVG shown as an image cannot load other files.
+$listings = @(
+    @{ File = 'nks-hub'; Text = 'NKS Hub'; Logo = 'nks-hub.png'; Mime = 'image/png'; LogoW = 20 }
+    @{ File = 'mygo'; Text = 'MyGo Showcase'; Logo = 'mygo.svg'; Mime = 'image/svg+xml'; LogoW = 20 }
+    @{ File = 'awesome-local-first'; Text = 'Awesome Local-First'; Logo = 'awesome.svg'; Mime = 'image/svg+xml'; LogoW = 28 }
+)
+foreach ($l in $listings) {
+    $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root "assets/listings/$($l.Logo)")))
+    $tw = Measure-Text $l.Text 14
+    $x = 6 + $l.LogoW + 8
+    foreach ($theme in @{ Name = 'dark'; Ink = '#E6EDF3' }, @{ Name = 'light'; Ink = '#1F2328' }) {
+        Write-Svg "$($l.File)-$($theme.Name).svg" ([math]::Ceiling($x + $tw + 6)) 28 $l.Text @"
+  <image x="6" y="4" width="$($l.LogoW)" height="20" href="data:$($l.Mime);base64,$data"/>
+  <text x="$x" y="18.9" $font font-size="14" font-weight="600" fill="$($theme.Ink)" textLength="$tw">$($l.Text)</text>
+"@
+    }
 }
 
 # --- Buttons (icons on a 20px grid) -----------------------------------------------

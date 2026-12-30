@@ -18,9 +18,13 @@
   <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="141" height="28" alt="Latest release v9.4.5"></a>
   <a href="#download"><img src="assets/badges/platform.svg" width="151" height="28" alt="Runs on Windows 10 and 11"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="131" height="28" alt="MIT license"></a>
-  <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><img src="assets/badges/nks-hub.svg" width="165" height="28" alt="Listed in the NKS Hub catalog"></a>
-  <a href="https://mygo.run/showcase"><img src="assets/badges/mygo.svg" width="208" height="28" alt="Listed in the MyGo showcase"></a>
-  <a href="https://github.com/alantriesagain/awesome-local-first"><img src="assets/badges/awesome-local-first.svg" width="240" height="28" alt="Listed in Awesome Local-First"></a>
+</p>
+
+<p align="center">
+  Listed in
+  <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/nks-hub-dark.svg"><img src="assets/badges/nks-hub-light.svg" width="98" height="28" align="middle" alt="NKS Hub"></picture></a>
+  <a href="https://mygo.run/showcase"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mygo-dark.svg"><img src="assets/badges/mygo-light.svg" width="148" height="28" align="middle" alt="MyGo Showcase"></picture></a>
+  <a href="https://github.com/alantriesagain/awesome-local-first"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/awesome-local-first-dark.svg"><img src="assets/badges/awesome-local-first-light.svg" width="193" height="28" align="middle" alt="Awesome Local-First"></picture></a>
 </p>
 
 <p align="center">
