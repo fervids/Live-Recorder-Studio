@@ -6577,7 +6577,7 @@ function renderFeedbackState() {
   if (pill) {
     pill.classList.toggle("is-on", enabled);
     pill.classList.toggle("is-off", !enabled);
-    $("span", pill).textContent = enabled ? "Anonymous telemetry on"
+    $("span", pill).textContent = enabled ? "Usage telemetry on"
       : isTest ? "Telemetry off in test builds" : "Telemetry off";
   }
   if (!enabled) {
@@ -6587,7 +6587,7 @@ function renderFeedbackState() {
     if (title) title.textContent = isTest ? "Feedback is off in test builds" : "Feedback needs telemetry";
     if (text) text.textContent = isTest
       ? "Test builds never send telemetry, so this form can't send anything. Use GitHub Issues instead."
-      : "Anonymous telemetry is turned off, so this form can't send anything. Turn it on in Settings, or use GitHub Issues instead.";
+      : "Usage telemetry is turned off, so this form can't send anything. Turn it on in Settings, or use GitHub Issues instead.";
     if (settingsBtn) settingsBtn.hidden = isTest;
   }
   renderFeedbackReplies();

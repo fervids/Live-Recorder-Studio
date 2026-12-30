@@ -3,7 +3,7 @@
 A private, Cloudflare-only monitoring platform for Live Recorder Studio:
 
 - **Worker** (`worker/src/`) — telemetry ingestion + authenticated admin API
-- **Database** (`migrations/`) — SQLite database of anonymous events/installations, on **Turso/libSQL** (preferred) or Cloudflare **D1** (fallback when `TURSO_DATABASE_URL` is unset)
+- **Database** (`migrations/`) — SQLite database of telemetry events/installations, on **Turso/libSQL** (preferred) or Cloudflare **D1** (fallback when `TURSO_DATABASE_URL` is unset)
 - **Dashboard** (`web/`) — React + TypeScript + Tailwind admin UI (Workers Static Assets; the current Wrangler model for what was formerly a Pages site)
 
 Live deployment: dashboard at `https://admin.ianlab.net.eu.org`, telemetry API at `https://telemetry.ianlab.net.eu.org`.
@@ -34,7 +34,7 @@ side, re-validated in `worker/src/validate.ts`):
 | counts: tracked-account count, concurrent recordings, auto/manual | account notes/tags, messages, video content |
 | tracked creator usernames (handles) + per-recording creator | stream URLs, room IDs, filenames, cookies (see below) |
 | coarse error kind + stage + detail code (e.g. `ffmpeg_missing` / `recording` / `winerror_2` — exception class, HTTP/OS/curl error numbers only) | raw error text |
-| coarse hardware snapshot: CPU model + physical/logical cores, RAM total/available/used %, GPU model + count + VRAM, OS version, system uptime, timezone offset, output-disk total | hostname, OS account name, local/LAN IP, MAC address |
+| coarse hardware snapshot: CPU model + physical/logical cores, RAM total/available/used %, OS version (GPU model/count/VRAM are accepted, but the current desktop client does not send them), system uptime, timezone offset, output-disk total | hostname, OS account name, local/LAN IP, MAC address |
 | country code (ISO 3166-1 alpha-2) + timestamp, derived server-side from `CF-IPCountry`/`request.cf.country` and stored only on the `installations` row for the admin Installations and map views | raw public IPs, client-supplied IPs (the request body cannot set them) |
 
 No raw public IP is persistently stored anywhere in the telemetry system.
@@ -42,7 +42,7 @@ For rate limiting the Worker hashes the connecting IP transiently as
 `sha256(pepper + ":" + scope + ":" + windowStart + ":" + ip)` with a
 server-side pepper (`RATE_LIMIT_SALT` or the admin token) and stores only
 that route- and window-scoped hash in short-lived `rate_limits` counter
-rows, pruned after two hours. Including the scope and window in the hash
+rows, pruned by the daily cron once they are two hours old. Including the scope and window in the hash
 makes stored buckets non-linkable across windows or routes. Country codes
 are validated against the full ISO 3166-1 alpha-2 list (pseudo codes such
 as `XX`/`T1` are ignored, preserving the previous stored country). The
@@ -78,7 +78,7 @@ The Worker drops batches with that header before writing to D1 or consuming
 rate-limit counters.
 
 Telemetry is on by default on release builds (fresh installs start enabled).
-Users can turn it off via **Settings → Send anonymous telemetry**, with
+Users can turn it off via **Settings → Privacy → Send usage telemetry**, with
 `TLR_TELEMETRY=0`, or by pointing `telemetry_endpoint`/`TLR_TELEMETRY_ENDPOINT`
 elsewhere. Opting out clears the local queue and calls
 `POST /api/telemetry/forget`, which erases that installation's rows.
@@ -94,7 +94,7 @@ Dashboard (Static Assets) ──cookie/Bearer──────┘
 Daily cron ── prune events, feedback and replies >90 days, stale rate-limit windows
 ```
 
-Desktop defaults: heartbeat every 15 min, flush every 30 s or at 20 queued
+Desktop defaults: heartbeat every 5 min, flush every 30 s or at 20 queued
 events, bounded 500-event on-disk queue with exponential backoff, 5 s network
 timeouts, single daemon thread. Telemetry failures are swallowed — they can
 never block or slow a recording.
@@ -376,7 +376,7 @@ Worker.
   ever approach D1/Turso quotas, first check `/api/admin/health` for abuse
   patterns, then tighten the rate limits in `worker/src/ratelimit.ts`.
 - Back up relations: database exports (D1 `wrangler d1 export` or a Turso
-  dump) contain only the anonymous telemetry above — still treat backups as
+  dump) contain only the telemetry above — still treat backups as
   private.
 
 ## Tests

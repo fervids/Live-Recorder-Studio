@@ -1,5 +1,5 @@
 // Package telemetry is a port of src/gui/webapp/telemetry.py: the
-// anonymous telemetry client for Live Recorder Studio. It is on by
+// usage telemetry client for Live Recorder Studio. It is on by
 // default; users can turn it off with the telemetry_enabled setting.
 //
 // Wire and disk formats are byte-compatible with the Python client so the

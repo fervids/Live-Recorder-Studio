@@ -12,11 +12,11 @@ Install the **Cookie-Editor** extension, log in to [tiktok.com](https://www.tikt
 
 ## Security notes
 
-The JSON contains your login session: **never share it**. Profiles stay on this PC, values are never shown in the app, and backups leave them out. Cookies expire, so repeat the export if checks start failing again. Cookie profiles contain login secrets, so don't share them. The app never displays them and backups leave them out on purpose.
+The JSON contains your login session: **never share it**. Profiles are stored on this PC and sent only to TikTok, values are never shown in the app, and backups leave them out. Cookies expire, so repeat the export if checks start failing again. Cookie profiles contain login secrets, so don't share them. The app never displays them and backups leave them out on purpose.
 
 ## Storage
 
 - `%LOCALAPPDATA%\TikTokLiveRecorder\cookies*.json` — cookie profiles
 - `%LOCALAPPDATA%\TikTokLiveRecorder\gui_state.sqlite3` — accounts, settings, session history
 
-Cookie names and values never leave the machine. The v7.8.0 security hardening stopped sending cookie names to the UI; the profile list now reports a server-provided cookie count instead. Cookie profile edits and additions no longer disturb the other profiles. Cookie import now assigns the profile the importer actually filled.
+Cookie names and values are only ever sent to TikTok. The v7.8.0 security hardening stopped sending cookie names to the UI; the profile list now reports a server-provided cookie count instead. Cookie profile edits and additions no longer disturb the other profiles. Cookie import now assigns the profile the importer actually filled.

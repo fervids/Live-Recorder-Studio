@@ -230,7 +230,9 @@ TikTok Live Recorder Studio
 ===========================
 
 A local Windows app for previewing and recording TikTok live streams.
-No account, no cloud. Everything stays on this PC.
+No app account needed. Recordings are saved on this PC and never uploaded.
+Usage telemetry is on by default and includes the creators you track. Turn it
+off in Settings > Privacy > Send usage telemetry.
 
 QUICK START
 -----------
