@@ -49,7 +49,6 @@ type AccountRef struct {
 	Recording     bool
 	RoomID        string
 	HasRoom       bool
-	CookieStatus  string
 	// RoomResolvedAt is the epoch of the last real room lookup; 0 means the
 	// room ID was entered by hand.
 	RoomResolvedAt float64

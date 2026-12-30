@@ -10,6 +10,10 @@ On the Cookies page (`Alt+3`), press **Start cookie helper**. A private TikTok w
 
 Install the **Cookie-Editor** extension, log in to [tiktok.com](https://www.tiktok.com), click the extension, **Export → JSON**, then paste that JSON into the form on the **Cookies** page.
 
+## When a login expires
+
+The app asks TikTok whether each cookie profile in use is still signed in: shortly after launch, every 6 hours, and when you change the cookies. If TikTok has ended the login you get one alert (desktop and webhook, under the error notification setting) and a **cookies expired** badge on the affected accounts. Log in again with the cookie helper to clear it. Auto-record keeps trying in the meantime.
+
 ## Security notes
 
 The JSON contains your login session: **never share it**. Profiles are stored on this PC and sent only to TikTok, values are never shown in the app, and backups leave them out. Cookies expire, so repeat the export if checks start failing again. Cookie profiles contain login secrets, so don't share them. The app never displays them and backups leave them out on purpose.

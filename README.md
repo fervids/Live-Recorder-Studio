@@ -123,7 +123,7 @@ Recordings are saved on your PC and the app never uploads them. Cookie profiles 
 
 - **Telemetry**, on by default, described below.
 - **Room lookup.** When TikTok's own lookup doesn't return a room ID, the app sends that creator's handle to `tikrec.com`, then to `tiktok.eulerstream.com`. You can turn off tikrec in **Settings → Integrations**; the second fallback has no switch.
-- **Webhook and Discord Rich Presence**, both off until you set them up. Webhook messages can include the creator's handle, the live title, the recording's filename and error text, never the recording itself.
+- **Webhook and Discord Rich Presence**, both off until you set them up. Webhook messages can include the creator's handle, the live title, the recording's filename, a cookie profile's name and error text, never the recording itself.
 
 Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. While the app is running, including in the tray, it sends a report at launch, every 5 minutes, at exit, and when a recording starts, finishes or fails. Reports contain a random installation ID, app version, session times, recording durations and sizes, the handles of the creators you track (up to 200) and which one each recording belongs to, some settings and library totals, hardware info (CPU model, RAM, disk space, Windows version) and short error codes. The server uses your public IP to work out a country code and a temporary salted rate-limit hash; it stores the country code with the installation ID, never the IP itself. Telemetry never includes stream URLs, filenames, cookies or any recording content.
 

@@ -3,13 +3,9 @@ package tiktok
 import (
 	"context"
 	"errors"
-	"io"
-	"net/http"
-	"strings"
-	"time"
+	"net/url"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
-	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 )
 
 // WarmForYou lands one navigation like a browser first visit (best-effort,
@@ -18,62 +14,34 @@ func (a *API) WarmForYou(ctx context.Context) {
 	_, _ = a.getBrowser(ctx, BaseURL+"/foryou", fingerprint.KindNav, "", nil, true, false)
 }
 
-// ProbeCookies performs one paced navigation with the current cookie profile
-// and returns a cookie-health verdict. A redirect to a login/passport path or
-// a 401/403 means the session is no longer usable; 429 means rate-limited.
-// Errors are returned separately so callers can keep the last known verdict.
+// accountInfoURL answers "session_expired" for a dead login. Ordinary pages
+// such as /foryou load for signed-out visitors, so they prove nothing.
+var accountInfoURL = BaseURL + "/passport/web/account/info/"
+
+// ProbeCookies asks TikTok whether the current cookies are still signed in.
+// Only TikTok's explicit answer counts as "ok" or "expired"; a refused request
+// is "blocked" and anything else is "unknown".
 func (a *API) ProbeCookies(ctx context.Context) (string, error) {
 	if !a.hasCookies() {
 		return "expired", errors.New("no cookies configured")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	// Bound the probe so a stalled TikTok response cannot hang the request.
-	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, time.Duration((a.connectS+a.readS)*float64(time.Second)))
-		defer cancel()
-	}
-	rawURL := BaseURL + "/foryou"
-	if !a.waitForGap("api") {
-		return "blocked", nil
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	resp, err := a.getBrowser(ctx, accountInfoURL, fingerprint.KindXHR, BaseURL+"/", url.Values{"aid": {"1459"}}, true, true)
 	if err != nil {
-		return "unknown", err
-	}
-	for k, v := range a.client.HeadersFor(fingerprint.KindNav, rawURL, "") {
-		req.Header.Set(k, v)
-	}
-	a.client.ApplyCookies(req)
-	client := a.newBrowserClient(true) // follow redirects to see the final URL
-	started := time.Now()
-	resp, err := client.Do(req)
-	latency := time.Since(started).Seconds()
-	if err != nil {
-		if httpclient.IsTransientTransportError(err) {
-			a.RefreshSessions()
+		var rl *RateLimitedError
+		if errors.As(err, &rl) {
+			return "blocked", nil
 		}
 		return "unknown", err
 	}
-	defer resp.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, challengeInspectLimit))
-	finalURL := ""
-	if resp.Request != nil && resp.Request.URL != nil {
-		finalURL = strings.ToLower(resp.Request.URL.String())
+	payload, err := resp.JSONMap()
+	if err != nil {
+		return "unknown", nil
 	}
-	gate := strings.Contains(finalURL, "/login") || strings.Contains(finalURL, "passport")
-	a.observeResponse(fingerprint.KindNav, resp.StatusCode, latency, resp.Header, body,
-		isChallengeResponse(resp.StatusCode, fingerprint.KindNav, body))
-	if gate {
+	if payload["message"] == "success" {
+		return "ok", nil
+	}
+	if asString(asMap(payload["data"])["name"]) == "session_expired" {
 		return "expired", nil
 	}
-	switch resp.StatusCode {
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return "expired", nil
-	case http.StatusTooManyRequests:
-		return "blocked", nil
-	}
-	return "ok", nil
+	return "unknown", nil
 }

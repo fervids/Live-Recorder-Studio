@@ -115,9 +115,9 @@ func TestPublicAccountShape(t *testing.T) {
 func TestClassifyCookieError(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"", ""},
-		{"Captcha required or country blocked. Use a VPN", "expired"},
-		{"Account is private, login required. Please add your cookies", "expired"},
-		{"Live is private, login required", "expired"},
+		{"Captcha required or country blocked. Use a VPN", "blocked"},
+		{"Account is private, login required. Please add your cookies", ""},
+		{"Live is private, login required", ""},
 		{"HTTP 429 rate limit", "blocked"},
 		{"dial tcp: connection refused", ""},
 	}

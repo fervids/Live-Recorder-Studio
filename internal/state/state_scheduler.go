@@ -50,7 +50,6 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		Recording:      recording,
 		RoomID:         acc.RoomID,
 		HasRoom:        acc.RoomID != "",
-		CookieStatus:   acc.CookieStatus,
 		RoomResolvedAt: acc.RoomResolvedAt,
 	}, true
 }
@@ -282,6 +281,7 @@ func (s *State) Start() bool {
 	s.pendingOnce.Do(func() {
 		s.pendingStop = make(chan struct{})
 		go s.pendingDeleteLoop()
+		go s.cookieHealthLoop()
 	})
 	s.mu.Lock()
 	s.schedulerRunning = true
