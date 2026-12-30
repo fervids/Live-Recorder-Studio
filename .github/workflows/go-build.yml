@@ -4,16 +4,15 @@ on:
   push:
     tags:
       - 'v*'
-    branches:
-      # Test builds get a downloadable artifact but never touch Releases.
-      - 'testing'
+  # Run by hand on a branch for a test build: a downloadable artifact that
+  # never touches Releases. release.yml runs it on the version tag.
   workflow_dispatch:
 
-# Superseded test builds on the testing branch are wasted minutes; cancel
-# them. Tag release builds each get their own ref group and never cancel.
+# Superseded test builds are wasted minutes; cancel them. Tag release builds each
+# get their own ref group and never cancel.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref_name == 'testing' }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 permissions:
   contents: write
@@ -30,12 +29,12 @@ jobs:
       # go test must never send telemetry to the production collector from a
       # CI runner (same guard as the Python workflow).
       TLR_TELEMETRY: "0"
-      # Only the testing branch is a test build: the Go binary checks
+      # Anything but a version tag is a test build: the Go binary checks
       # TLR_TEST_BUILD at runtime and scripts/build-go.ps1 stages the
       # test_build marker from it. CI checkout is a detached HEAD, so this
       # expression (not `git rev-parse`) is the authoritative branch signal.
-      # Tags and every other ref always build official ("0").
-      TLR_TEST_BUILD: ${{ github.ref_name == 'testing' && '1' || '0' }}
+      # Tags always build official ("0").
+      TLR_TEST_BUILD: ${{ github.ref_type == 'tag' && '0' || '1' }}
       # The FFmpeg build bundled with the app. Always change both together:
       # see "Updating the bundled FFmpeg" in CONTRIBUTING.md.
       FFMPEG_VERSION: "9.1"
@@ -50,7 +49,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:TLR_TEST_BUILD -eq '1') {
             $artifactName = 'TikTokLiveRecorder-win64-go-TESTING'
-            Write-Host 'Test build (testing branch): TLR_TEST_BUILD=1, artifact only, no Release.'
+            Write-Host 'Test build (not a version tag): TLR_TEST_BUILD=1, artifact only, no Release.'
           } else {
             $artifactName = 'TikTokLiveRecorder-win64-go'
             Write-Host 'Official build: TLR_TEST_BUILD=0.'

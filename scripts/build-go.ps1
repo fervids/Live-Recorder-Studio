@@ -35,7 +35,7 @@
   with winget (`winget install Gyan.FFmpeg`) or set FFMPEG_PATH.
 
   TEST BUILD: when $env:TLR_TEST_BUILD is 1/true/yes/on (the Go workflow
-  sets it on the testing branch), a `test_build` marker is staged beside
+  sets it unless building a version tag), a `test_build` marker is staged beside
   the exe - as a MyGo resource (installer/update archive) and in the
   portable folder - so the app announces itself as a test build. The
   marker is removed from resources on official builds. CI test artifacts

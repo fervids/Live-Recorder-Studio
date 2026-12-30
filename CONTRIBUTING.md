@@ -87,4 +87,4 @@ CI bundles one exact FFmpeg build, set by `FFMPEG_VERSION` and `FFMPEG_SHA256` a
 1. Pick a release on that page and download `ffmpeg-<version>-essentials_build.zip`.
 2. Get the publisher's SHA-256 from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (the `.sha256` link beside the release essentials zip of the same version).
 3. Run `Get-FileHash -Algorithm SHA256 <zip>` on your download and check that it matches the publisher's value.
-4. Change `FFMPEG_VERSION` and `FFMPEG_SHA256` together in one commit, then push to `testing` to get a test build before tagging a release.
+4. Change `FFMPEG_VERSION` and `FFMPEG_SHA256` together in one commit, push it to a branch, then run **Build Windows app (Go)** on that branch from the Actions tab to get a test build before releasing.
