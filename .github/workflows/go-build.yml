@@ -36,6 +36,10 @@ jobs:
       # expression (not `git rev-parse`) is the authoritative branch signal.
       # Tags and every other ref always build official ("0").
       TLR_TEST_BUILD: ${{ github.ref_name == 'testing' && '1' || '0' }}
+      # The FFmpeg build bundled with the app. Always change both together:
+      # see "Updating the bundled FFmpeg" in CONTRIBUTING.md.
+      FFMPEG_VERSION: "9.1"
+      FFMPEG_SHA256: "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
     steps:
       - name: Check out source
         uses: actions/checkout@v7
@@ -101,77 +105,17 @@ jobs:
             Write-Host 'Restored cached MyGo CLI from ~/go/bin.'
           }
 
-      # Only when the FFmpeg bundle is pinned by hash: the cache key is the
-      # expected SHA-256, so a hit is the exact verified zip. Unpinned runs
-      # (latest builds) skip the cache entirely rather than pinning stale bytes.
+      # The cache key is the pinned SHA-256, and the script below re-checks
+      # the hash of a restored zip too.
       - name: Cache FFmpeg zip
-        if: vars.FFMPEG_SHA256 != ''
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}\ffmpeg-essentials.zip
-          key: ffmpeg-${{ vars.FFMPEG_SHA256 }}
+          key: ffmpeg-${{ env.FFMPEG_SHA256 }}
 
-      - name: Download FFmpeg (Gyan essentials, GPL)
+      - name: Download and verify FFmpeg (Gyan essentials, GPL)
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $expected = '${{ vars.FFMPEG_SHA256 }}'
-          # gyan.dev occasionally answers with an NFSN 503 "resource
-          # limitation" page during traffic surges. Retry with backoff and,
-          # when no pinned hash is configured, fall back to the BtbN GitHub
-          # build (same essentials set, GPL - the step below finds bin/
-          # recursively) instead of failing the whole job.
-          $sources = @(
-            @{ Name = 'gyan.dev'; Uri = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' }
-          )
-          if (-not $expected) {
-            $sources += @{
-              Name = 'BtbN GitHub build (unverified fallback)'
-              Uri  = 'https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/ffmpeg-master-latest-win64-gpl.zip'
-            }
-          }
-          $zip = Join-Path $env:RUNNER_TEMP 'ffmpeg-essentials.zip'
-          $downloaded = $false
-          if (Test-Path -LiteralPath $zip) {
-            Write-Host 'Restored cached FFmpeg zip; skipping download (hash verified below).'
-            $downloaded = $true
-          } else {
-          foreach ($source in $sources) {
-            for ($attempt = 1; $attempt -le 3; $attempt++) {
-              if (Test-Path $zip) { Remove-Item $zip -Force }
-              try {
-                Write-Host "Downloading FFmpeg from $($source.Name) (attempt $attempt/3)..."
-                Invoke-WebRequest -Uri $source.Uri -OutFile $zip
-                $downloaded = $true
-                break
-              } catch {
-                Write-Host "Attempt $attempt from $($source.Name) failed: $($_.Exception.Message -split "`n")[0]"
-                if ($attempt -lt 3) { Start-Sleep -Seconds (20 * $attempt) }
-              }
-            }
-            if ($downloaded) { break }
-          }
-          }
-          if (-not $downloaded) { throw 'FFmpeg download failed from all mirrors' }
-          if ($expected) {
-            $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLowerInvariant()
-            if ($actual -ne $expected.Trim().ToLowerInvariant()) {
-              throw 'FFmpeg download failed SHA-256 verification'
-            }
-          }
-          $dest = Join-Path $env:RUNNER_TEMP 'ffmpeg'
-          Expand-Archive -Path $zip -DestinationPath $dest
-          $bin = Get-ChildItem -Path $dest -Recurse -Filter 'ffmpeg.exe' |
-                 Select-Object -First 1 -ExpandProperty DirectoryName
-          if (-not $bin) { throw 'ffmpeg.exe was not found in the downloaded archive' }
-          if (-not (Test-Path (Join-Path $bin 'ffprobe.exe'))) { throw 'ffprobe.exe was not found beside ffmpeg.exe' }
-          # Same variable scripts\build.bat consumes, plus aliases for the Go
-          # packaging script, plus PATH so `go test` LookPath("ffmpeg") runs
-          # the integration tests instead of skipping them.
-          "TIKTOK_BUILD_FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          "TLR_FFMPEG_DIR=$bin" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+        run: ./scripts/fetch-ffmpeg.ps1
 
       - name: Prepare Authenticode signing (optional)
         shell: pwsh

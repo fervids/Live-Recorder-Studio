@@ -79,3 +79,12 @@ Use the **Feature request** template and explain the problem you are trying to s
 ## Releases
 
 Maintainers bump `Version` in `internal/state/state.go` and `version` in `mygo.json`, update `README.md`, add `docs/releases/vX.Y.Z.md`, then commit and push a `vX.Y.Z` tag. CI validates the build and publishes the installer, portable zip, checksum, attestation and signed update files to the GitHub release.
+
+### Updating the bundled FFmpeg
+
+CI bundles one exact FFmpeg build, set by `FFMPEG_VERSION` and `FFMPEG_SHA256` at the top of `.github/workflows/go-build.yml`. `scripts/fetch-ffmpeg.ps1` downloads it from [Gyan's GitHub releases](https://github.com/GyanD/codexffmpeg/releases) and stops the build if the checksum is empty or does not match. To move to a new version:
+
+1. Pick a release on that page and download `ffmpeg-<version>-essentials_build.zip`.
+2. Get the publisher's SHA-256 from [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) (the `.sha256` link beside the release essentials zip of the same version).
+3. Run `Get-FileHash -Algorithm SHA256 <zip>` on your download and check that it matches the publisher's value.
+4. Change `FFMPEG_VERSION` and `FFMPEG_SHA256` together in one commit, then push to `testing` to get a test build before tagging a release.
