@@ -5,7 +5,7 @@
 <h1 align="center">TikTok Live Recorder Studio</h1>
 
 <p align="center">
-  Record TikTok LIVE streams on your own PC. Preview them, auto-record the creators you follow, and trim the MP4s you keep.
+  Record TikTok LIVE streams on your own PC. Preview them, auto-record the creators you follow, and trim the MP4s.
 </p>
 
 <p align="center">
