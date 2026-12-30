@@ -1,10 +1,16 @@
 # Changelog
 
+## 9.5.0
+
+- **Redesign the app.** A cleaner navy look with page titles, a preview that fits the window, compact live cards and an RGB activity meter. The light theme and small windows are easier to read too.
+
 ## 9.4.1
 
 - **Creator folders now show just your videos.** Thumbnails, timeline strips and recording details move to a hidden `.recorder-data` folder beside them. Existing folders are tidied when the app starts.
 - **Smooth-scrubbing copies take far less space.** In tests they were about a fifth of their old size, and only the newest three are kept. Old copies are deleted, and a new one is made the next time you open a video, so scrubbing may be less smooth for the first few minutes.
 - **Failed recordings no longer leave empty files behind.** Existing 0-byte `.flv` files in creator folders are deleted. A creator's folder is also removed when you delete the last video in it.
+
+Your recordings, and any `.flv` files with video in them, are not changed. If you go back to an older version, it won't show some recording details and will make new thumbnails next to your videos.
 
 ## 9.4.0
 
