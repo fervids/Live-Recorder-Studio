@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="187" height="44" viewBox="0 0 187 44" role="img" aria-label="Support on Ko-fi">
   <rect x="0.75" y="0.75" width="185.5" height="42.5" rx="10" fill="#161B22" stroke="#FF7A78" stroke-width="1.5"/>
   <g transform="translate(18 12)" fill="none" stroke="#FF9C9A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 16.5S3 12.4 3 7.7A3.7 3.7 0 0 1 10 6a3.7 3.7 0 0 1 7 1.7c0 4.7-7 8.8-7 8.8Z"/></g>
-  <text x="48" y="22.5" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" dominant-baseline="central" font-size="15" font-weight="700" fill="#FF9C9A" textLength="118.5">Support on Ko-fi</text>
+  <text x="48" y="27.25" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" font-size="15" font-weight="700" fill="#FF9C9A" textLength="118.5">Support on Ko-fi</text>
 </svg>
