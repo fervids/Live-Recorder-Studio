@@ -1,6 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="150" height="32" viewBox="0 0 150 32" role="img" aria-label="RELEASE v9.4.0">
-  <rect x="0.5" y="0.5" width="149" height="31" rx="15.5" fill="#161B22" stroke="#30363D"/>
-  <g transform="translate(12 9)" fill="none" stroke="#4AC26B" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2.2 2.2h4.4L12 7.6 6.6 13H2.2Z"/><circle cx="4.7" cy="4.7" r="0.95" fill="#4AC26B" stroke="none"/></g>
-  <text x="34" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="10" font-weight="600" letter-spacing="1.1" fill="#8B949E">RELEASE</text>
-  <text x="100.5" y="16" dominant-baseline="central" font-family="Inter, -apple-system, Segoe UI, Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="650" letter-spacing="0.2" fill="#E6EDF3">v9.4.0</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="141" height="28" viewBox="0 0 141 28" role="img" aria-label="Release v9.4.0">
+  <clipPath id="c"><rect width="141" height="28" rx="7"/></clipPath>
+  <g clip-path="url(#c)"><rect width="141" height="28" fill="#161B22"/><rect x="85.7" width="141" height="28" fill="#62D8EF" fill-opacity="0.16"/></g>
+  <rect x="0.5" y="0.5" width="140" height="27" rx="6.5" fill="none" stroke="#62D8EF" stroke-opacity="0.4"/>
+  <g transform="translate(11 7)" fill="none" stroke="#62D8EF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 2h4.6L12 7.4 7.4 12 2 6.6Z"/><path d="M4.6 4.6h.01"/></g>
+  <text x="32" y="14.5" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" dominant-baseline="central" font-size="12" font-weight="500" fill="#B4BDC8" textLength="43.7">Release</text>
+  <text x="95.7" y="14.5" font-family="Segoe UI, -apple-system, Helvetica Neue, Arial, sans-serif" dominant-baseline="central" font-size="12" font-weight="700" fill="#62D8EF" textLength="32.9">v9.4.0</text>
 </svg>
