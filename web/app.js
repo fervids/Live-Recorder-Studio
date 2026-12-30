@@ -5213,6 +5213,12 @@ function editPreviewSelection() {
   $("#editVideo").currentTime = s;
   $("#editVideo").play().then(updateEditPlayToggle).catch(() => {});
 }
+// Mirrors naming.ClipStem: a clip of a clip counts up instead of stacking.
+function clipStem(name) {
+  const stem = String(name || "recording").replace(/\.[^.]+$/, "");
+  const m = /^(.+) - clip(?:[ -](\d{1,4}))?$/.exec(stem);
+  return m ? `${m[1]} - clip ${Number(m[2] || 1) + 1}` : `${stem} - clip`;
+}
 function editReset() {
   if (state.editBusy) return;
   const dur = editDuration();
@@ -5222,7 +5228,7 @@ function editReset() {
   editSeek(0, true);
   $("#editStart").value = "0";
   $("#editEnd").value = dur ? formatEditTime(dur) : "0";
-  $("#editName").value = `${String(state.editRec?.name || "clip").replace(/\.[^.]+$/, "")}_trim`;
+  $("#editName").value = clipStem(state.editRec?.name);
   $("#editMode").value = "precise";
   $("#editOpenResult").hidden = true;
   $("#editCancel").textContent = "Cancel";
@@ -5312,8 +5318,7 @@ async function openRecordingEditor(rec) {
   $("#editTooltip").classList.remove("show");
   $("#editTitle").textContent = rec.name;
   $("#editSubtitle").textContent = `${fmtBytes(rec.size)} · ${new Date((rec.mtime || 0) * 1000).toLocaleString()}`;
-  const stem = String(rec.name || "clip").replace(/\.[^.]+$/, "");
-  $("#editName").value = `${stem}_trim`;
+  $("#editName").value = clipStem(rec.name);
   $("#editMode").value = "precise";
   $("#editStart").value = "0";
   $("#editEnd").value = "0";
@@ -6003,6 +6008,8 @@ function renderDiscordStatus() {
 function fillSettings() {
   const s = state.settings || {};
   $("#setOutput").value = s.output_dir || "";
+  $("#setFilename").value = s.filename_template || DEFAULT_FILENAME_TEMPLATE;
+  renderFilenamePreview();
   $("#setFfmpeg").value = s.ffmpeg_path || "ffmpeg";
   $("#setBitrate").value = s.bitrate || "";
   $("#setEncoder").value = s.encoder || "auto";
@@ -6055,6 +6062,21 @@ function fillSettings() {
   applyWindowMaterial(windowMaterial);
   captureSettingsBaseline();
   updateSettingsDirty();
+}
+
+const DEFAULT_FILENAME_TEMPLATE = "{creator} - {date} {time}";
+// Illustrative only; the server validates and renders the real name.
+function renderFilenamePreview() {
+  const now = new Date();
+  const two = (n) => String(n).padStart(2, "0");
+  const sample = {
+    "{creator}": "creator",
+    "{title}": "Live title",
+    "{date}": `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`,
+    "{time}": `${two(now.getHours())}-${two(now.getMinutes())}-${two(now.getSeconds())}`,
+  };
+  const template = $("#setFilename").value.trim() || DEFAULT_FILENAME_TEMPLATE;
+  $("#filenamePreview").textContent = `Example: ${template.replace(/\{[a-z]+\}/g, (t) => sample[t] ?? t)}.mp4`;
 }
 
 function _numValue(id, fallback, lo, hi) {
@@ -6119,6 +6141,7 @@ async function saveSettings(savedMessage = "Settings saved") {
   const jitterMin = _numValue("#setJitterMinS", 3, 0, 300);
   const payload = {
     output_dir: $("#setOutput").value.trim(),
+    filename_template: $("#setFilename").value.trim(),
     ffmpeg_path: $("#setFfmpeg").value.trim() || "ffmpeg",
     bitrate: $("#setBitrate").value.trim(),
     encoder: $("#setEncoder").value,
@@ -7422,6 +7445,7 @@ $("#recSearch").addEventListener("input", () => {
   recSearchTimer = setTimeout(renderRecordings, 120);
 });
 $("#saveSettings").addEventListener("click", () => saveSettings());
+$("#setFilename").addEventListener("input", renderFilenamePreview);
 const markSettingsDirty = (e) => {
   if (e.target.matches("input, select, textarea") && e.target.id !== "settingsFilter") updateSettingsDirty();
 };
@@ -7581,6 +7605,8 @@ $("#clearLogs").addEventListener("click", async () => {
 $("#resetSettings").addEventListener("click", async () => {
   if (!confirm("Reset all settings to defaults? This overwrites and saves your current configuration immediately.")) return;
   $("#setOutput").value = "";
+  $("#setFilename").value = DEFAULT_FILENAME_TEMPLATE;
+  renderFilenamePreview();
   $("#setFfmpeg").value = "ffmpeg";
   $("#setBitrate").value = "";
   $("#setEncoder").value = "auto";

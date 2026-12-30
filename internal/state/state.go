@@ -21,6 +21,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
+	"github.com/fervids/Live-Recorder-Studio/internal/naming"
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
 	"github.com/fervids/Live-Recorder-Studio/internal/paths"
 	"github.com/fervids/Live-Recorder-Studio/internal/platform"
@@ -214,6 +215,7 @@ func DefaultSettings() map[string]any {
 	home, _ := os.UserHomeDir()
 	return map[string]any{
 		"output_dir":               filepath.Join(home, "Videos", "TikTokRecorder"),
+		"filename_template":        naming.DefaultTemplate,
 		"poll_interval":            90,
 		"auto_record":              false,
 		"notify_all_live":          false,

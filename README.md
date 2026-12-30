@@ -33,7 +33,7 @@ I built it to save streams without a paid service or handing my recordings to so
 
 - Live preview with a Multiview grid and HLS proxying, so quality switching works
 - Auto-record every creator you track, with a roughly 60 second detection window
-- Several recordings at once, saved into per-creator folders under `Videos\TikTokRecorder\`
+- Several recordings at once, saved into per-creator folders under `Videos\TikTokRecorder\` with file names you can customize
 - Capture that survives CDN reconnects, timestamp jumps and short network blips instead of freezing or ending early
 - Frame-by-frame scrubbing, trim, optimize and repair, without touching the original file
 - Viewer stats, session history and cached avatars, all stored locally

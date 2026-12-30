@@ -15,7 +15,7 @@ To cut a clip, go to **Recordings** and hit **Edit**. Drag the in/out handles, o
 - **Precise** re-encodes, so cuts are frame-accurate.
 - **Fast** copies the stream and snaps to the nearest keyframe.
 
-The result is saved as `<name>_trim.mp4` next to the original, which is never modified.
+The clip is saved as `<name> - clip.mp4` in the creator's folder, next to the original, which is never modified. You can change the name before saving. Trimming a recording that sits loose in the output folder puts the clip in its creator's folder when the creator is known.
 
 ## Other Recordings-page actions
 

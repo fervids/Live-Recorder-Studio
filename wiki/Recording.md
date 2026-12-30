@@ -16,6 +16,10 @@ From Studio: preview a live, then hit **Record**. The Activity page shows what's
 - Output goes into per-creator folders under the output folder (default `Videos\TikTokRecorder`).
 - Exclusive output-path reservations prevent same-second overwrites.
 
+## File names
+
+New recordings are named `creator - 2026-12-30 14-05-09.mp4`. Change the pattern in **Settings → Recording → File name** using `{creator}`, `{title}` (the live title), `{date}` and `{time}`. Characters Windows does not allow are removed, long titles are shortened, and a number is added if a name is already taken. Existing recordings keep their names.
+
 ## Resilience
 
 - Handles reconnects, timestamp jumps, and ~250 ms network blips while recording.

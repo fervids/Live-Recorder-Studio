@@ -7,11 +7,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/naming"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 	"github.com/fervids/Live-Recorder-Studio/internal/videoedit"
 )
@@ -255,7 +256,8 @@ func trimHeavyKey(source string, start, end float64, mode, outputPath, outputNam
 	return fmt.Sprintf("trim:%s|%.6f|%.6f|%s|%s|%s", source, start, end, mode, outputPath, outputName)
 }
 
-var videoNameRe = regexp.MustCompile(`^[A-Za-z0-9 _.-]+$`)
+// maxVideoName fits a full-length recording name plus its clip suffix.
+const maxVideoName = naming.MaxStem + 30
 
 var videoStrippedExts = []string{".mov", ".avi", ".mkv", ".webm", ".flv", ".m4v", ".wmv", ".mpg", ".mpeg", ".ts", ".3gp"}
 
@@ -290,7 +292,7 @@ func videoDuration(raw any) (float64, bool) {
 func videoOutputName(raw any, source string) (string, *requestError) {
 	var stem string
 	if raw == nil {
-		stem = strings.TrimSuffix(filepath.Base(source), filepath.Ext(source)) + "_trim"
+		stem = naming.ClipStem(strings.TrimSuffix(filepath.Base(source), filepath.Ext(source)))
 	} else {
 		str, isStr := raw.(string)
 		if !isStr {
@@ -300,11 +302,11 @@ func videoOutputName(raw any, source string) (string, *requestError) {
 		if stem == "" {
 			return "", errf(400, "name must not be empty")
 		}
-		if len([]rune(stem)) > 80 {
-			return "", errf(400, "name must be at most 80 characters")
+		if len(utf16.Encode([]rune(stem))) > maxVideoName {
+			return "", errf(400, "name must be at most %d characters", maxVideoName)
 		}
-		if !videoNameRe.MatchString(stem) {
-			return "", errf(400, "name may only contain letters, digits, spaces, dots, dashes and underscores")
+		if !naming.ValidStem(stem) {
+			return "", errf(400, "name contains characters that are not allowed in file names")
 		}
 		if strings.HasPrefix(stem, ".") {
 			return "", errf(400, "name must not start with a dot")
@@ -326,9 +328,6 @@ func videoOutputName(raw any, source string) (string, *requestError) {
 	name := stem + ".mp4"
 	if strings.HasSuffix(strings.ToLower(stem), ".mp4") {
 		name = stem[:len(stem)-4] + ".mp4"
-	}
-	if len([]rune(name)) > 80 {
-		return "", errf(400, "name must be at most 80 characters")
 	}
 	if strings.EqualFold(name, filepath.Base(source)) {
 		return "", errf(400, "name must differ from the source recording")
@@ -417,6 +416,34 @@ func isWithinResolved(path, root string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// clipFolder keeps a clip in its creator's folder: beside the source, or, when
+// the source sits loose in the output root or the legacy app folder, in the
+// folder of the creator named by its sidecar or legacy file name.
+func clipFolder(root, source string) string {
+	rootResolved := resolvePathForCompare(root)
+	dir := filepath.Dir(source)
+	dirResolved := resolvePathForCompare(dir)
+	if isWithinResolved(dirResolved, rootResolved) {
+		if rel, err := filepath.Rel(rootResolved, dirResolved); err == nil && rel != "." {
+			return dir
+		}
+	}
+	creator := recordings.ReadSidecar(source).Username
+	if creator == "" {
+		creator = naming.LegacyCreator(filepath.Base(source))
+	}
+	safe, err := naming.CreatorFolder(creator)
+	if err != nil {
+		return root
+	}
+	folder := filepath.Join(root, safe)
+	// The creator folder may be a junction leading elsewhere.
+	if !isWithinResolved(resolvePathForCompare(folder), rootResolved) {
+		return root
+	}
+	return folder
+}
+
 func (s *Server) trimHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	data, rerr := ctx.bodyObject()
 	if rerr != nil {
@@ -490,7 +517,7 @@ func (s *Server) trimHandler(w http.ResponseWriter, r *http.Request, ctx *reqCtx
 		s.writeError(w, r, "Clip must be at least 0.1 seconds long", 400)
 		return
 	}
-	folder := s.State.OutputFolder()
+	folder := clipFolder(s.State.OutputFolder(), source)
 	_ = os.MkdirAll(folder, 0o755)
 	outputPath, outputName, pathErr := videoOutputPath(folder, name)
 	if pathErr != nil {

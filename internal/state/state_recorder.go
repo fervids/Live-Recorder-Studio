@@ -1170,11 +1170,17 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		prefetched = acc.Streams
 		prefetchedAt = float64(acc.LastChecked)
 	}
+	title := ""
+	if acc.Live { // an offline account still holds its previous live's title
+		title = acc.Title
+	}
 	job := recorder.NewJob(&recorder.Job{
 		Username:          acc.Username,
 		RoomID:            acc.RoomID,
 		Mode:              "manual",
 		OutputDir:         outputFolder,
+		FilenameTemplate:  settingStr(settingsSnap, "filename_template", ""),
+		Title:             title,
 		Proxy:             proxyStr,
 		Bitrate:           settingStr(settingsSnap, "bitrate", ""),
 		FFmpegPath:        settingOr(settingStr(settingsSnap, "ffmpeg_path", ""), "ffmpeg"),

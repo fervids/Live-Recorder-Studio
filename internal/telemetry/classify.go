@@ -60,6 +60,8 @@ var (
 	curlCodeRe     = regexp.MustCompile(`curl[:\s]*\((\d+)\)`)
 	exitCodeRe     = regexp.MustCompile(`(?:returncode|exit code|exited with code)[:\s]*(-?\d+)`)
 	genericExcepRe = regexp.MustCompile(`\b([a-z]{4,24}(?:error|exception))\b`)
+	// mediaNameRe spans a media file name, which may carry a live title.
+	mediaNameRe = regexp.MustCompile(`(?i)[^\\/:"<>|\r\n]*\.(?:mp4|flv|jpg|json)\b`)
 )
 
 type exceptionSlug struct {
@@ -151,7 +153,7 @@ func errorDetail(text, kind string) string {
 	if m := errnoRe.FindStringSubmatch(text); m != nil {
 		return "errno_" + m[1]
 	}
-	if m := genericExcepRe.FindStringSubmatch(text); m != nil {
+	if m := genericExcepRe.FindStringSubmatch(mediaNameRe.ReplaceAllString(text, " ")); m != nil {
 		return m[1]
 	}
 	for _, p := range errorDetailPhrases {

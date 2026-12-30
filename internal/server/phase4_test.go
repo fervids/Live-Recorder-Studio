@@ -172,9 +172,9 @@ func TestRecordingDeleteAndTrim(t *testing.T) {
 	if !done {
 		t.Fatal("trim job did not finish")
 	}
-	// Output lands in the output ROOT (Python _video_output_path), _trim naming.
-	trimmed := filepath.Join(filepath.Dir(filepath.Dir(clip)),
-		strings.TrimSuffix(filepath.Base(clip), ".mp4")+"_trim.mp4")
+	// The clip stays in the creator folder, beside its source.
+	trimmed := filepath.Join(filepath.Dir(clip),
+		strings.TrimSuffix(filepath.Base(clip), ".mp4")+" - clip.mp4")
 	if _, err := os.Stat(trimmed); err != nil {
 		t.Fatalf("trim output missing: %v (%s)", err, trimmed)
 	}
