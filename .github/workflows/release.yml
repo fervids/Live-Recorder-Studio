@@ -1,0 +1,151 @@
+name: Release
+
+# Releases in two steps, with a person in between:
+#   1. Every push to main updates one release pull request (branch
+#      release/next) with the next version and drafted notes.
+#   2. Merging that pull request tags the version and starts go-build.yml,
+#      which tests, builds, signs and publishes it to users.
+# Nothing is tagged or published until the release pull request is merged.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [closed]
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  prepare:
+    name: Update release pull request
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: release-prepare
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # start Tests on the release branch
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: release/next
+    steps:
+      - name: Check out main with history and tags
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Find the current draft
+        id: draft
+        run: |
+          sha=$(git ls-remote --heads origin "refs/heads/$BRANCH" | cut -f1)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare version and notes
+        id: release
+        shell: pwsh
+        env:
+          PREVIOUS: ${{ steps.draft.outputs.sha }}
+        run: ./scripts/prepare-release.ps1 -PreviousRef $env:PREVIOUS
+
+      - name: Push the release branch
+        if: steps.release.outputs.version != ''
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          PREVIOUS: ${{ steps.draft.outputs.sha }}
+        run: |
+          base=$(git rev-parse HEAD)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -C "$BRANCH"
+          git add -A
+          git commit -m "chore(release): prepare v$VERSION" -m "Release-Base: $base"
+          # The lease refuses to overwrite notes edited since the draft was read.
+          git push --force-with-lease="$BRANCH:$PREVIOUS" origin "$BRANCH"
+
+      - name: Open or update the pull request
+        if: steps.release.outputs.version != ''
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          title="chore(release): prepare v$VERSION"
+          cat > "$RUNNER_TEMP/body.md" <<BODY
+          Merging this pull request **publishes v$VERSION to users**: it creates the tag, then builds, signs and publishes the release. Installed apps update from it automatically.
+
+          Before merging:
+
+          - [ ] Rewrite the drafted notes in \`docs/releases/v$VERSION.md\` for people using the app. They start out as commit messages. Your edits are kept when more changes reach \`main\`.
+          - [ ] Try the changed features in the app.
+
+          Leave it open to collect more changes. \`CHANGELOG.md\` is regenerated from the notes during the build.
+          BODY
+          number=$(gh pr list --head "$BRANCH" --base main --state open --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh pr edit "$number" --title "$title" --body-file "$RUNNER_TEMP/body.md"
+          elif ! gh pr create --base main --head "$BRANCH" --title "$title" --body-file "$RUNNER_TEMP/body.md"; then
+            echo "::error::Could not open the release pull request. Turn on Settings > Actions > General > 'Allow GitHub Actions to create and approve pull requests', then rerun this job."
+            exit 1
+          fi
+
+      # Pushes made with the workflow token do not trigger pull_request runs,
+      # so start the required checks explicitly for this commit.
+      - name: Run the required checks
+        if: steps.release.outputs.version != ''
+        run: gh workflow run tests.yml --ref "$BRANCH"
+
+  publish:
+    name: Tag and publish
+    # Only the release branch of this repository, never a fork's.
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.merged == true &&
+      github.event.pull_request.head.ref == 'release/next' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write # start the release build
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      - name: Check out the merged release
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ env.COMMIT }}
+
+      - name: Create the tag
+        id: tag
+        run: |
+          version=$(sed -nE 's/^var Version = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' internal/state/state.go)
+          packaged=$(jq -r .version mygo.json)
+          if [ -z "$version" ] || [ "$version" != "$packaged" ]; then
+            echo "::error::state.go ($version) and mygo.json ($packaged) disagree"; exit 1
+          fi
+          tag="v$version"
+          if [ ! -s "docs/releases/$tag.md" ]; then
+            echo "::error::docs/releases/$tag.md is missing"; exit 1
+          fi
+          # A rerun may find its own tag; a tag on another commit is an error.
+          existing=$(git ls-remote origin "refs/tags/$tag^{}" | cut -f1)
+          if [ -z "$existing" ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$tag" -m "$tag" "$COMMIT"
+            git push origin "refs/tags/$tag"
+          elif [ "$existing" != "$COMMIT" ]; then
+            echo "::error::$tag already exists on $existing"; exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      # A tag pushed with the workflow token does not start other workflows.
+      - name: Start the release build
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: gh workflow run go-build.yml --ref "$TAG"

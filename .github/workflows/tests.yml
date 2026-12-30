@@ -5,6 +5,8 @@ name: Tests
 # packages, signs or publishes, and it uses no secrets, so it is safe to run
 # on pull requests from forks. Release builds stay in go-build.yml.
 on:
+  # release.yml starts it on the release branch.
+  workflow_dispatch:
   pull_request:
   push:
     branches:
