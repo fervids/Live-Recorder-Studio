@@ -197,8 +197,8 @@ func (p *pooledAPI) GetRoomAndUserFromURL(ctx context.Context, url string) (stri
 func (p *pooledAPI) GetUserFromRoomID(ctx context.Context, roomID string) (string, error) {
 	return p.api.GetUserFromRoomID(ctx, roomID)
 }
-func (p *pooledAPI) GetRoomIDFromUser(ctx context.Context, user string) (string, error) {
-	return p.api.GetRoomIDFromUser(ctx, user)
+func (p *pooledAPI) LookupRoom(ctx context.Context, user string) (string, bool, error) {
+	return p.api.LookupRoom(ctx, user)
 }
 func (p *pooledAPI) ResolveStream(ctx context.Context, roomID, user string) (bool, map[string]any, []tiktok.Stream, error) {
 	return p.api.ResolveStream(ctx, roomID, user)
@@ -605,25 +605,15 @@ func (s *State) checkAccount(name string, respectSchedule, waitForCheck bool) (m
 	return s.checkAccountClaimed(key, name)
 }
 
-// classifyCookieError maps platform error text to a cookie-health verdict.
-// Empty string means the error is unrelated to authentication.
+// classifyCookieError spots a block or captcha in platform error text. Expired
+// logins come only from checkCookieSessions: a private or country-blocked LIVE
+// also says "login required" while the cookies are fine.
 func classifyCookieError(msg string) string {
 	if msg == "" {
 		return ""
 	}
 	low := strings.ToLower(msg)
-	authMarkers := []string{
-		"login required", "add your cookies", "cookies.json", "captcha",
-		"country blocked", "country blacklisted", "private, login",
-		"account is private", "live is private", "follow the creator",
-		"authentication", "unauthorized", "session expired",
-	}
-	for _, m := range authMarkers {
-		if strings.Contains(low, m) {
-			return "expired"
-		}
-	}
-	if strings.Contains(low, "blocked") || strings.Contains(low, "rate limit") {
+	if strings.Contains(low, "blocked") || strings.Contains(low, "captcha") || strings.Contains(low, "rate limit") {
 		return "blocked"
 	}
 	return ""
@@ -659,16 +649,14 @@ func (s *State) CheckCookieHealth(name string) (string, error) {
 	s.mu.Unlock()
 
 	cookies, deviceID := s.cookieProfile(cookieProfile)
-	rc := platform.ResolveContext{
-		Ctx:      context.Background(),
-		Cookies:  cookies,
-		DeviceID: deviceID,
-		Proxy:    s.SettingString("proxy"),
-		TimeoutS: s.requestTimeoutS(),
-	}
-	status, err := provider.CheckCookies(rc)
+	status, err := s.probeCookies(provider, cookies, deviceID)
 	if status == "" {
 		status = "unknown"
+	}
+	for _, c := range cookies {
+		if c.Name == "sessionid" && c.Value != "" {
+			s.noteCookieVerdict(c.Value, status, epochNow())
+		}
 	}
 	s.mu.Lock()
 	if current := s.accounts[key]; current != nil {
@@ -697,6 +685,9 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	roomID := accRef.RoomID
 	roomResolvedAt := accRef.RoomResolvedAt
 	manualRoom := roomID != "" && roomResolvedAt == 0
+	// Without a fresh cached avatar the full room payload is still needed.
+	lookupFirst := !accRef.Live && !manualRoom && accRef.avatarCached != "" &&
+		float64(time.Now().Unix())-accRef.AvatarCacheAt <= avatarCacheMaxAgeS
 	s.mu.Unlock()
 
 	cookies, deviceID := s.cookieProfile(accProfile)
@@ -733,6 +724,7 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		}
 	} else {
 		fetcher := s.fetcherFor(cookies, deviceID)
+		fetcher.LookupFirst = lookupFirst
 		info = fetcher.Fetch(context.Background(), accUsername, "", roomID)
 	}
 
@@ -803,10 +795,12 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	accNow.Live = effectiveLive
 	accNow.Viewers = info.Viewers
 	accNow.Likes = info.Likes
-	accNow.Title = info.Title
-	accNow.Nickname = info.Nickname
-	accNow.Avatar = info.AvatarURL
-	accNow.Cover = info.CoverURL
+	if !unknown && !info.Unchanged {
+		accNow.Title = info.Title
+		accNow.Nickname = info.Nickname
+		accNow.Avatar = info.AvatarURL
+		accNow.Cover = info.CoverURL
+	}
 	if info.RoomID != "" {
 		accNow.RoomID = info.RoomID
 	}
@@ -820,6 +814,9 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	// Cookie health (Phase 1a): classify auth/login failures surfaced by the
 	// platform fetch so the UI can badge the account and auto-record can pause.
 	switch classified := classifyCookieError(info.Error); {
+	case accNow.CookieStatus == "expired":
+		// Only checkCookieSessions clears this: a dead login still gets clean
+		// "offline" answers.
 	case classified != "":
 		accNow.CookieStatus = classified
 	case info.IsUnknown:

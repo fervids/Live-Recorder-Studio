@@ -11,7 +11,7 @@ Your recordings are saved on your PC and the app never uploads them. The local s
 | `tikrec.com` | A creator's handle, when TikTok's own lookup doesn't return a room ID | On | **Settings → Integrations → Use third-party room-ID service (tikrec)** |
 | `tiktok.eulerstream.com` | A creator's handle, when the lookups above don't return a room ID | On | No setting |
 | GitHub | Update checks and downloads | On | **Settings → Automatically check for updates while the app is running** |
-| Your webhook URL | Notification text: creator handle, live title, recording filename, error text | Off | Leave the webhook URL blank |
+| Your webhook URL | Notification text: creator handle, live title, recording filename, cookie profile name, error text | Off | Leave the webhook URL blank |
 | Discord, through its desktop app | The creator you are watching or recording ([details](Discord-Rich-Presence.md)) | Off | **Settings → Discord Rich Presence status** |
 | `ifconfig.me` | A test request through your proxy, only if you set a proxy | Off | Leave the proxy URL blank |
 

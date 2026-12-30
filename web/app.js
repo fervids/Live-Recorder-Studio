@@ -2449,7 +2449,7 @@ function cookieBadge(acc) {
   if (!status || status === "ok") return "";
   if (status === "expired" || status === "blocked") {
     const label = status === "expired" ? "cookies expired" : "rate-limited/blocked";
-    return `<span class="cookie-chip bad" data-act="cookies" role="button" tabindex="0" title="Cookies need attention, so auto-record is paused. Click to check them again">${label}</span>`;
+    return `<span class="cookie-chip bad" data-act="cookies" role="button" tabindex="0" title="Live creators may look offline until this is fixed. Click to check again">${label}</span>`;
   }
   return `<span class="cookie-chip dim" title="Cookie status could not be determined">cookie ?</span>`;
 }
@@ -6401,6 +6401,15 @@ function handleEvent(msg) {
         new Notification(title, { body });
       } else {
         toast(body, "success");
+      }
+      break;
+    }
+    case "cookie_notification": {
+      if (state.settings?.notify_on_error === false) break;
+      playCue("error");
+      toast(msg.message, "warn");
+      if ("Notification" in window && Notification.permission === "granted") {
+        new Notification(msg.title, { body: msg.message });
       }
       break;
     }

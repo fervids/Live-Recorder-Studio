@@ -89,13 +89,13 @@ func truncate(s string, n int) string {
 
 const (
 	BaseURL  = "https://www.tiktok.com"
-	APIURL   = "https://www.tiktok.com/api-live/user/room/"
 	EulerAPI = "https://tiktok.eulerstream.com"
 )
 
 // Endpoints kept as vars so room-check and TikRec retry tests can use loopback.
 var (
 	WebcastURL = "https://webcast.tiktok.com"
+	APIURL     = "https://www.tiktok.com/api-live/user/room/"
 	TikrecAPI  = "https://tikrec.com"
 )
 

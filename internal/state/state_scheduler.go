@@ -43,14 +43,14 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		recording = true
 	}
 	return scheduler.AccountRef{
-		Key:          key,
-		Username:     acc.Username,
-		AutoRecord:   acc.AutoRecord,
-		Live:         acc.Live,
-		Recording:    recording,
-		RoomID:       acc.RoomID,
-		HasRoom:      acc.RoomID != "",
-		CookieStatus: acc.CookieStatus,
+		Key:            key,
+		Username:       acc.Username,
+		AutoRecord:     acc.AutoRecord,
+		Live:           acc.Live,
+		Recording:      recording,
+		RoomID:         acc.RoomID,
+		HasRoom:        acc.RoomID != "",
+		RoomResolvedAt: acc.RoomResolvedAt,
 	}, true
 }
 
@@ -281,6 +281,7 @@ func (s *State) Start() bool {
 	s.pendingOnce.Do(func() {
 		s.pendingStop = make(chan struct{})
 		go s.pendingDeleteLoop()
+		go s.cookieHealthLoop()
 	})
 	s.mu.Lock()
 	s.schedulerRunning = true

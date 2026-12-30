@@ -165,7 +165,7 @@ batches:
 			if automatic && result != nil && truthy(result["live"]) &&
 				!truthy(result["recording"]) && s.autoRecordEnabled() {
 				if acc, ok := s.Host.Account(name); ok && acc.AutoRecord &&
-					!s.Host.IsStarting(name) && acc.CookieStatus != "expired" && acc.CookieStatus != "blocked" {
+					!s.Host.IsStarting(name) {
 					s.Host.StartRecording(name, true)
 				}
 			}
@@ -253,6 +253,9 @@ func (s *Scheduler) batchGate(names []string, cycle int, fullSweep bool) []strin
 		}
 		if !hasAcc || acc.Live || !acc.HasRoom || acc.RoomID == "" {
 			continue // live accounts need a full check to detect stream end
+		}
+		if acc.RoomResolvedAt > 0 && now-acc.RoomResolvedAt >= roomRecheckS {
+			continue // cached room may be from an earlier LIVE
 		}
 		candidates = append(candidates, candidate{name: name, roomID: acc.RoomID})
 	}

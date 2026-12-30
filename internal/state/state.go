@@ -582,6 +582,7 @@ type State struct {
 	checkBackoff    map[string]int
 	manualStop      map[string]bool
 	resumePending   map[string]bool
+	cookieHealth    map[string]cookieVerdict // by login session
 	offlineSince    map[string]float64
 	lastJobEnd      map[string]float64
 	starting        map[string]bool
@@ -598,6 +599,8 @@ type State struct {
 	// fetchOverride replaces the network fetcher in checkAccountClaimed
 	// (unit tests only; nil in production).
 	fetchOverride func(username, liveURL, roomID string) liveinfo.Info
+	// cookieProbeOverride replaces the network probe (unit tests only).
+	cookieProbeOverride func(cookies []httpclient.CookiePair) string
 
 	recordingsLib *recordings.Library
 
@@ -652,6 +655,7 @@ func New(st *store.Store, dataDir, cookiesPath string) *State {
 		checkBackoff:  map[string]int{},
 		manualStop:    map[string]bool{},
 		resumePending: map[string]bool{},
+		cookieHealth:  map[string]cookieVerdict{},
 		offlineSince:  map[string]float64{},
 		lastJobEnd:    map[string]float64{},
 		starting:      map[string]bool{},

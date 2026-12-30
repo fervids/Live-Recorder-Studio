@@ -18,7 +18,7 @@ import (
 
 // --- room-id resolution chain (mirror get_room_id_from_user) ---------------
 
-func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (string, error) {
+func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID string, ended bool, err error) {
 	metrics.Bump("room_lookup_tiktok", 1)
 	identity := a.BrowserIdentity()
 	params := url.Values{}
@@ -57,7 +57,7 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (string, 
 		if err != nil {
 			var rl *RateLimitedError
 			if errors.As(err, &rl) {
-				return "", err
+				return "", false, err
 			}
 			continue
 		}
@@ -85,10 +85,11 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (string, 
 			roomID = firstAnyString(roomUser["roomId"], roomUser["room_id"])
 		}
 		if roomID != "" {
-			return roomID, nil
+			// 4 is the room status for a finished LIVE.
+			return roomID, asMap(room["user"])["status"] == float64(4), nil
 		}
 	}
-	return "", nil
+	return "", false, nil
 }
 
 func firstAnyString(vals ...any) string {
@@ -233,10 +234,22 @@ func (a *API) legacyRoomID(ctx context.Context, user string) (string, error) {
 
 // GetRoomIDFromUser mirrors get_room_id_from_user.
 func (a *API) GetRoomIDFromUser(ctx context.Context, user string) (string, error) {
-	roomID, err := a.getRoomIDFromTikTokAPI(ctx, user)
+	roomID, _, err := a.LookupRoom(ctx, user)
+	return roomID, err
+}
+
+// LookupRoom returns the user's latest room. ended is true only when TikTok
+// said that room is finished; false means live or not known.
+func (a *API) LookupRoom(ctx context.Context, user string) (roomID string, ended bool, err error) {
+	roomID, ended, err = a.getRoomIDFromTikTokAPI(ctx, user)
 	if roomID != "" {
-		return roomID, nil
+		return roomID, ended, nil
 	}
+	roomID, err = a.roomIDFallback(ctx, user, err)
+	return roomID, false, err
+}
+
+func (a *API) roomIDFallback(ctx context.Context, user string, err error) (string, error) {
 	var rl *RateLimitedError
 	if errors.As(err, &rl) {
 		return "", err
