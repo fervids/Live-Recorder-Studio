@@ -1412,7 +1412,7 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		}
 		s.mu.Unlock()
 		s.Save()
-		if session != nil && stats.Status == "done" && stats.OutputFile != "" {
+		if session != nil && (stats.Status == "done" || stats.Status == "stopped") && stats.OutputFile != "" {
 			go s.createRecordingSidecar(stats.OutputFile, stats)
 		}
 		if accepts && stats.Status == "done" {
