@@ -2,7 +2,7 @@ package recorder
 
 // FlvTimestampNormalizer is the Go port of FlvTimestampNormalizer
 // (src/gui/recorder_service.py), byte-verified against the Python original
-// in Phase 0 (spikes/mygo-phase0/s3-normalizer, 110/110 differential runs).
+// in Phase 0 (110/110 differential runs).
 
 import "bytes"
 

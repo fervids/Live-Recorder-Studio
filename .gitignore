@@ -43,7 +43,6 @@ coverage.out
 **/mygo-update*.pub
 resources/**/ffmpeg.exe
 resources/**/test_build
-spikes/**/*.exe
 
 # Tooling scratch dirs
 .bug-hunter/

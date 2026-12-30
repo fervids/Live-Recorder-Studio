@@ -4,7 +4,7 @@ Date: 2026-12-14. Status: **Phase 5 complete** (2026-12-14): packaging,
 CI, signed updates, and test backfill landed (four parallel subagents +
 main integration); packaged-build smoke passed. Remaining: the soak
 period and switch-over (see Phase 5 section). Phase 0 evidence in
-`spikes/mygo-phase0/`.
+`spikes/mygo-phase0/` (removed; see commit `6c8e579`).
 Scope: replacing the Python
 backend + pywebview + PyInstaller shell with a single Go binary built on
 [MyGo](https://mygo.run/) (`v1.0.0-beta.13`, MIT), keeping the current web UI
@@ -124,7 +124,7 @@ then flip the default. The Python tree stays until one release after parity.
 
 ## Phase 0 results (2026-12-14)
 
-Spike code and rerun recipes: `spikes/mygo-phase0/`. Toolchain used: Go
+Spike code and rerun recipes: `spikes/mygo-phase0/` (removed; see commit `6c8e579`). Toolchain used: Go
 1.27.5 (per-user install, not previously present), MyGo `v1.0.0-beta.13`
 pinned in the spike's `go.mod`, plain `go build` (no Bun / `mygo-cli`
 templates anywhere).
