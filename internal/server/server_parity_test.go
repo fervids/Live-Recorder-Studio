@@ -10,7 +10,7 @@ package server
 // Python's cookie-import finish cases (test_hunt_server*) need a fake
 // helper-browser seam: the Go Server holds a concrete *cookiehelper.Importer
 // with no injection point, so the zero-based-index behaviour is pinned at
-// the state layer instead (state phase5 tests).
+// the state layer instead (state parity tests).
 
 import (
 	"bufio"
@@ -34,7 +34,7 @@ import (
 
 // --- hunt_server2: PATCH auto_record coercion --------------------------------
 
-func TestPhase5PatchAutoRecordCoercionTable(t *testing.T) {
+func TestPatchAutoRecordCoercionTable(t *testing.T) {
 	ts := newTestServer(t)
 	code, out, _ := call(t, ts, "POST", "/api/accounts", `{"username":"huntAutoRecord2"}`)
 	if code != 200 {
@@ -68,7 +68,7 @@ func TestPhase5PatchAutoRecordCoercionTable(t *testing.T) {
 	}
 }
 
-func TestPhase5PatchEmptyNameAndExistingUpdate(t *testing.T) {
+func TestPatchEmptyNameAndExistingUpdate(t *testing.T) {
 	ts := newTestServer(t)
 	code, _, _ := call(t, ts, "PATCH", "/api/accounts/", `{"notes":"x"}`)
 	if code != 404 {
@@ -85,7 +85,7 @@ func TestPhase5PatchEmptyNameAndExistingUpdate(t *testing.T) {
 	}
 }
 
-func TestPhase5ReorderValidation(t *testing.T) {
+func TestReorderValidation(t *testing.T) {
 	ts := newTestServer(t)
 	for _, name := range []string{"beta", "alpha", "gamma"} {
 		code, out, _ := call(t, ts, "POST", "/api/accounts", fmt.Sprintf(`{"username":%q}`, name))
@@ -127,7 +127,7 @@ func TestPhase5ReorderValidation(t *testing.T) {
 
 // --- audit: cookie secret exposure --------------------------------------------
 
-func phase5RawGet(t *testing.T, ts *httptest.Server, path, origin string) (int, http.Header, string) {
+func rawGet(t *testing.T, ts *httptest.Server, path, origin string) (int, http.Header, string) {
 	t.Helper()
 	req, err := http.NewRequest("GET", ts.URL+path, nil)
 	if err != nil {
@@ -145,7 +145,7 @@ func phase5RawGet(t *testing.T, ts *httptest.Server, path, origin string) (int, 
 	return resp.StatusCode, resp.Header, string(data)
 }
 
-func phase5SeedSecretProfile(t *testing.T, ts *httptest.Server) {
+func seedSecretProfile(t *testing.T, ts *httptest.Server) {
 	t.Helper()
 	code, out, _ := call(t, ts, "POST", "/api/cookie-profiles",
 		`{"name":"audit-profile","cookies":{"sessionid":"SESSION-SECRET","msToken":"TOKEN-SECRET"}}`)
@@ -154,10 +154,10 @@ func phase5SeedSecretProfile(t *testing.T, ts *httptest.Server) {
 	}
 }
 
-func TestPhase5CookieDetailHidesSecrets(t *testing.T) {
+func TestCookieDetailHidesSecrets(t *testing.T) {
 	ts := newTestServer(t)
-	phase5SeedSecretProfile(t, ts)
-	code, headers, body := phase5RawGet(t, ts, "/api/cookie-profiles/0", "https://evil.example")
+	seedSecretProfile(t, ts)
+	code, headers, body := rawGet(t, ts, "/api/cookie-profiles/0", "https://evil.example")
 	if code != 200 {
 		t.Fatalf("detail = %d %s", code, body)
 	}
@@ -188,10 +188,10 @@ func TestPhase5CookieDetailHidesSecrets(t *testing.T) {
 	}
 }
 
-func TestPhase5CookieListKeyCountNoSecrets(t *testing.T) {
+func TestCookieListKeyCountNoSecrets(t *testing.T) {
 	ts := newTestServer(t)
-	phase5SeedSecretProfile(t, ts)
-	code, _, body := phase5RawGet(t, ts, "/api/cookie-profiles", "")
+	seedSecretProfile(t, ts)
+	code, _, body := rawGet(t, ts, "/api/cookie-profiles", "")
 	if code != 200 {
 		t.Fatalf("list = %d %s", code, body)
 	}
@@ -217,9 +217,9 @@ func TestPhase5CookieListKeyCountNoSecrets(t *testing.T) {
 	}
 }
 
-func TestPhase5RevealSpoofedHostRejected(t *testing.T) {
+func TestRevealSpoofedHostRejected(t *testing.T) {
 	ts := newTestServer(t)
-	phase5SeedSecretProfile(t, ts)
+	seedSecretProfile(t, ts)
 	hostPort := strings.TrimPrefix(ts.URL, "http://")
 	req, err := http.NewRequest("POST", ts.URL+"/api/cookie-profiles/0/reveal", strings.NewReader(`{}`))
 	if err != nil {
@@ -241,7 +241,7 @@ func TestPhase5RevealSpoofedHostRejected(t *testing.T) {
 	}
 }
 
-func TestPhase5CrossOriginSSEAndStreamNoACAO(t *testing.T) {
+func TestCrossOriginSSEAndStreamNoACAO(t *testing.T) {
 	ts := newTestServer(t)
 	// SSE with a foreign Origin: no ACAO header.
 	req, _ := http.NewRequest("GET", ts.URL+"/api/events", nil)
@@ -255,13 +255,13 @@ func TestPhase5CrossOriginSSEAndStreamNoACAO(t *testing.T) {
 	}
 	resp.Body.Close()
 	// Unknown stream account with a foreign Origin: 404, still no ACAO.
-	_, headers, _ := phase5RawGet(t, ts, "/stream/does-not-exist", "https://evil.example")
+	_, headers, _ := rawGet(t, ts, "/stream/does-not-exist", "https://evil.example")
 	if headers.Get("Access-Control-Allow-Origin") != "" {
 		t.Error("stream 404 carries Access-Control-Allow-Origin for a foreign origin")
 	}
 }
 
-func TestPhase5MalformedJSONClean400(t *testing.T) {
+func TestMalformedJSONClean400(t *testing.T) {
 	ts := newTestServer(t)
 	req, _ := http.NewRequest("POST", ts.URL+"/api/accounts/quick-add", strings.NewReader("{oops"))
 	req.Header.Set("Content-Type", "application/json")
@@ -282,7 +282,7 @@ func TestPhase5MalformedJSONClean400(t *testing.T) {
 	}
 }
 
-func TestPhase5WebhookPrivateURLsRejected(t *testing.T) {
+func TestWebhookPrivateURLsRejected(t *testing.T) {
 	ts := newTestServer(t)
 	for _, u := range []string{
 		"https://192.168.1.10/hook",
@@ -300,7 +300,7 @@ func TestPhase5WebhookPrivateURLsRejected(t *testing.T) {
 
 // --- fix_webapp: settings abort + stats export ---------------------------------
 
-func TestPhase5SettingsBadValueAbortsEveryUpdate(t *testing.T) {
+func TestSettingsBadValueAbortsEveryUpdate(t *testing.T) {
 	ts := newTestServer(t)
 	code, _, _ := call(t, ts, "PUT", "/api/settings", `{"theme":"light"}`)
 	if code != 200 {
@@ -317,7 +317,7 @@ func TestPhase5SettingsBadValueAbortsEveryUpdate(t *testing.T) {
 	}
 }
 
-func TestPhase5StatsExportCannotInjectHeaders(t *testing.T) {
+func TestStatsExportCannotInjectHeaders(t *testing.T) {
 	ts := newTestServer(t)
 	resp, err := ts.Client().Get(ts.URL + "/api/stats/export?kind=" + "summary%0d%0aInjected:%20pwned")
 	if err != nil {
@@ -338,12 +338,12 @@ func TestPhase5StatsExportCannotInjectHeaders(t *testing.T) {
 
 // --- phase2: host / content-length / body plumbing (raw sockets) ----------------
 
-func phase5Addr(t *testing.T, ts *httptest.Server) string {
+func addr(t *testing.T, ts *httptest.Server) string {
 	t.Helper()
 	return strings.TrimPrefix(ts.URL, "http://")
 }
 
-func phase5RawStatus(t *testing.T, addr, payload string) int {
+func rawStatus(t *testing.T, addr, payload string) int {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
@@ -369,9 +369,9 @@ func phase5RawStatus(t *testing.T, addr, payload string) int {
 	return code
 }
 
-func TestPhase5HostValidationRaw(t *testing.T) {
+func TestHostValidationRaw(t *testing.T) {
 	ts := newTestServer(t)
-	addr := phase5Addr(t, ts)
+	addr := addr(t, ts)
 	cases := []struct {
 		name    string
 		payload string
@@ -388,7 +388,7 @@ func TestPhase5HostValidationRaw(t *testing.T) {
 		{"1.0 foreign host", "GET /api/health HTTP/1.0\r\nHost: evil.example\r\nConnection: close\r\n\r\n", []int{400, 403}},
 	}
 	for _, tc := range cases {
-		got := phase5RawStatus(t, addr, tc.payload)
+		got := rawStatus(t, addr, tc.payload)
 		ok := false
 		for _, want := range tc.want {
 			if got == want {
@@ -401,45 +401,45 @@ func TestPhase5HostValidationRaw(t *testing.T) {
 	}
 }
 
-func phase5PostHEAD(addr string, headers, body string) string {
+func postHEAD(addr string, headers, body string) string {
 	return "POST /api/stop-all HTTP/1.1\r\nHost: " + addr + "\r\nContent-Type: application/json\r\n" + headers + "Connection: close\r\n\r\n" + body
 }
 
-func TestPhase5ContentLengthRaw(t *testing.T) {
+func TestContentLengthRaw(t *testing.T) {
 	ts := newTestServer(t)
-	addr := phase5Addr(t, ts)
+	addr := addr(t, ts)
 
 	// Missing Content-Length is an empty body; zero is valid.
-	if got := phase5RawStatus(t, addr, phase5PostHEAD(addr, "", "")); got != 200 {
+	if got := rawStatus(t, addr, postHEAD(addr, "", "")); got != 200 {
 		t.Errorf("missing CL = %d, want 200 (empty body)", got)
 	}
-	if got := phase5RawStatus(t, addr, phase5PostHEAD(addr, "Content-Length: 0\r\n", "")); got != 200 {
+	if got := rawStatus(t, addr, postHEAD(addr, "Content-Length: 0\r\n", "")); got != 200 {
 		t.Errorf("CL 0 = %d, want 200", got)
 	}
 	// Chunked transfer encoding is refused with 411 by the guard.
-	if got := phase5RawStatus(t, addr, phase5PostHEAD(addr, "Transfer-Encoding: chunked\r\n", "0\r\n\r\n")); got != 411 {
+	if got := rawStatus(t, addr, postHEAD(addr, "Transfer-Encoding: chunked\r\n", "0\r\n\r\n")); got != 411 {
 		t.Errorf("chunked = %d, want 411", got)
 	}
 	// Non-digit / malformed lengths are rejected (Go's parser: 400; the
 	// app guard mirrors Python's 400/413 split where reachable).
 	for _, v := range []string{"1_0", "+1", "-1", "junk", "1.0", "1x"} {
-		got := phase5RawStatus(t, addr, phase5PostHEAD(addr, "Content-Length: "+v+"\r\n", ""))
+		got := rawStatus(t, addr, postHEAD(addr, "Content-Length: "+v+"\r\n", ""))
 		if got != 400 && got != 413 {
 			t.Errorf("CL %q = %d, want 400 or 413", v, got)
 		}
 	}
 	// Oversized declared length: guard answers 413 without reading a body.
 	oversized := strconv.Itoa(1024*1024 + 1)
-	if got := phase5RawStatus(t, addr, phase5PostHEAD(addr, "Content-Length: "+oversized+"\r\n", "")); got != 413 {
+	if got := rawStatus(t, addr, postHEAD(addr, "Content-Length: "+oversized+"\r\n", "")); got != 413 {
 		t.Errorf("oversized CL = %d, want 413", got)
 	}
 }
 
-func TestPhase5PersistentConnectionEmptyThenBodyPost(t *testing.T) {
+func TestPersistentConnectionEmptyThenBodyPost(t *testing.T) {
 	// test_two_different_posts_on_one_persistent_connection /
 	// test_empty_post_then_body_post_on_one_persistent_connection
 	ts := newTestServer(t)
-	addr := phase5Addr(t, ts)
+	addr := addr(t, ts)
 	conn, err := net.DialTimeout("tcp", addr, 3*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -500,7 +500,7 @@ func TestPhase5PersistentConnectionEmptyThenBodyPost(t *testing.T) {
 // test_body_rejects_non_standard_and_recursive_non_finite_json +
 // test_body_requires_object_and_json_decode_error_is_400 +
 // test_guard_and_body_share_one_cached_body_within_request
-func TestPhase5BodyObjectRejects(t *testing.T) {
+func TestBodyObjectRejects(t *testing.T) {
 	rejected := []string{
 		"NaN", "Infinity", "-Infinity",
 		`{"x": NaN}`, `{"x": Infinity}`, `{"x": -Infinity}`,
@@ -536,15 +536,15 @@ func TestPhase5BodyObjectRejects(t *testing.T) {
 
 // --- phase2: video output path safety -------------------------------------------
 
-func TestPhase5VideoOutputPathSafety(t *testing.T) {
+func TestVideoOutputPathSafety(t *testing.T) {
 	folder := t.TempDir()
-	writephase5 := func(name, content string) {
+	writeClip := func(name, content string) {
 		if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writephase5("clip.mp4", "one")
-	writephase5("clip-2.mp4", "two")
+	writeClip("clip.mp4", "one")
+	writeClip("clip-2.mp4", "two")
 	path, name, rerr := videoOutputPath(folder, "clip.mp4")
 	if rerr != nil {
 		t.Fatalf("videoOutputPath collision numbering: %v", rerr)
@@ -586,7 +586,7 @@ func TestPhase5VideoOutputPathSafety(t *testing.T) {
 
 // --- phase2: log scrubbing --------------------------------------------------------
 
-func TestPhase5ScrubLogText(t *testing.T) {
+func TestScrubLogText(t *testing.T) {
 	// test_scrub_urls_userinfo_query_fragment_and_known_secrets: URL-borne
 	// secrets must never reach the log. Go's scrubLogText replaces whole
 	// URLs with <url> (after userinfo redaction).

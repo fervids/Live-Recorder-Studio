@@ -14,7 +14,7 @@ import (
 )
 
 // test_unrelated_sidecar_recorded_at_cannot_delete_a_fresh_video
-func TestPhase5RetentionUnrelatedSidecarCannotDeleteFreshVideo(t *testing.T) {
+func TestRetentionUnrelatedSidecarCannotDeleteFreshVideo(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 	video := filepath.Join(out, "old.mp4")
 	writeFile(t, video, "mp4")
@@ -39,7 +39,7 @@ func TestPhase5RetentionUnrelatedSidecarCannotDeleteFreshVideo(t *testing.T) {
 
 // Future recorded_at is implausible and must be ignored (age falls back to
 // the fresh mtime): a valid sidecar claiming the future cannot delete either.
-func TestPhase5RetentionFutureRecordedAtIgnored(t *testing.T) {
+func TestRetentionFutureRecordedAtIgnored(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 	video := filepath.Join(out, "fresh.mp4")
 	writeFile(t, video, "mp4")
@@ -57,7 +57,7 @@ func TestPhase5RetentionFutureRecordedAtIgnored(t *testing.T) {
 }
 
 // test_delete_rechecks_immediately_before_unlink
-func TestPhase5DeleteRechecksActiveBeforeUnlink(t *testing.T) {
+func TestDeleteRechecksActiveBeforeUnlink(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 	video := filepath.Join(out, "creator1", "TK_active_recheck.mp4")
 	writeFile(t, video, "video")
@@ -83,7 +83,7 @@ func TestPhase5DeleteRechecksActiveBeforeUnlink(t *testing.T) {
 }
 
 // test_delete_removes_only_owned_sidecars (unproven sidecars survive)
-func TestPhase5DeleteRemovesOnlyOwnedSidecars(t *testing.T) {
+func TestDeleteRemovesOnlyOwnedSidecars(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 
 	// Owned sidecar (file names this recording): everything goes.
@@ -129,7 +129,7 @@ func TestPhase5DeleteRemovesOnlyOwnedSidecars(t *testing.T) {
 // test_retention_prefers_sidecar_recorded_at is covered for the delete side
 // by TestCleanupRetention (old3); this pins the non-deletion inverse: a
 // fresh recorded_at protects an old-mtime file (valid sidecar wins).
-func TestPhase5RetentionFreshRecordedAtProtectsOldMtime(t *testing.T) {
+func TestRetentionFreshRecordedAtProtectsOldMtime(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 	video := filepath.Join(out, "creator1", "recent.mp4")
 	writeFile(t, video, "x")

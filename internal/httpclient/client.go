@@ -103,14 +103,6 @@ var proxyCache = &proxyCacheT{
 	inflight: map[string]chan struct{}{},
 }
 
-// ResetProxyCache forgets memoised proxy probes.
-func ResetProxyCache() {
-	proxyCache.mu.Lock()
-	proxyCache.results = map[string]proxyResult{}
-	proxyCache.inflight = map[string]chan struct{}{}
-	proxyCache.mu.Unlock()
-}
-
 func probeProxy(key string) bool {
 	log.Printf("Testing %s...", Redact(key))
 	usable := false
@@ -552,9 +544,6 @@ func (c *Client) HeadersFor(kind, rawURL, referer string) map[string]string {
 	}
 	return headers
 }
-
-// HasCookies mirrors _has_cookies.
-func (c *Client) HasCookies() bool { return len(c.Cookies) > 0 }
 
 // ApplyCookies attaches profile cookies to a request only for TikTok hosts.
 func (c *Client) ApplyCookies(req *http.Request) {

@@ -75,11 +75,6 @@ var shellMediaFolders = []string{
 
 // --- raw JSON token helpers --------------------------------------------------
 
-func rawIsString(raw json.RawMessage) bool {
-	t := strings.TrimSpace(string(raw))
-	return strings.HasPrefix(t, "\"")
-}
-
 func rawIsBool(raw json.RawMessage) bool {
 	t := strings.TrimSpace(string(raw))
 	return t == "true" || t == "false"

@@ -107,7 +107,6 @@ const (
 	downloadRetryBaseS = 0.1
 	downloadRetryMaxS  = 0.5
 	downloadChunkSize  = 16 * 1024
-	defaultVerifyFP    = "verify_mh4yf0uq_rdjp1Xwt_OoTk_4Jrf_AS8H_sp31opbnJFre"
 )
 
 var regionTZ = map[string]string{
@@ -147,9 +146,8 @@ type API struct {
 	shutdownOnce sync.Once
 	sleepFn      func(float64) // test seam; nil uses real interruptible sleep
 
-	mu     sync.Mutex
-	odinID string
-	rng    *rand.Rand
+	mu  sync.Mutex
+	rng *rand.Rand
 }
 
 func normaliseTimeout(v float64) (connect, read float64) {
@@ -650,26 +648,6 @@ func (a *API) BrowserIdentity() map[string]string {
 }
 
 func (a *API) hasCookies() bool { return len(a.cookies) > 0 }
-
-func (a *API) odinIDValue() string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.odinID != "" {
-		return a.odinID
-	}
-	a.odinID = fingerprint.NewDeviceID()
-	return a.odinID
-}
-
-func (a *API) verifyFpValue() string {
-	for _, cp := range a.cookies {
-		name := strings.ToLower(strings.TrimSpace(cp.Name))
-		if (name == "verifyfp" || name == "__ac_verifyfp") && cp.Value != "" {
-			return cp.Value
-		}
-	}
-	return defaultVerifyFP
-}
 
 var (
 	_ = bytes.MinRead

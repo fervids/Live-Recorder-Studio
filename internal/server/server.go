@@ -58,10 +58,8 @@ type Server struct {
 	TestBuild bool
 	AppRoot   string
 
-	mu        sync.Mutex
-	sseCount  int
-	uiLast    time.Time
-	uiLastSet bool
+	mu       sync.Mutex
+	sseCount int
 
 	// Auxiliary loopback origins for preview media, configured by main.go.
 	originMu       sync.Mutex
@@ -133,20 +131,6 @@ func New(st *state.State, webFS fs.FS, testBuild bool, appRoot string) *Server {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(s.serveHTTP)
-}
-
-// TouchUI / UILive mirror touch_ui/ui_alive (launcher parity helpers).
-func (s *Server) TouchUI() {
-	s.mu.Lock()
-	s.uiLast = time.Now()
-	s.uiLastSet = true
-	s.mu.Unlock()
-}
-
-func (s *Server) UILive(maxAge time.Duration) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.uiLastSet && time.Since(s.uiLast) < maxAge
 }
 
 // ---------------------------------------------------------------------------
@@ -643,7 +627,6 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/feedback/replies":
 		s.feedbackRepliesHandler(w, r)
 	case p == "/api/ui/heartbeat":
-		s.TouchUI()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
 	case p == "/api/request-stats":
 		counts := metrics.Snapshot()
@@ -1182,7 +1165,6 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			s.fail(w, r, rerr)
 			return
 		}
-		s.TouchUI()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
 	case p == "/api/feedback":
 		s.feedbackHandler(w, r, ctx)
@@ -1196,7 +1178,6 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			return
 		}
 		s.OnShowWindow()
-		s.TouchUI()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
 	case p == "/api/cookie-gate/ack":
 		if _, rerr := body(); rerr != nil {

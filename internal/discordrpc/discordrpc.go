@@ -257,13 +257,6 @@ type SetActivityRequest struct {
 	Nonce string          `json:"nonce"`
 }
 
-// NewSetActivityRequest builds a SET_ACTIVITY payload for activity
-// (nil clears) with this process's pid and a fresh UUID nonce,
-// mirroring _set_activity_payload.
-func NewSetActivityRequest(activity *Activity) SetActivityRequest {
-	return newSetActivityRequest(activity, os.Getpid(), newUUIDString())
-}
-
 func newSetActivityRequest(activity *Activity, pid int, nonce string) SetActivityRequest {
 	var act *Activity
 	if activity != nil {
@@ -722,11 +715,6 @@ func (c *Client) Update(activity Activity) {
 	c.hasDesired = true
 	c.mu.Unlock()
 	c.wake()
-}
-
-// Clear removes the desired activity (Python's update(None)).
-func (c *Client) Clear() {
-	c.Update(Activity{})
 }
 
 // Status mirrors DiscordRpc.status().

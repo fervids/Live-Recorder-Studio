@@ -30,7 +30,7 @@ import (
 )
 
 // test_non_numeric_quality_level_does_not_break_sorting (_safe_level part)
-func TestPhase5SafeLevelTable(t *testing.T) {
+func TestSafeLevelTable(t *testing.T) {
 	if got := safeLevel("bad"); got != 0 {
 		t.Errorf("safeLevel(bad) = %d, want 0", got)
 	}
@@ -43,7 +43,7 @@ func TestPhase5SafeLevelTable(t *testing.T) {
 }
 
 // test_non_numeric_quality_level_does_not_break_sorting (parse part)
-func TestPhase5ParseRoomStreamsNonNumericLevel(t *testing.T) {
+func TestParseRoomStreamsNonNumericLevel(t *testing.T) {
 	payload := map[string]any{
 		"data": map[string]any{
 			"stream_url": map[string]any{
@@ -73,7 +73,7 @@ func TestPhase5ParseRoomStreamsNonNumericLevel(t *testing.T) {
 
 // test_resolve_stream_with_list_data_is_offline (parse-level port: list data
 // yields no streams, which is exactly what makes ResolveStream report offline)
-func TestPhase5ParseRoomStreamsListData(t *testing.T) {
+func TestParseRoomStreamsListData(t *testing.T) {
 	payload := map[string]any{
 		"status_code": float64(0),
 		"data":        []any{"unexpected-list"},
@@ -85,7 +85,7 @@ func TestPhase5ParseRoomStreamsListData(t *testing.T) {
 
 // test_fix_core redirect-gate classification (redirectIsGate level):
 // benign TikTok redirects are not country blocks; login/challenge segments are.
-func TestPhase5RedirectIsGateTable(t *testing.T) {
+func TestRedirectIsGateTable(t *testing.T) {
 	gates := []string{
 		"https://www.tiktok.com/login?next=/@x/live",
 		"https://www.tiktok.com/passport/login/",
@@ -109,7 +109,7 @@ func TestPhase5RedirectIsGateTable(t *testing.T) {
 	}
 }
 
-func TestPhase5ValidTikTokURLTable(t *testing.T) {
+func TestValidTikTokURLTable(t *testing.T) {
 	valid := []string{
 		"https://www.tiktok.com/@creator/live",
 		"https://tiktok.com/@creator/live",
@@ -135,7 +135,7 @@ func TestPhase5ValidTikTokURLTable(t *testing.T) {
 	}
 }
 
-func TestPhase5RoomCheckIsUnknownTable(t *testing.T) {
+func TestRoomCheckIsUnknownTable(t *testing.T) {
 	if !RoomCheckIsUnknown(&RateLimitedError{Msg: "waf", Status: 403}) {
 		t.Error("RateLimitedError must be unknown")
 	}
@@ -155,7 +155,7 @@ func TestPhase5RoomCheckIsUnknownTable(t *testing.T) {
 
 // test_invalid_timeout_falls_back_to_safe_defaults +
 // test_larger_configured_timeout_is_used_for_streaming (Go single-float form)
-func TestPhase5TimeoutNormalisation(t *testing.T) {
+func TestTimeoutNormalisation(t *testing.T) {
 	cases := []struct {
 		name          string
 		timeout       float64
@@ -187,7 +187,7 @@ func TestPhase5TimeoutNormalisation(t *testing.T) {
 // test_clean_reraise_after_cap_without_extra_requests,
 // test_mid_stream_failure_is_not_retried).
 
-func phase5HijackClose(t *testing.T, w http.ResponseWriter) {
+func hijackClose(t *testing.T, w http.ResponseWriter) {
 	t.Helper()
 	hj, ok := w.(http.Hijacker)
 	if !ok {
@@ -200,29 +200,29 @@ func phase5HijackClose(t *testing.T, w http.ResponseWriter) {
 	_ = conn.Close()
 }
 
-func phase5TestAPI(t *testing.T) *API {
+func testAPI(t *testing.T) *API {
 	t.Helper()
-	profile := fingerprint.NewProfile("136", "en-US", "", false, "auto", phase5Device())
-	shared := httpclient.NewClient("", nil, phase5Device(), profile, pacing.NewDefaultPacer(), 10, 30)
+	profile := fingerprint.NewProfile("136", "en-US", "", false, "auto", device())
+	shared := httpclient.NewClient("", nil, device(), profile, pacing.NewDefaultPacer(), 10, 30)
 	api := NewAPI(Options{SharedClient: shared, Profile: profile})
 	t.Cleanup(func() { api.Close(); shared.Close() })
 	return api
 }
 
-func phase5Device() string { return "12345678901234567890" }
+func device() string { return "12345678901234567890" }
 
-func TestPhase5DownloadTLSFailureBeforeFirstByteRetried(t *testing.T) {
+func TestDownloadTLSFailureBeforeFirstByteRetried(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if requests.Add(1) == 1 {
-			phase5HijackClose(t, w) // drops before any response byte
+			hijackClose(t, w) // drops before any response byte
 			return
 		}
 		_, _ = io.WriteString(w, "ab")
 	}))
 	defer srv.Close()
 
-	api := phase5TestAPI(t)
+	api := testAPI(t)
 	var chunks [][]byte
 	err := api.DownloadLiveStream(context.Background(), srv.URL+"/live.flv",
 		func(data []byte) bool { chunks = append(chunks, append([]byte(nil), data...)); return true })
@@ -241,7 +241,7 @@ func TestPhase5DownloadTLSFailureBeforeFirstByteRetried(t *testing.T) {
 	}
 }
 
-func TestPhase5DownloadMidStreamFailureNotRetried(t *testing.T) {
+func TestDownloadMidStreamFailureNotRetried(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -260,7 +260,7 @@ func TestPhase5DownloadMidStreamFailureNotRetried(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	api := phase5TestAPI(t)
+	api := testAPI(t)
 	var chunks [][]byte
 	err := api.DownloadLiveStream(context.Background(), srv.URL+"/live.flv",
 		func(data []byte) bool { chunks = append(chunks, append([]byte(nil), data...)); return true })
@@ -279,15 +279,15 @@ func TestPhase5DownloadMidStreamFailureNotRetried(t *testing.T) {
 	}
 }
 
-func TestPhase5DownloadRepeatedFailureCap(t *testing.T) {
+func TestDownloadRepeatedFailureCap(t *testing.T) {
 	var requests atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		phase5HijackClose(t, w)
+		hijackClose(t, w)
 	}))
 	defer srv.Close()
 
-	api := phase5TestAPI(t)
+	api := testAPI(t)
 	err := api.DownloadLiveStream(context.Background(), srv.URL+"/live.flv",
 		func([]byte) bool { return true })
 	if err == nil {
@@ -299,14 +299,14 @@ func TestPhase5DownloadRepeatedFailureCap(t *testing.T) {
 }
 
 // test_retry_disabled_callers_still_receive_the_raw_response
-func TestPhase5GetBrowserRetryDisabledReturnsRaw403(t *testing.T) {
+func TestGetBrowserRetryDisabledReturnsRaw403(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		_, _ = io.WriteString(w, "gate")
 	}))
 	defer srv.Close()
 
-	api := phase5TestAPI(t)
+	api := testAPI(t)
 	resp, err := api.getBrowser(context.Background(), srv.URL+"/@user/live", fingerprint.KindXHR, "", nil, true, false)
 	if err != nil {
 		t.Fatalf("getBrowser(retry=false): %v, want the raw response", err)
@@ -317,7 +317,7 @@ func TestPhase5GetBrowserRetryDisabledReturnsRaw403(t *testing.T) {
 }
 
 // test_download_carries_the_browser_media_header_set (loopback observation)
-func TestPhase5DownloadCarriesMediaHeaders(t *testing.T) {
+func TestDownloadCarriesMediaHeaders(t *testing.T) {
 	var gotUA, gotDest, gotMode, gotSite, gotRef string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotUA = r.Header.Get("User-Agent")
@@ -329,7 +329,7 @@ func TestPhase5DownloadCarriesMediaHeaders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	api := phase5TestAPI(t)
+	api := testAPI(t)
 	var chunks [][]byte
 	err := api.DownloadLiveStream(context.Background(), srv.URL+"/x.flv",
 		func(data []byte) bool { chunks = append(chunks, data); return true })

@@ -4,7 +4,7 @@
 // every field. Tracked creator handles are allowed. Anything outside the
 // allowlist — in particular URLs, filenames, cookies, room ids or free-text
 // messages — is rejected.
-// These lists must stay in sync with src/gui/webapp/telemetry.py.
+// These lists must stay in sync with internal/telemetry/telemetry.go.
 
 import type { EventType, FeedbackCategory, ValidEvent, ValidFeedback } from "./types";
 

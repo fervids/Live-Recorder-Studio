@@ -21,18 +21,18 @@ import (
 	"testing"
 )
 
-type phase5RTFunc func(*http.Request) (*http.Response, error)
+type rTFunc func(*http.Request) (*http.Response, error)
 
-func (f phase5RTFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f rTFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-// phase5ErrReader yields data once, then fails with err.
-type phase5ErrReader struct {
+// errReader yields data once, then fails with err.
+type errReader struct {
 	data []byte
 	err  error
 	done bool
 }
 
-func (r *phase5ErrReader) Read(p []byte) (int, error) {
+func (r *errReader) Read(p []byte) (int, error) {
 	if !r.done {
 		r.done = true
 		return copy(p, r.data), nil
@@ -40,7 +40,7 @@ func (r *phase5ErrReader) Read(p []byte) (int, error) {
 	return 0, r.err
 }
 
-func phase5Resp(status int, body io.Reader, header http.Header) *http.Response {
+func resp(status int, body io.Reader, header http.Header) *http.Response {
 	if header == nil {
 		header = http.Header{}
 	}
@@ -52,16 +52,16 @@ func phase5Resp(status int, body io.Reader, header http.Header) *http.Response {
 	}
 }
 
-func phase5TLSClient(t *testing.T, fn func(req *http.Request, call int32) (*http.Response, error)) (*Fetcher, *atomic.Int32) {
+func tLSClient(t *testing.T, fn func(req *http.Request, call int32) (*http.Response, error)) (*Fetcher, *atomic.Int32) {
 	t.Helper()
 	var calls atomic.Int32
-	rt := phase5RTFunc(func(req *http.Request) (*http.Response, error) {
+	rt := rTFunc(func(req *http.Request) (*http.Response, error) {
 		return fn(req, calls.Add(1))
 	})
 	return newTestFetcher(&http.Client{Transport: rt}), &calls
 }
 
-func phase5FLVStream(timestamps ...int64) []byte {
+func fLVStream(timestamps ...int64) []byte {
 	out := flvHeader()
 	for _, ts := range timestamps {
 		out = append(out, flvTag(ts, []byte("abc"), 18)...)
@@ -69,7 +69,7 @@ func phase5FLVStream(timestamps ...int64) []byte {
 	return out
 }
 
-func phase5CheckTimestamps(t *testing.T, out []byte, want []int64) {
+func checkTimestamps(t *testing.T, out []byte, want []int64) {
 	t.Helper()
 	for i, w := range want {
 		if got := tagTimestamp(out, i); got != w {
@@ -79,8 +79,8 @@ func phase5CheckTimestamps(t *testing.T, out []byte, want []int64) {
 }
 
 // test_preview_splices_large_jump (chunks deliberately broken across tags)
-func TestPhase5PipeFLVSplicesLargeJumpSingleResponse(t *testing.T) {
-	stream := phase5FLVStream(1000, 5_000_000, 5_000_040)
+func TestPipeFLVSplicesLargeJumpSingleResponse(t *testing.T) {
+	stream := fLVStream(1000, 5_000_000, 5_000_040)
 	srv := newFLVChunkServer(stream[:7], stream[7:20], stream[20:])
 	defer srv.Close()
 
@@ -96,7 +96,7 @@ func TestPhase5PipeFLVSplicesLargeJumpSingleResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PipeFLV: %v", err)
 	}
-	phase5CheckTimestamps(t, out, []int64{1000, 1040, 1080})
+	checkTimestamps(t, out, []int64{1000, 1040, 1080})
 	if len(splices) != 1 || splices[0] != 1 {
 		t.Errorf("splices = %v, want [1]", splices)
 	}
@@ -119,7 +119,7 @@ func newFLVChunkServer(chunks ...[]byte) *httptest.Server {
 }
 
 // test_preview_passes_non_flv_bytes_through
-func TestPhase5PipeFLVNonFLVThrough(t *testing.T) {
+func TestPipeFLVNonFLVThrough(t *testing.T) {
 	srv := newFLVChunkServer([]byte("not flv "), []byte("at all"))
 	defer srv.Close()
 
@@ -137,7 +137,7 @@ func TestPhase5PipeFLVNonFLVThrough(t *testing.T) {
 }
 
 // test_preview_stops_after_repeated_empty_reconnects (cap = 3 attempts)
-func TestPhase5PipeFLVEmptyReconnectCap(t *testing.T) {
+func TestPipeFLVEmptyReconnectCap(t *testing.T) {
 	var requests atomic.Int32
 	srv := newSrvForFlush(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
@@ -157,10 +157,10 @@ func TestPhase5PipeFLVEmptyReconnectCap(t *testing.T) {
 }
 
 // test_preview_emits_tags_from_two_reconnects_in_one_response
-func TestPhase5PipeFLVTwoReconnectsOneResponse(t *testing.T) {
-	first := phase5FLVStream(0, 40)
-	second := phase5FLVStream(500_000, 500_040)
-	third := append(phase5FLVStream(1_000_000, 1_000_040), phase5FLVStream(1_500_000, 1_500_040)...)
+func TestPipeFLVTwoReconnectsOneResponse(t *testing.T) {
+	first := fLVStream(0, 40)
+	second := fLVStream(500_000, 500_040)
+	third := append(fLVStream(1_000_000, 1_000_040), fLVStream(1_500_000, 1_500_040)...)
 	bodies := [][]byte{first, second, third}
 
 	var requests atomic.Int32
@@ -193,19 +193,19 @@ func TestPhase5PipeFLVTwoReconnectsOneResponse(t *testing.T) {
 	if strings.Count(string(out), "FLV") != 1 {
 		t.Error("extra FLV header leaked into output")
 	}
-	phase5CheckTimestamps(t, out, []int64{0, 40, 80, 120, 160, 200, 240, 280})
+	checkTimestamps(t, out, []int64{0, 40, 80, 120, 160, 200, 240, 280})
 	if got := requests.Load(); got != 3 {
 		t.Errorf("upstream requests = %d, want 3", got)
 	}
 }
 
 // test_preview_propagates_any_write_error_without_reconnecting
-func TestPhase5PipeFLVWriteErrorNoReconnect(t *testing.T) {
+func TestPipeFLVWriteErrorNoReconnect(t *testing.T) {
 	sentinel := errors.New("browser hung up")
 	var requests atomic.Int32
 	srv := newSrvForFlush(func(w http.ResponseWriter, _ *http.Request) {
 		requests.Add(1)
-		_, _ = w.Write(phase5FLVStream(1000))
+		_, _ = w.Write(fLVStream(1000))
 	})
 	defer srv.Close()
 
@@ -221,12 +221,12 @@ func TestPhase5PipeFLVWriteErrorNoReconnect(t *testing.T) {
 }
 
 // test_flv_retries_tls_failure_and_keeps_one_continuous_timeline (connect phase)
-func TestPhase5PipeFLVTLSConnectRetry(t *testing.T) {
-	f, calls := phase5TLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
+func TestPipeFLVTLSConnectRetry(t *testing.T) {
+	f, calls := tLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
 		if call == 1 {
 			return nil, &url.Error{Op: "Get", URL: "https://pull.tiktokcdn.com/live.flv", Err: errors.New("tls: handshake failure")}
 		}
-		return phase5Resp(200, strings.NewReader(string(phase5FLVStream(1000, 1040))), nil), nil
+		return resp(200, strings.NewReader(string(fLVStream(1000, 1040))), nil), nil
 	})
 	var out []byte
 	var splices []int
@@ -242,18 +242,18 @@ func TestPhase5PipeFLVTLSConnectRetry(t *testing.T) {
 	if got := calls.Load(); got != 2 {
 		t.Errorf("upstream calls = %d, want 2", got)
 	}
-	phase5CheckTimestamps(t, out, []int64{1000, 1040})
+	checkTimestamps(t, out, []int64{1000, 1040})
 }
 
 // test_flv_midstream_tls_error_resumes_without_duplicate_bytes
-func TestPhase5PipeFLVTLSMidstreamResumes(t *testing.T) {
-	first := phase5FLVStream(1000)
-	second := phase5FLVStream(2_000_000, 2_000_040)
-	f, calls := phase5TLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
+func TestPipeFLVTLSMidstreamResumes(t *testing.T) {
+	first := fLVStream(1000)
+	second := fLVStream(2_000_000, 2_000_040)
+	f, calls := tLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
 		if call == 1 {
-			return phase5Resp(200, &phase5ErrReader{data: first, err: errors.New("tls: decryption failed or bad record mac")}, nil), nil
+			return resp(200, &errReader{data: first, err: errors.New("tls: decryption failed or bad record mac")}, nil), nil
 		}
-		return phase5Resp(200, strings.NewReader(string(second)), nil), nil
+		return resp(200, strings.NewReader(string(second)), nil), nil
 	})
 	var out []byte
 	var splices []int
@@ -272,15 +272,15 @@ func TestPhase5PipeFLVTLSMidstreamResumes(t *testing.T) {
 	if strings.Count(string(out), "FLV") != 1 {
 		t.Error("extra FLV header in output (duplicate bytes across TLS resume)")
 	}
-	phase5CheckTimestamps(t, out, []int64{1000, 1040, 1080})
+	checkTimestamps(t, out, []int64{1000, 1040, 1080})
 	if len(splices) != 1 || splices[0] != 1 {
 		t.Errorf("splices = %v, want [1]", splices)
 	}
 }
 
 // test_flv_repeated_tls_errors_hit_the_cap (cap = 3 attempts)
-func TestPhase5PipeFLVRepeatedTLSCap(t *testing.T) {
-	f, calls := phase5TLSClient(t, func(req *http.Request, _ int32) (*http.Response, error) {
+func TestPipeFLVRepeatedTLSCap(t *testing.T) {
+	f, calls := tLSClient(t, func(req *http.Request, _ int32) (*http.Response, error) {
 		return nil, &url.Error{Op: "Get", URL: req.URL.String(), Err: errors.New("tls: handshake failure")}
 	})
 	err := f.PipeFLV(context.Background(), "https://pull.tiktokcdn.com/live.flv",
@@ -294,10 +294,10 @@ func TestPhase5PipeFLVRepeatedTLSCap(t *testing.T) {
 }
 
 // test_client_write_error_is_never_mistaken_for_upstream_tls (FLV path)
-func TestPhase5PipeFLVWriteTLSErrorNotRetried(t *testing.T) {
+func TestPipeFLVWriteTLSErrorNotRetried(t *testing.T) {
 	writeErr := errors.New("tls: client socket closed")
-	f, calls := phase5TLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
-		return phase5Resp(200, strings.NewReader(string(phase5FLVStream(1000))), nil), nil
+	f, calls := tLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
+		return resp(200, strings.NewReader(string(fLVStream(1000))), nil), nil
 	})
 	err := f.PipeFLV(context.Background(), "https://pull.tiktokcdn.com/live.flv",
 		func([]byte) error { return writeErr }, nil, nil, false)
@@ -310,12 +310,12 @@ func TestPhase5PipeFLVWriteTLSErrorNotRetried(t *testing.T) {
 }
 
 // test_retries_tls_once_then_rewrites_the_playlist
-func TestPhase5FetchPlaylistTLSRetry(t *testing.T) {
-	f, calls := phase5TLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
+func TestFetchPlaylistTLSRetry(t *testing.T) {
+	f, calls := tLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
 		if call == 1 {
 			return nil, errors.New("tls: handshake failure")
 		}
-		return phase5Resp(200, strings.NewReader("#EXTM3U\n#EXTINF:1,\nsegment.ts\n"), nil), nil
+		return resp(200, strings.NewReader("#EXTM3U\n#EXTINF:1,\nsegment.ts\n"), nil), nil
 	})
 	text, err := f.FetchPlaylist(context.Background(), "https://pull.tiktokcdn.com/live/index.m3u8", "creator", 0)
 	if err != nil {
@@ -330,8 +330,8 @@ func TestPhase5FetchPlaylistTLSRetry(t *testing.T) {
 }
 
 // test_repeated_tls_errors_hit_the_cap_without_raw_tls_text (playlist path)
-func TestPhase5FetchPlaylistRepeatedTLSCapNoRawText(t *testing.T) {
-	f, calls := phase5TLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
+func TestFetchPlaylistRepeatedTLSCapNoRawText(t *testing.T) {
+	f, calls := tLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
 		return nil, errors.New("secret TLS details")
 	})
 	_, err := f.FetchPlaylist(context.Background(), "https://pull.tiktokcdn.com/live/index.m3u8", "creator", 0)
@@ -347,13 +347,13 @@ func TestPhase5FetchPlaylistRepeatedTLSCapNoRawText(t *testing.T) {
 }
 
 // test_retries_tls_connect_failure (asset path)
-func TestPhase5PipeAssetTLSConnectRetry(t *testing.T) {
+func TestPipeAssetTLSConnectRetry(t *testing.T) {
 	allowAllForTest(t)
-	f, calls := phase5TLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
+	f, calls := tLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
 		if call == 1 {
 			return nil, errors.New("tls: handshake failure")
 		}
-		return phase5Resp(200, strings.NewReader("ab"), nil), nil
+		return resp(200, strings.NewReader("ab"), nil), nil
 	})
 	var out []byte
 	err := f.PipeAsset(context.Background(), "https://pull.tiktokcdn.com/segment.ts",
@@ -370,13 +370,13 @@ func TestPhase5PipeAssetTLSConnectRetry(t *testing.T) {
 }
 
 // test_midstream_tls_error_does_not_duplicate_segment_bytes (asset path)
-func TestPhase5PipeAssetMidstreamDropNoDuplicate(t *testing.T) {
+func TestPipeAssetMidstreamDropNoDuplicate(t *testing.T) {
 	allowAllForTest(t)
-	f, calls := phase5TLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
+	f, calls := tLSClient(t, func(_ *http.Request, call int32) (*http.Response, error) {
 		if call == 1 {
-			return phase5Resp(200, &phase5ErrReader{data: []byte("first chunk"), err: errors.New("tls: record layer failure")}, nil), nil
+			return resp(200, &errReader{data: []byte("first chunk"), err: errors.New("tls: record layer failure")}, nil), nil
 		}
-		return phase5Resp(200, strings.NewReader("second copy"), nil), nil
+		return resp(200, strings.NewReader("second copy"), nil), nil
 	})
 	var out []byte
 	err := f.PipeAsset(context.Background(), "https://pull.tiktokcdn.com/segment.ts",
@@ -393,11 +393,11 @@ func TestPhase5PipeAssetMidstreamDropNoDuplicate(t *testing.T) {
 }
 
 // test_write_error_during_emit_still_propagates (asset path)
-func TestPhase5PipeAssetWriteErrorPropagates(t *testing.T) {
+func TestPipeAssetWriteErrorPropagates(t *testing.T) {
 	allowAllForTest(t)
 	sentinel := errors.New("tls: client socket closed")
-	f, calls := phase5TLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
-		return phase5Resp(200, strings.NewReader("ab"), nil), nil
+	f, calls := tLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
+		return resp(200, strings.NewReader("ab"), nil), nil
 	})
 	err := f.PipeAsset(context.Background(), "https://pull.tiktokcdn.com/segment.ts",
 		func([]byte) error { return sentinel }, nil)
@@ -410,10 +410,10 @@ func TestPhase5PipeAssetWriteErrorPropagates(t *testing.T) {
 }
 
 // test_write_errors_propagate_and_upstream_errors_do_not (asset upstream drop)
-func TestPhase5PipeAssetUpstreamDropSwallowed(t *testing.T) {
+func TestPipeAssetUpstreamDropSwallowed(t *testing.T) {
 	allowAllForTest(t)
-	f, _ := phase5TLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
-		return phase5Resp(200, &phase5ErrReader{data: []byte("aa"), err: errors.New("upstream dropped")}, nil), nil
+	f, _ := tLSClient(t, func(_ *http.Request, _ int32) (*http.Response, error) {
+		return resp(200, &errReader{data: []byte("aa"), err: errors.New("upstream dropped")}, nil), nil
 	})
 	var written [][]byte
 	err := f.PipeAsset(context.Background(), "https://pull.tiktokcdn.com/a.ts",
@@ -427,21 +427,21 @@ func TestPhase5PipeAssetUpstreamDropSwallowed(t *testing.T) {
 }
 
 // test_safe_get_disables_redirects_and_revalidates_each_hop (Go safeGet shape)
-type phase5TrackingBody struct {
+type trackingBody struct {
 	io.Reader
 	closed atomic.Bool
 }
 
-func (b *phase5TrackingBody) Close() error { b.closed.Store(true); return nil }
+func (b *trackingBody) Close() error { b.closed.Store(true); return nil }
 
-func TestPhase5SafeGetRedirectToDisallowedRejected(t *testing.T) {
+func TestSafeGetRedirectToDisallowedRejected(t *testing.T) {
 	orig := allowedChecker
 	allowedChecker = func(u string) bool { return !strings.Contains(u, "evil.example") }
 	t.Cleanup(func() { allowedChecker = orig })
 
-	body := &phase5TrackingBody{Reader: strings.NewReader("")}
+	body := &trackingBody{Reader: strings.NewReader("")}
 	var calls atomic.Int32
-	rt := phase5RTFunc(func(_ *http.Request) (*http.Response, error) {
+	rt := rTFunc(func(_ *http.Request) (*http.Response, error) {
 		calls.Add(1)
 		hdr := http.Header{}
 		hdr.Set("Location", "https://evil.example/secret")
@@ -461,7 +461,7 @@ func TestPhase5SafeGetRedirectToDisallowedRejected(t *testing.T) {
 }
 
 // test_allowed_uses_exact_hosts_and_https + rejects_private_or_mixed_dns_answers
-func TestPhase5AllowedExactHostsWithDNSStub(t *testing.T) {
+func TestAllowedExactHostsWithDNSStub(t *testing.T) {
 	orig := dnsLookupIPAddr
 	defer func() { dnsLookupIPAddr = orig }()
 	dnsLookupIPAddr = func(context.Context, string) ([]netip.Addr, error) {

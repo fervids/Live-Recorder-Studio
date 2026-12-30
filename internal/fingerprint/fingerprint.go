@@ -232,11 +232,6 @@ func (p *Profile) brands() string {
 	return `"Chromium";v="` + v + `", "Google Chrome";v="` + v + `", "Not.A/Brand";v="99"`
 }
 
-func (p *Profile) fullVersions() string {
-	b := p.Build
-	return `"Chromium";v="` + b + `", "Google Chrome";v="` + b + `", "Not.A/Brand";v="99.0.0.0"`
-}
-
 func (p *Profile) baseHeaders(withHints bool) map[string]string {
 	headers := map[string]string{
 		"User-Agent":      p.UserAgent(),

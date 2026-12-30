@@ -158,10 +158,6 @@ func (s *State) pollInterval() int64 {
 	return pollIntervalFrom(s.SettingsSnapshot())
 }
 
-func (s *State) maxDetectDelay() float64 {
-	return maxDetectDelayFrom(s.SettingsSnapshot())
-}
-
 func (s *State) requestTimeoutS() float64 {
 	v := toFloatLoose(s.Setting("request_timeout_s"), 15)
 	if v == 0 {
@@ -477,12 +473,6 @@ func pacedDelaySnap(settings map[string]any, pacer *pacing.Pacer, delaySec float
 		}
 	}
 	return delay
-}
-
-// pacedDelay mirrors _paced_delay. MUST NOT be called with s.mu held
-// (it snapshots settings, which locks); locked callers use pacedDelaySnap.
-func (s *State) pacedDelay(delaySec float64, autoRecord bool) float64 {
-	return pacedDelaySnap(s.SettingsSnapshot(), s.buildPacer(), delaySec, autoRecord)
 }
 
 func pollIntervalFrom(settings map[string]any) int64 {

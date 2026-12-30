@@ -11,7 +11,7 @@ import (
 
 // test_unresolvable_ffprobe_keeps_zero_defaults +
 // test_failed_probe_keeps_fps_default_30
-func TestPhase5MetadataDefaultsOnProbeFailure(t *testing.T) {
+func TestMetadataDefaultsOnProbeFailure(t *testing.T) {
 	mustFFmpeg(t) // ffprobe sibling normally rides along; probe failure is the point
 	dir := t.TempDir()
 	rec := filepath.Join(dir, "rec.mp4")
@@ -31,7 +31,7 @@ func TestPhase5MetadataDefaultsOnProbeFailure(t *testing.T) {
 }
 
 // test_delete_readonly_recording_succeeds
-func TestPhase5DeleteReadonlyRecordingSucceeds(t *testing.T) {
+func TestDeleteReadonlyRecordingSucceeds(t *testing.T) {
 	lib, out, _ := newTestLibrary(t)
 	rec := filepath.Join(out, "creator1", "readonly.mp4")
 	writeFile(t, rec, "video")

@@ -195,17 +195,6 @@ func (m *Manager) Channel() string {
 	return m.channel
 }
 
-func (m *Manager) SetChannel(channel string) {
-	channel = strings.TrimSpace(strings.ToLower(channel))
-	if channel != "stable" && channel != "beta" {
-		channel = "stable"
-	}
-	m.mu.Lock()
-	m.channel = channel
-	m.status.Channel = channel
-	m.mu.Unlock()
-}
-
 func (m *Manager) Status() map[string]any {
 	m.mu.Lock()
 	defer m.mu.Unlock()

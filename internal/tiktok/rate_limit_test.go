@@ -43,13 +43,13 @@ func (c *fakeGuardClock) advance(seconds float64) {
 func rateLimitTestAPI(t *testing.T, guard *pacing.Guard, clock *fakeGuardClock) *API {
 	t.Helper()
 	t.Cleanup(pacing.ResetGlobalGuardForTest)
-	profile := fingerprint.NewProfile("136", "en-US", "", false, "auto", phase5Device())
+	profile := fingerprint.NewProfile("136", "en-US", "", false, "auto", device())
 	pacer := pacing.NewDefaultPacer()
 	if guard != nil {
 		pacer.SetGuardForTest(guard)
 	}
 	pacer.SetRNGForTest(rand.New(rand.NewSource(7)))
-	shared := httpclient.NewClient("", nil, phase5Device(), profile, pacer, 10, 30)
+	shared := httpclient.NewClient("", nil, device(), profile, pacer, 10, 30)
 	api := NewAPI(Options{SharedClient: shared, Profile: profile, Pacer: pacer})
 	if clock != nil {
 		api.sleepFn = clock.advance

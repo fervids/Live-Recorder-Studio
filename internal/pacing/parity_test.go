@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// phase5TestPacer builds a pacer over a caller-owned mutable clock.
-func phase5TestPacer(policy Policy, now *float64, seed int64) *Pacer {
+// testPacer builds a pacer over a caller-owned mutable clock.
+func testPacer(policy Policy, now *float64, seed int64) *Pacer {
 	p := NewPacer(policy)
 	p.SetClockForTest(func() float64 { return *now })
 	p.SetRNGForTest(rand.New(rand.NewSource(seed)))
@@ -21,9 +21,9 @@ func phase5TestPacer(policy Policy, now *float64, seed int64) *Pacer {
 }
 
 // test_next_gap_is_lognormal_with_occasional_long_pause
-func TestPhase5NextGapLognormalBounds(t *testing.T) {
+func TestNextGapLognormalBounds(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 123)
+	p := testPacer(DefaultPolicy(), &now, 123)
 	var sleeps []float64
 	p.SetSleepForTest(func(s float64) { sleeps = append(sleeps, s) })
 
@@ -67,9 +67,9 @@ func TestPhase5NextGapLognormalBounds(t *testing.T) {
 }
 
 // test_burst_gap_is_shorter_than_cold_gap
-func TestPhase5BurstGapShorterThanCold(t *testing.T) {
+func TestBurstGapShorterThanCold(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 123)
+	p := testPacer(DefaultPolicy(), &now, 123)
 	if d := p.Reserve("api"); d != 0 {
 		t.Fatalf("first reserve = %v, want 0", d)
 	}
@@ -87,12 +87,12 @@ func TestPhase5BurstGapShorterThanCold(t *testing.T) {
 }
 
 // test_disabled_pacing_yields_zero_gaps
-func TestPhase5DisabledPacingZeroGaps(t *testing.T) {
+func TestDisabledPacingZeroGaps(t *testing.T) {
 	now := 1000.0
 	policy := DefaultPolicy()
 	policy.Enabled = false
 	policy.RespectRetryAfter = false
-	p := phase5TestPacer(policy, &now, 1)
+	p := testPacer(policy, &now, 1)
 	if d := p.NextGap("api"); d != 0 {
 		t.Errorf("disabled NextGap = %v, want 0", d)
 	}
@@ -110,9 +110,9 @@ func TestPhase5DisabledPacingZeroGaps(t *testing.T) {
 // test_wait_turn_sleeps_exactly_the_computed_gap
 // Go's WaitTurn computes NextGap internally (no method stub seam), so this
 // asserts the observable contract: one sleep of a positive computed delay.
-func TestPhase5WaitTurnSleepsComputedGap(t *testing.T) {
+func TestWaitTurnSleepsComputedGap(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 7)
+	p := testPacer(DefaultPolicy(), &now, 7)
 	var sleeps []float64
 	p.SetSleepForTest(func(s float64) { sleeps = append(sleeps, s) })
 	p.NextGap("api") // prime lastCall so WaitTurn's gap is absolute, not first-call cooldown
@@ -127,9 +127,9 @@ func TestPhase5WaitTurnSleepsComputedGap(t *testing.T) {
 }
 
 // test_next_delay_is_bounded_and_centered_on_base (lognormal profile)
-func TestPhase5NextDelayLognormalCentered(t *testing.T) {
+func TestNextDelayLognormalCentered(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 7)
+	p := testPacer(DefaultPolicy(), &now, 7)
 	sum := 0.0
 	for i := 0; i < 600; i++ {
 		v := p.NextDelay(10.0, "api")
@@ -144,9 +144,9 @@ func TestPhase5NextDelayLognormalCentered(t *testing.T) {
 }
 
 // test_adaptive_factor_rises_after_429_and_decays_after_clean_calls
-func TestPhase5Adaptive429RisesAndDecays(t *testing.T) {
+func TestAdaptive429RisesAndDecays(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 1)
+	p := testPacer(DefaultPolicy(), &now, 1)
 	before := p.AdaptiveFactor()
 	p.RecordOutcome("api", 429, 500, nil)
 	throttled := p.AdaptiveFactor()
@@ -165,9 +165,9 @@ func TestPhase5Adaptive429RisesAndDecays(t *testing.T) {
 }
 
 // test_retry_delay_honors_retry_after_and_clamps_to_cap
-func TestPhase5RetryDelayHonorsRetryAfterAndCap(t *testing.T) {
+func TestRetryDelayHonorsRetryAfterAndCap(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 1) // RetryAfterCapS defaults to 1800
+	p := testPacer(DefaultPolicy(), &now, 1) // RetryAfterCapS defaults to 1800
 	h := http.Header{}
 	h.Set("Retry-After", "5")
 	delay := p.RetryDelay(429, h, 1)
@@ -189,7 +189,7 @@ func TestPhase5RetryDelayHonorsRetryAfterAndCap(t *testing.T) {
 }
 
 // test_retry_after_seconds_parses_numbers_strings_and_http_dates + rejects_garbage
-func TestPhase5RetryAfterParsingTable(t *testing.T) {
+func TestRetryAfterParsingTable(t *testing.T) {
 	// Reference instant: 2026-01-02 03:04:05 UTC.
 	now := float64(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC).Unix())
 	for _, tc := range []struct {
@@ -219,10 +219,10 @@ func TestPhase5RetryAfterParsingTable(t *testing.T) {
 }
 
 // test_phase_offset_is_bounded_and_stable_across_instances
-func TestPhase5PhaseOffsetAcrossInstances(t *testing.T) {
+func TestPhaseOffsetAcrossInstances(t *testing.T) {
 	now := 1000.0
-	first := phase5TestPacer(DefaultPolicy(), &now, 1)
-	second := phase5TestPacer(DefaultPolicy(), &now, 999)
+	first := testPacer(DefaultPolicy(), &now, 1)
+	second := testPacer(DefaultPolicy(), &now, 999)
 	for _, key := range []string{"creator", "room-42", ""} {
 		v := first.PhaseOffset(key)
 		if v < 0.0 || v >= 1.0 {
@@ -235,16 +235,16 @@ func TestPhase5PhaseOffsetAcrossInstances(t *testing.T) {
 }
 
 // test_cooldown_is_included_in_gap_reserve_and_next_delay
-func TestPhase5CooldownIncludedInGap(t *testing.T) {
+func TestCooldownIncludedInGap(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 1)
+	p := testPacer(DefaultPolicy(), &now, 1)
 	h := http.Header{}
 	h.Set("Retry-After", "5")
 	p.RetryDelay(429, h, 0) // sets a 5s cooldown at the frozen clock
 	if got := p.NextGap("api"); got != 5.0 {
 		t.Errorf("first NextGap under cooldown = %v, want exactly the 5s cooldown", got)
 	}
-	p2 := phase5TestPacer(DefaultPolicy(), &now, 1)
+	p2 := testPacer(DefaultPolicy(), &now, 1)
 	p2.RetryDelay(429, h, 0)
 	if got := p2.Reserve("api"); got != 5.0 {
 		t.Errorf("first Reserve under cooldown = %v, want exactly the 5s cooldown", got)
@@ -252,9 +252,9 @@ func TestPhase5CooldownIncludedInGap(t *testing.T) {
 }
 
 // test_record_outcome_caps_retry_after_cooldown
-func TestPhase5RecordOutcomeCapsRetryAfter(t *testing.T) {
+func TestRecordOutcomeCapsRetryAfter(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 1)
+	p := testPacer(DefaultPolicy(), &now, 1)
 	p.RecordOutcome("api", 200, 100, "99999")
 	if cd := p.CooldownRemaining(); cd != 1800.0 {
 		t.Errorf("cooldown from oversized Retry-After = %v, want capped 1800", cd)
@@ -262,9 +262,9 @@ func TestPhase5RecordOutcomeCapsRetryAfter(t *testing.T) {
 }
 
 // test_non_finite_inputs_never_overflow
-func TestPhase5NonFiniteInputsNeverOverflow(t *testing.T) {
+func TestNonFiniteInputsNeverOverflow(t *testing.T) {
 	now := 1000.0
-	p := phase5TestPacer(DefaultPolicy(), &now, 1)
+	p := testPacer(DefaultPolicy(), &now, 1)
 	for _, base := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
 		d := p.NextDelay(base, "api")
 		if math.IsNaN(d) || math.IsInf(d, 0) || d < 0 {

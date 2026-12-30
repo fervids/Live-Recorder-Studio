@@ -569,7 +569,7 @@ func TestEnduranceHLSConvertsValidCapture(t *testing.T) {
 		t.Skip("ffmpeg not available")
 	}
 	out := filepath.Join(t.TempDir(), "hls_flv.mp4")
-	flvBytes, _ := phase5RealFLV(t)
+	flvBytes, _ := realFLV(t)
 	if err := os.WriteFile(out, flvBytes, 0o644); err != nil {
 		t.Fatal(err)
 	}

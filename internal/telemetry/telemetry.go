@@ -236,9 +236,6 @@ func resolveEndpoint(endpoint string) string {
 	return defaultEndpoint()
 }
 
-// DefaultEndpointFromEnv mirrors Python's default_endpoint().
-func DefaultEndpointFromEnv() string { return defaultEndpoint() }
-
 func defaultEndpoint() string {
 	if ep := strings.TrimSpace(os.Getenv(endpointEnv)); ep != "" {
 		return ep
@@ -667,23 +664,6 @@ func ErasePendingIfNeeded(stateFilePath, endpoint string) bool {
 	c.forgetPending = &ack
 	c.saveLocked()
 	return ok
-}
-
-// Forget asks the server to delete this installation's data (best effort).
-// timeoutS <= 0 means the Python NETWORK_TIMEOUT_S default of 5s.
-func (c *Client) Forget(timeoutS float64) bool {
-	if timeoutS <= 0 {
-		timeoutS = NetworkTimeoutS
-	}
-	c.mu.Lock()
-	install := c.installID
-	ep := c.endpoint
-	c.mu.Unlock()
-	if ep == "" {
-		return false
-	}
-	payload := encodeObject([]kvPair{{k: "install_id", v: install}})
-	return c.postOutcome(c.urlSuffix("/api/telemetry/forget"), payload, timeoutS) == "ok"
 }
 
 // ------------------------------------------------------------------ events

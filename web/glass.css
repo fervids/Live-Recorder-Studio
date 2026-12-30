@@ -243,7 +243,7 @@ body[data-theme="light"]::after  { background: radial-gradient(circle, rgba(120,
   -webkit-backdrop-filter: blur(18px) saturate(1.4);
   box-shadow: var(--glass-rim), 0 14px 40px rgba(0,0,0,.42);
 }
-.request-cell, .chart, .cookie-row, .edit-tooltip, .scrub-tooltip, .zoom-group {
+.request-cell, .chart, .cookie-row, .edit-tooltip, .zoom-group {
   background: var(--glass-bg-2);
   border: 1px solid var(--glass-border-2);
   box-shadow: var(--glass-rim);

@@ -16,7 +16,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 )
 
-func TestPhase5QuickAddFreshSuccessAndExistingNoDuplicate(t *testing.T) {
+func TestQuickAddFreshSuccessAndExistingNoDuplicate(t *testing.T) {
 	s := newTestState(t, nil)
 	s.fetchOverride = func(username, _, _ string) liveinfo.Info {
 		return liveinfo.Info{IsLive: true, Username: username, RoomID: "999", Viewers: 42}
@@ -40,7 +40,7 @@ func TestPhase5QuickAddFreshSuccessAndExistingNoDuplicate(t *testing.T) {
 	}
 }
 
-func TestPhase5QuickAddFailureIsSanitised(t *testing.T) {
+func TestQuickAddFailureIsSanitised(t *testing.T) {
 	s := newTestState(t, nil)
 	s.fetchOverride = func(string, string, string) liveinfo.Info {
 		return liveinfo.Info{IsUnknown: true, Error: "raw secret boom https://cdn/signed?token=TOPSECRET"}
@@ -58,7 +58,7 @@ func TestPhase5QuickAddFailureIsSanitised(t *testing.T) {
 	}
 }
 
-func TestPhase5QuickAddCancelledBeforeStart(t *testing.T) {
+func TestQuickAddCancelledBeforeStart(t *testing.T) {
 	s := newTestState(t, nil)
 	cancelled := make(chan struct{})
 	close(cancelled)
@@ -71,7 +71,7 @@ func TestPhase5QuickAddCancelledBeforeStart(t *testing.T) {
 	}
 }
 
-func TestPhase5QuickAddConcurrentSameNameSharesCheck(t *testing.T) {
+func TestQuickAddConcurrentSameNameSharesCheck(t *testing.T) {
 	s := newTestState(t, nil)
 	var fetchCalls atomic.Int32
 	entered := make(chan struct{}, 1)
@@ -131,7 +131,7 @@ func TestPhase5QuickAddConcurrentSameNameSharesCheck(t *testing.T) {
 	}
 }
 
-func TestPhase5CookieListEntryOperations(t *testing.T) {
+func TestCookieListEntryOperations(t *testing.T) {
 	s := newTestState(t, nil)
 	seed := []any{
 		map[string]any{"name": "A", "cookies": map[string]any{"sessionid": "a"}},
@@ -212,21 +212,21 @@ func TestPhase5CookieListEntryOperations(t *testing.T) {
 	}
 }
 
-func TestPhase5ConcurrentSettingsKeepBoth(t *testing.T) {
+func TestConcurrentSettingsKeepBoth(t *testing.T) {
 	s := newTestState(t, nil)
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			key := "phase5_test_key_" + string(rune('a'+i))
+			key := "_test_key_" + string(rune('a'+i))
 			s.ApplySettings(map[string]any{key: i})
 		}(i)
 	}
 	wg.Wait()
 	snap := s.SettingsSnapshot()
 	for i := 0; i < 16; i++ {
-		key := "phase5_test_key_" + string(rune('a'+i))
+		key := "_test_key_" + string(rune('a'+i))
 		if _, ok := snap[key]; !ok {
 			t.Errorf("setting %q lost under concurrent updates", key)
 		}

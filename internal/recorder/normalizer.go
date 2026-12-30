@@ -31,10 +31,6 @@ type FlvTimestampNormalizer struct {
 // the recorder package (preview piping lives in internal/stream).
 func (n *FlvTimestampNormalizer) Splices() int { return n.splices }
 
-func (n *FlvTimestampNormalizer) Reconnects() int { return n.reconnects }
-
-func (n *FlvTimestampNormalizer) AvcConfigChanged() bool { return n.avcConfigChanged }
-
 func NewFlvTimestampNormalizer() *FlvTimestampNormalizer {
 	return &FlvTimestampNormalizer{
 		lastTSByType: map[byte]int64{},
@@ -92,15 +88,6 @@ func (n *FlvTimestampNormalizer) Feed(chunk []byte) []byte {
 		n.pendingResync = true
 	}
 	return out
-}
-
-func (n *FlvTimestampNormalizer) partialHeaderPending() bool {
-	tail := n.buffer
-	if len(tail) > 12 {
-		tail = tail[len(tail)-12:]
-	}
-	i := bytes.LastIndex(tail, []byte("FLV"))
-	return i >= 0 && len(tail)-i < 13
 }
 
 func (n *FlvTimestampNormalizer) findReconnectHeader() (int, int, bool) {

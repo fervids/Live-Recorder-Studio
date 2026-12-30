@@ -20,22 +20,22 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/pacing"
 )
 
-var phase5Cookies = []CookiePair{
+var cookies = []CookiePair{
 	{Name: "sessionid", Value: "SECRET_SESSION"},
 	{Name: "sessionid_ss", Value: "SECRET_SESSION_SS"},
 	{Name: "msToken", Value: "SECRET_MS_TOKEN"},
 }
 
-const phase5DeviceID = "12345678901234567890"
+const deviceID = "12345678901234567890"
 
-func phase5TestClient(t *testing.T, cookies []CookiePair) *Client {
+func testClient(t *testing.T, cookies []CookiePair) *Client {
 	t.Helper()
-	c := NewClient("", cookies, phase5DeviceID, fingerprint.DefaultProfile(), pacing.NewDefaultPacer(), 10, 30)
+	c := NewClient("", cookies, deviceID, fingerprint.DefaultProfile(), pacing.NewDefaultPacer(), 10, 30)
 	t.Cleanup(c.Close)
 	return c
 }
 
-func phase5LowerBlob(headers map[string]string) string {
+func lowerBlob(headers map[string]string) string {
 	parts := []string{}
 	for k, v := range headers {
 		parts = append(parts, strings.ToLower(k)+"="+strings.ToLower(v))
@@ -44,16 +44,16 @@ func phase5LowerBlob(headers map[string]string) string {
 }
 
 // test_third_party_headers_never_leak_cookies_hints_or_device
-func TestPhase5ThirdPartyHeadersNoLeak(t *testing.T) {
-	c := phase5TestClient(t, phase5Cookies)
+func TestThirdPartyHeadersNoLeak(t *testing.T) {
+	c := testClient(t, cookies)
 	cases := []struct{ kind, url string }{
 		{fingerprint.KindAPI, "https://tikrec.com/api/room?id=1"},
 		{fingerprint.KindAPI, "https://tiktok.eulerstream.com/api/room?id=1"},
 		{fingerprint.KindMedia, "https://v16-default.tiktokcdn.com/video.flv"},
 	}
 	for _, tc := range cases {
-		blob := phase5LowerBlob(c.HeadersFor(tc.kind, tc.url, ""))
-		for _, secret := range []string{"secret_session", "secret_session_ss", "secret_ms_token", phase5DeviceID} {
+		blob := lowerBlob(c.HeadersFor(tc.kind, tc.url, ""))
+		for _, secret := range []string{"secret_session", "secret_session_ss", "secret_ms_token", deviceID} {
 			if strings.Contains(blob, secret) {
 				t.Errorf("%s %s leaked %q: %s", tc.kind, tc.url, secret, blob)
 			}
@@ -68,15 +68,15 @@ func TestPhase5ThirdPartyHeadersNoLeak(t *testing.T) {
 
 // test_tiktok_headers_keep_cookies_hints_and_device
 // test_real_jar_cookies_are_scoped_to_tiktok + no_domainless_fallback_for_minimal_jars
-func TestPhase5TikTokHeadersKeepHintsAndScopedCookies(t *testing.T) {
-	c := phase5TestClient(t, phase5Cookies)
+func TestTikTokHeadersKeepHintsAndScopedCookies(t *testing.T) {
+	c := testClient(t, cookies)
 	const url = "https://www.tiktok.com/@creator/live"
 	headers := c.HeadersFor(fingerprint.KindNav, url, "")
-	blob := phase5LowerBlob(headers)
+	blob := lowerBlob(headers)
 	if !strings.Contains(blob, "sec-ch-ua") {
 		t.Errorf("tiktok nav headers missing client hints: %s", blob)
 	}
-	if got := headers["X-Device-Id"]; got != phase5DeviceID {
+	if got := headers["X-Device-Id"]; got != deviceID {
 		t.Errorf("X-Device-Id = %q, want the device id on first-party nav", got)
 	}
 
@@ -93,7 +93,7 @@ func TestPhase5TikTokHeadersKeepHintsAndScopedCookies(t *testing.T) {
 	}
 
 	// Minimal (empty) jar: nothing is invented for any host.
-	empty := phase5TestClient(t, nil)
+	empty := testClient(t, nil)
 	req2 := httptest.NewRequest("GET", url, nil)
 	empty.ApplyCookies(req2)
 	if cookie := req2.Header.Get("Cookie"); cookie != "" {
@@ -102,7 +102,7 @@ func TestPhase5TikTokHeadersKeepHintsAndScopedCookies(t *testing.T) {
 }
 
 // test_proxy_credentials_are_never_logged / test_cookie_values_are_never_logged (redact seam)
-func TestPhase5RedactStripsCredentials(t *testing.T) {
+func TestRedactStripsCredentials(t *testing.T) {
 	raw := "failed http://proxy-user:harbor-secret@proxy.local:8080/p?x=1 token=abc"
 	out := Redact(raw)
 	if strings.Contains(out, "harbor-secret") || strings.Contains(out, "proxy-user") {
@@ -118,37 +118,37 @@ func TestPhase5RedactStripsCredentials(t *testing.T) {
 }
 
 // test_close_is_idempotent_and_does_not_double_close_aliases (Go shape)
-func TestPhase5CloseIdempotent(t *testing.T) {
-	c := NewClient("", nil, phase5DeviceID, fingerprint.DefaultProfile(), pacing.NewDefaultPacer(), 10, 30)
+func TestCloseIdempotent(t *testing.T) {
+	c := NewClient("", nil, deviceID, fingerprint.DefaultProfile(), pacing.NewDefaultPacer(), 10, 30)
 	c.Close()
 	c.Close() // must not panic or double-close
 }
 
-type phase5TimeoutError struct{}
+type timeoutError struct{}
 
-func (phase5TimeoutError) Error() string   { return "i/o timeout" }
-func (phase5TimeoutError) Timeout() bool   { return true }
-func (phase5TimeoutError) Temporary() bool { return true }
+func (timeoutError) Error() string   { return "i/o timeout" }
+func (timeoutError) Timeout() bool   { return true }
+func (timeoutError) Temporary() bool { return true }
 
-type phase5WrapErr struct{ err error }
+type wrapErr struct{ err error }
 
-func (w phase5WrapErr) Error() string { return "wrapped: " + w.err.Error() }
-func (w phase5WrapErr) Unwrap() error { return w.err }
+func (w wrapErr) Error() string { return "wrapped: " + w.err.Error() }
+func (w wrapErr) Unwrap() error { return w.err }
 
 // test_classifies_tls_transport_errors_and_chained_causes /
 // test_does_not_classify_disk_or_configuration_errors (Go adaptation:
 // genuine crypto/tls types, net.Error timeouts, EOF, ECONNRESET chains;
 // plain disk/config errors stay non-transient).
-func TestPhase5IsTransientTransportErrorTable(t *testing.T) {
+func TestIsTransientTransportErrorTable(t *testing.T) {
 	transient := map[string]error{
 		"tls record header":   &cryptotls.RecordHeaderError{},
-		"wrapped tls record":  phase5WrapErr{err: &cryptotls.RecordHeaderError{}},
-		"timeout net error":   phase5TimeoutError{},
+		"wrapped tls record":  wrapErr{err: &cryptotls.RecordHeaderError{}},
+		"timeout net error":   timeoutError{},
 		"eof":                 io.EOF,
 		"wrapped unexpected":  fmt.Errorf("read: %w", io.ErrUnexpectedEOF),
 		"connection reset":    &net.OpError{Op: "dial", Err: errors.New("connection reset by peer")},
 		"url error reset":     &url.Error{Op: "Get", URL: "https://cdn/x.flv", Err: errors.New("connection reset by peer")},
-		"wrapped url timeout": &url.Error{Op: "Get", URL: "https://cdn/x.flv", Err: phase5TimeoutError{}},
+		"wrapped url timeout": &url.Error{Op: "Get", URL: "https://cdn/x.flv", Err: timeoutError{}},
 	}
 	for name, err := range transient {
 		if !IsTransientTransportError(err) {

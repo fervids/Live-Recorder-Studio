@@ -19,7 +19,7 @@ import (
 )
 
 // Raw-sqlite helpers (the modernc driver is registered via internal/store).
-func phase5SetMeta(t *testing.T, path, value string) {
+func setMeta(t *testing.T, path, value string) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -32,7 +32,7 @@ func phase5SetMeta(t *testing.T, path, value string) {
 	}
 }
 
-func phase5MetaVersionAndAccounts(t *testing.T, path string) (string, int) {
+func metaVersionAndAccounts(t *testing.T, path string) (string, int) {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -51,7 +51,7 @@ func phase5MetaVersionAndAccounts(t *testing.T, path string) (string, int) {
 }
 
 // test_storage_status_without_load_error
-func TestPhase5StorageStatusWithoutLoadError(t *testing.T) {
+func TestStorageStatusWithoutLoadError(t *testing.T) {
 	s := newTestState(t, nil)
 	s.AddAccount("creator")
 	status := s.StorageStatus()
@@ -67,7 +67,7 @@ func TestPhase5StorageStatusWithoutLoadError(t *testing.T) {
 }
 
 // test_app_save_refuses_future_schema_without_losing_accounts
-func TestPhase5SaveRefusesFutureSchemaWithoutLosingAccounts(t *testing.T) {
+func TestSaveRefusesFutureSchemaWithoutLosingAccounts(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "gui_state.sqlite3")
 
@@ -83,7 +83,7 @@ func TestPhase5SaveRefusesFutureSchemaWithoutLosingAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	st.Close()
-	phase5SetMeta(t, path, "99")
+	setMeta(t, path, "99")
 
 	st2, err := store.Open(path)
 	if err != nil {
@@ -97,7 +97,7 @@ func TestPhase5SaveRefusesFutureSchemaWithoutLosingAccounts(t *testing.T) {
 	}
 	s.Save() // must refuse (swallow) rather than overwrite the future schema
 
-	version, count := phase5MetaVersionAndAccounts(t, path)
+	version, count := metaVersionAndAccounts(t, path)
 	if version != "99" {
 		t.Errorf("schema_version = %q after refused save, want 99 untouched", version)
 	}
@@ -111,7 +111,7 @@ func TestPhase5SaveRefusesFutureSchemaWithoutLosingAccounts(t *testing.T) {
 }
 
 // test_log_event_message_is_truncated (broadcast copy, as in Python)
-func TestPhase5LogBroadcastMessageTruncated(t *testing.T) {
+func TestLogBroadcastMessageTruncated(t *testing.T) {
 	s := newTestState(t, nil)
 	queue := s.Subscribe()
 	t.Cleanup(func() { s.Unsubscribe(queue) })
@@ -139,7 +139,7 @@ func TestPhase5LogBroadcastMessageTruncated(t *testing.T) {
 }
 
 // test_account_events_omit_signed_stream_urls
-func TestPhase5AccountEventsOmitSignedStreams(t *testing.T) {
+func TestAccountEventsOmitSignedStreams(t *testing.T) {
 	s := newTestState(t, nil)
 	s.AddAccount("creator")
 	s.mu.Lock()
@@ -182,7 +182,7 @@ func TestPhase5AccountEventsOmitSignedStreams(t *testing.T) {
 }
 
 // test_output_folder_tolerates_invalid_setting
-func TestPhase5OutputFolderToleratesInvalidSetting(t *testing.T) {
+func TestOutputFolderToleratesInvalidSetting(t *testing.T) {
 	s := newTestState(t, nil)
 	s.Settings["output_dir"] = 12345
 	folder := s.OutputFolder()
@@ -194,7 +194,7 @@ func TestPhase5OutputFolderToleratesInvalidSetting(t *testing.T) {
 
 // tests/test_links.py pure ParseInput cases (the short-link redirect case
 // needs network resolution and stays Python-side).
-func TestPhase5ParseInputLinks(t *testing.T) {
+func TestParseInputLinks(t *testing.T) {
 	cases := []struct {
 		in       string
 		username string
@@ -218,7 +218,7 @@ func TestPhase5ParseInputLinks(t *testing.T) {
 
 // test_finish_reports_zero_based_index_of_new_profile (state-level slice:
 // AddCookieProfile appends; the new profile is the last, 0-based index).
-func TestPhase5CookieProfileAppendZeroBased(t *testing.T) {
+func TestCookieProfileAppendZeroBased(t *testing.T) {
 	s := newTestState(t, nil)
 	if _, ok := s.AddCookieProfile("first", map[string]any{"sessionid": "a"}); !ok {
 		t.Fatal("add first profile failed")

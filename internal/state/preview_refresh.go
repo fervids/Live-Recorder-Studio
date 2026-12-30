@@ -128,23 +128,6 @@ func (s *State) SetPreviewResolverForTest(fn func(ctx context.Context, username,
 	c.mu.Unlock()
 }
 
-// ResetPreviewRefreshForTest clears all per-account refresh/cooldown state for
-// this State (tests only).
-func (s *State) ResetPreviewRefreshForTest() {
-	c := s.previewRefresher()
-	c.mu.Lock()
-	c.inflight = map[string]*previewRefreshCall{}
-	c.lastTry = map[string]time.Time{}
-	c.lastSuccess = map[string]time.Time{}
-	c.lastOutcome = map[string]previewRefreshOutcome{}
-	c.failUntil = map[string]time.Time{}
-	c.needRefresh = map[string]bool{}
-	c.failStreak = map[string]int{}
-	c.badCandidate = map[string]map[string]time.Time{}
-	c.nextGlobal = time.Time{}
-	c.mu.Unlock()
-}
-
 func (c *previewRefreshCoordinator) cooldownFor(key string) time.Duration {
 	streak := max(0, c.failStreak[key]-1)
 	if streak > previewFailureBackoffMax {

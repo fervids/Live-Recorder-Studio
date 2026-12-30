@@ -58,7 +58,7 @@ func TestUpstream429RetryAfterBackoff(t *testing.T) {
 			_, _ = w.Write([]byte("slow down"))
 			return
 		}
-		_, _ = w.Write(phase5FLVStream(1000, 1040))
+		_, _ = w.Write(fLVStream(1000, 1040))
 	}))
 	defer srv.Close()
 
@@ -84,7 +84,7 @@ func TestUpstream429RetryAfterBackoff(t *testing.T) {
 	if elapsed < 190*time.Millisecond {
 		t.Errorf("elapsed %v < 190ms: Retry-After was not honoured", elapsed)
 	}
-	phase5CheckTimestamps(t, out, []int64{1000, 1040})
+	checkTimestamps(t, out, []int64{1000, 1040})
 }
 
 func TestUpstream403BoundedRetryAndTypedError(t *testing.T) {
@@ -213,7 +213,7 @@ func TestWAFChallengeBodyNotStreamed(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "video/x-flv")
-		_, _ = w.Write(phase5FLVStream(1000, 1040))
+		_, _ = w.Write(fLVStream(1000, 1040))
 	}))
 	defer srv.Close()
 
@@ -237,7 +237,7 @@ func TestWAFChallengeBodyNotStreamed(t *testing.T) {
 	if strings.Contains(string(out), "captcha") || strings.Contains(string(out), "<html") {
 		t.Errorf("WAF HTML leaked into FLV output: %q", string(out))
 	}
-	phase5CheckTimestamps(t, out, []int64{1000, 1040})
+	checkTimestamps(t, out, []int64{1000, 1040})
 }
 
 func TestPipeAssetWAFChallengeNotStreamed(t *testing.T) {
