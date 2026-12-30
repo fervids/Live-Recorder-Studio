@@ -56,8 +56,9 @@ func TestStopAllStopsRunningJobs(t *testing.T) {
 	s.AddAccount("alice")
 	fake := newStopAllFakeAPI()
 	job := recorder.NewJob(&recorder.Job{
-		Username: "alice",
-		RoomID:   "999",
+		Username:  "alice",
+		RoomID:    "999",
+		OutputDir: t.TempDir(),
 		NewAPI: func(string) recorder.API {
 			return fake
 		},

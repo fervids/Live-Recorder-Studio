@@ -597,7 +597,10 @@ func TestEnduranceInitialResolveThrottleRetries(t *testing.T) {
 			return true, nil, []tiktok.Stream{{URL: "https://cdn/fresh.flv", Format: "flv"}}, nil
 		},
 	}
-	job := enduranceJob(api, filepath.Join(t.TempDir(), "capture_flv.mp4"))
+	job := enduranceJob(api, "")
+	// runOnce builds its own output path; without OutputDir it lands in the
+	// package directory.
+	job.OutputDir = t.TempDir()
 	if err := job.runOnce(); err != nil {
 		t.Fatalf("runOnce: %v", err)
 	}
