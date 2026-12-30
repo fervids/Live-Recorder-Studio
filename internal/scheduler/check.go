@@ -254,6 +254,9 @@ func (s *Scheduler) batchGate(names []string, cycle int, fullSweep bool) []strin
 		if !hasAcc || acc.Live || !acc.HasRoom || acc.RoomID == "" {
 			continue // live accounts need a full check to detect stream end
 		}
+		if acc.RoomResolvedAt > 0 && now-acc.RoomResolvedAt >= roomRecheckS {
+			continue // cached room may be from an earlier LIVE
+		}
 		candidates = append(candidates, candidate{name: name, roomID: acc.RoomID})
 	}
 

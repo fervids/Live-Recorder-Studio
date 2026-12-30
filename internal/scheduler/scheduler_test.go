@@ -623,6 +623,25 @@ func TestBatchGateSkipsAndCandidates(t *testing.T) {
 	}
 }
 
+// A new LIVE gets a new room ID, so the gate reports the old room as offline
+// forever; an old lookup must get a real check instead.
+func TestBatchGateStaleRoomGetsRealCheck(t *testing.T) {
+	clock := &fakeClock{t: t0}
+	h := newFakeHost()
+	h.settings["rate_saver"] = true
+	h.add(AccountRef{Key: "stale", RoomID: "R1", HasRoom: true, RoomResolvedAt: t0 - 900}, t0-10, 0)
+	h.add(AccountRef{Key: "fresh", RoomID: "R2", HasRoom: true, RoomResolvedAt: t0 - 899}, t0-10, 0)
+	h.add(AccountRef{Key: "byhand", RoomID: "R3", HasRoom: true}, t0-10, 0)
+	s := newTestScheduler(h, clock)
+
+	if got := s.batchGate(h.Order(), 1, false); !slicesEq(got, []string{"stale"}) {
+		t.Fatalf("batchGate = %v, want [stale]", got)
+	}
+	if off := h.offlineList(); len(off) != 2 || slicesEq(off, []string{"stale"}) {
+		t.Fatalf("MarkOffline = %v, want fresh and byhand", off)
+	}
+}
+
 func TestBatchGateErrorFallsBackToAllNames(t *testing.T) {
 	clock := &fakeClock{t: t0}
 	h := newFakeHost()

@@ -35,6 +35,9 @@ const (
 	gateChunkSize = 50
 	// Every this-many-th cycle is a full sweep (gate disabled).
 	fullSweepEveryCycles = 10
+	// The gate only knows the cached room, and a new LIVE gets a new room ID.
+	// Past this age an offline account gets a real check instead.
+	roomRecheckS = 900.0
 )
 
 // AccountRef is the scheduler's read snapshot of one account. It mirrors
@@ -47,6 +50,9 @@ type AccountRef struct {
 	RoomID        string
 	HasRoom       bool
 	CookieStatus  string
+	// RoomResolvedAt is the epoch of the last real room lookup; 0 means the
+	// room ID was entered by hand.
+	RoomResolvedAt float64
 }
 
 // GateAPI is the cookie-less batched liveness client used by the batch
