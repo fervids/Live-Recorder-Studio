@@ -8,7 +8,7 @@
 <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
 <link rel="canonical" href="https://studio.ianlab.net.eu.org/">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="TikTok Live Recorder Studio">
+<meta property="og:site_name" content="Live Recorder Studio">
 <meta property="og:locale" content="en_US">
 <meta property="og:url" content="https://studio.ianlab.net.eu.org/">
 <meta property="og:title" content="Free TikTok Live Recorder for Windows | Live Recorder Studio">
@@ -30,10 +30,11 @@
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   "@id": "https://studio.ianlab.net.eu.org/#software",
-  "name": "TikTok Live Recorder Studio",
+  "name": "Live Recorder Studio",
+  "alternateName": "TikTok Live Recorder Studio",
   "url": "https://studio.ianlab.net.eu.org/",
   "description": "Free, open-source TikTok LIVE recorder for Windows 10/11. Preview up to 36 streams, auto-record multiple creators, and trim MP4s locally with no watermark or subscription.",
-  "applicationCategory": "UtilitiesApplication",
+  "applicationCategory": "MultimediaApplication",
   "operatingSystem": "Windows 10, Windows 11",
   "softwareRequirements": "Windows 10 or 11, WebView2 Runtime",
   "softwareVersion": "9.4.1",
@@ -78,7 +79,8 @@
       "@type": "WebSite",
       "@id": "https://studio.ianlab.net.eu.org/#website",
       "url": "https://studio.ianlab.net.eu.org/",
-      "name": "TikTok Live Recorder Studio",
+      "name": "Live Recorder Studio",
+      "alternateName": "TikTok Live Recorder Studio",
       "description": "Free, open-source TikTok LIVE recorder for Windows 10/11. Preview up to 36 streams, auto-record multiple creators, and trim MP4s locally with no watermark or subscription.",
       "inLanguage": "en",
       "publisher": { "@id": "https://studio.ianlab.net.eu.org/#organization" },
@@ -161,7 +163,9 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800;900&family=Source+Sans+3:wght@400;600;700&display=swap"></noscript>
 <style>
 :root{
   --ink:#0B0F14; --deep:#070A0E; --panel:#121922; --panel-2:#18212C;
@@ -591,7 +595,7 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
     </a>
     <nav class="main-nav" aria-label="Main">
       <a href="/">Home</a>
-      <a href="/tiktok-live-recorder/">TikTok Live Recorder</a>
+      <a href="/tiktok-live-recorder/">Auto-record</a>
       <a href="/how-to-record-tiktok-live/">How to record</a>
       <a href="/pricing/">Pricing</a>
     </nav>
@@ -715,16 +719,25 @@ input[type=range]{width:100%;accent-color:var(--cyan);height:28px;margin:0;curso
     </div>
     <div class="shot-frame">
       <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Studio · live preview &amp; tracked creators</span></div>
-      <img src="assets/screenshots/01-studio.png" width="1784" height="961" alt="Live Recorder Studio workspace with the live preview player, Sessions and Tracked panels, and the live status bar">
+      <picture>
+        <source srcset="assets/screenshots/01-studio.webp" type="image/webp">
+        <img src="assets/screenshots/01-studio.png" width="1784" height="961" loading="lazy" decoding="async" alt="Live Recorder Studio workspace with the live preview player, Sessions and Tracked panels, and the live status bar">
+      </picture>
     </div>
     <div class="shots-duo">
       <div class="shot-frame">
         <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Recordings · local library</span></div>
-        <img src="assets/screenshots/03-recordings.png" width="1784" height="961" alt="Recordings list in Live Recorder Studio with local MP4 files, Optimize, Play and Trim controls">
+        <picture>
+          <source srcset="assets/screenshots/03-recordings.webp" type="image/webp">
+          <img src="assets/screenshots/03-recordings.png" width="1784" height="961" loading="lazy" decoding="async" alt="Recordings list in Live Recorder Studio with local MP4 files, Optimize, Play and Trim controls">
+        </picture>
       </div>
       <div class="shot-frame">
         <div class="win-bar"><span class="win-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>Player · trim editor</span></div>
-        <img src="assets/screenshots/05-player.png" width="1784" height="961" alt="Built-in player and trim editor showing a preview, filmstrip timeline and precise or fast export options">
+        <picture>
+          <source srcset="assets/screenshots/05-player.webp" type="image/webp">
+          <img src="assets/screenshots/05-player.png" width="1784" height="961" loading="lazy" decoding="async" alt="Built-in player and trim editor showing a preview, filmstrip timeline and precise or fast export options">
+        </picture>
       </div>
     </div>
   </div>
@@ -1127,7 +1140,7 @@ Get-Content "$zip.sha256"</code></pre><button type="button" class="copy-btn" dat
         <h3>Site</h3>
         <ul>
           <li><a href="/">Home</a></li>
-          <li><a href="/tiktok-live-recorder/">TikTok Live Recorder</a></li>
+          <li><a href="/tiktok-live-recorder/">Auto-record</a></li>
           <li><a href="/how-to-record-tiktok-live/">How to record TikTok LIVE</a></li>
           <li><a href="/pricing/">Pricing comparison</a></li>
         </ul>

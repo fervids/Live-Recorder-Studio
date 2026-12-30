@@ -15,12 +15,15 @@ if (Test-Path -LiteralPath $public) {
 New-Item -ItemType Directory -Force -Path "$public\assets\screenshots" | Out-Null
 Copy-Item "$root\index.html" "$public\index.html" -Force
 Copy-Item "$PSScriptRoot\robots.txt" "$public\robots.txt" -Force
+Copy-Item "$PSScriptRoot\_redirects" "$public\_redirects" -Force
+Copy-Item "$PSScriptRoot\_headers" "$public\_headers" -Force
 Copy-Item "$PSScriptRoot\sitemap.xml" "$public\sitemap.xml" -Force
 Copy-Item "$PSScriptRoot\assets\pages.css" "$public\assets\pages.css" -Force
 Copy-Item "$PSScriptRoot\pages\*" "$public\" -Recurse -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.svg" "$public\assets\live-recorder-studio-logo.svg" -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.png" "$public\assets\live-recorder-studio-logo.png" -Force
 Copy-Item "$root\assets\screenshots\*.png" "$public\assets\screenshots\" -Force
+Copy-Item "$root\assets\screenshots\*.webp" "$public\assets\screenshots\" -Force
 
 if ($NoDeploy) {
     Write-Host "[i] Built site/public/ locally (deploy skipped)."
