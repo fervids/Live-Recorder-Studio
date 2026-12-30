@@ -33,7 +33,7 @@ func TestFilmstripJPEG(t *testing.T) {
 	if got, want := img.Bounds().Dy(), 240; got != want {
 		t.Fatalf("height = %d, want %d", got, want)
 	}
-	cached := filepath.Join(out, "creator1", "rec"+FilmstripSuffix)
+	cached := filepath.Join(out, "creator1", CompanionDir, "rec"+FilmstripSuffix)
 	if st, err := os.Stat(cached); err != nil || st.Size() == 0 {
 		t.Fatalf("cached filmstrip missing: %v", err)
 	}

@@ -13,7 +13,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/ffconv"
 )
 
-// FilmstripSuffix is the cached filmstrip sprite beside a recording.
+// FilmstripSuffix is the cached filmstrip sprite of a recording.
 const FilmstripSuffix = ".filmstrip-v3.jpg"
 
 // LegacyFilmstripV2Suffix is the previous padded 16:9 sprite.
@@ -33,7 +33,7 @@ const (
 )
 
 // FilmstripPath returns the cached sprite path for a recording.
-func FilmstripPath(recording string) string { return withExt(recording, FilmstripSuffix) }
+func FilmstripPath(recording string) string { return CompanionPath(recording, FilmstripSuffix) }
 
 // FilmstripJPEG serves a cached filmstrip sprite, generating it on a miss with
 // one ffmpeg invocation. Input-side seeks sample the recording at evenly spaced
@@ -95,6 +95,9 @@ func (l *Library) generateFilmstrip(rec, cache string) bool {
 		return false
 	}
 	cellW, cellH := filmstripCellSize(meta.Width, meta.Height)
+	if EnsureCompanionDir(rec) != nil {
+		return false
+	}
 	tmp, cleanup, err := createImageTemp(cache)
 	if err != nil {
 		return false

@@ -38,6 +38,12 @@ New recordings are named `creator - 2026-12-30 14-05-09.mp4`. Change the pattern
 - Failed conversions keep raw footage as a plain `.flv` instead of an `_flv.mp4`.
 - FFmpeg lookup order: `ffmpeg_path` in settings (a name on PATH such as `ffmpeg` / `ffmpeg.exe`, or a binary inside the app folder), then `ffmpeg` on `PATH`, then a bundled or standard install (including `imageio-ffmpeg` if present). An explicit setting always wins.
 
+## Files in the output folder
+
+- Creator folders show only your videos. Thumbnails, timeline strips, recording details and smooth-seek copies go in a hidden `.recorder-data` folder beside them. Files left next to videos by older versions are moved there when the app starts.
+- Smooth-seek copies can be nearly as big as the recording, so only the newest three are kept. The others are rebuilt when you open the video again.
+- A recording that fails before receiving any video leaves nothing behind, and a creator folder is removed once it is empty.
+
 ## Disk safety
 
 - **Min free disk** (default 5 GB) stops recording before the disk fills.

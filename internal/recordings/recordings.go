@@ -31,10 +31,11 @@ import (
 
 // Suffix constants mirroring state.py:564-575.
 const (
-	// ScrubProxySuffix is the cached all-intra scrub proxy beside a recording.
+	// ScrubProxySuffix is the cached short-GOP scrub proxy of a recording.
 	// v3 preserves the recording's timestamps exactly; v2 and older proxies
 	// were re-timed by the video-only re-encode and are ignored.
-	ScrubProxySuffix          = ".scrub-v3.mp4"
+	ScrubProxySuffix          = ".scrub-v4.mp4"
+	LegacyScrubProxyV3Suffix  = ".scrub-v3.mp4" // all-intra, several times the recording's size
 	LegacyScrubProxyV2Suffix  = ".scrub-v2.mp4"
 	LegacyScrubProxySuffix    = ".scrub.mp4" // state.py:567 (pre-v2, never served)
 	PendingDeleteMarkerSuffix = ".deleting"  // state.py:575
@@ -323,6 +324,9 @@ func (l *Library) List() []Entry {
 					}
 					return nil
 				}
+				if d.IsDir() && d.Name() == CompanionDir {
+					return filepath.SkipDir
+				}
 				if !d.IsDir() {
 					candidates = append(candidates, p)
 				}
@@ -365,6 +369,7 @@ func (l *Library) listEntry(p string, seen map[string]struct{}) (Entry, bool) {
 		strings.HasSuffix(lower, ".partial.mp4") ||
 		strings.HasSuffix(lower, ".tmp.mp4") ||
 		strings.HasSuffix(lower, ScrubProxySuffix) ||
+		strings.HasSuffix(lower, LegacyScrubProxyV3Suffix) ||
 		strings.HasSuffix(lower, LegacyScrubProxyV2Suffix) ||
 		strings.HasSuffix(lower, LegacyScrubProxySuffix) {
 		return Entry{}, false
@@ -390,16 +395,16 @@ func (l *Library) listEntry(p string, seen map[string]struct{}) (Entry, bool) {
 		Name:      name,
 		Path:      p,
 		Size:      st.Size(),
-		MTime:     float64(st.ModTime().UnixNano()) / 1e9, // state.py:3897 st_mtime
-		Status:    "completed",                            // state.py:3898
-		Extension: strings.ToLower(filepath.Ext(name)),    // state.py:3899
-		Faststart: l.faststart(p, st),                     // state.py:3900
-		Metadata:  readSidecarRaw(withExt(p, ".json")),    // state.py:3901
+		MTime:     float64(st.ModTime().UnixNano()) / 1e9,        // state.py:3897 st_mtime
+		Status:    "completed",                                   // state.py:3898
+		Extension: strings.ToLower(filepath.Ext(name)),           // state.py:3899
+		Faststart: l.faststart(p, st),                            // state.py:3900
+		Metadata:  readSidecarRaw(ExistingCompanion(p, ".json")), // state.py:3901
 	}
 	// Thumbnail URL only when the .jpg sidecar is a file (state.py:3902-3906).
 	// Python uses quote(str(p)) (safe='/'); QueryEscape is the Go query form
 	// and round-trips through any standard query parser.
-	if tst, err := os.Stat(withExt(p, ".jpg")); err == nil && !tst.IsDir() {
+	if tst, err := os.Stat(ExistingCompanion(p, ".jpg")); err == nil && !tst.IsDir() {
 		entry.Thumbnail = "/api/recordings/thumb?path=" + url.QueryEscape(p)
 	}
 	return entry, true

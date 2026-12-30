@@ -110,7 +110,7 @@ func Render(template, creator, title string, at time.Time) string {
 	}
 	// These endings mark in-progress or helper files, which the library hides.
 	lower := strings.ToLower(stem)
-	for _, suffix := range []string{"_flv", ".tmp", ".partial", ".scrub", ".scrub-v2", ".scrub-v3"} {
+	for _, suffix := range []string{"_flv", ".tmp", ".partial", ".scrub", ".scrub-v2", ".scrub-v3", ".scrub-v4"} {
 		if strings.HasSuffix(lower, suffix) {
 			return stem + "_"
 		}

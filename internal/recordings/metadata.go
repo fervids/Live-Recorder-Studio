@@ -183,11 +183,11 @@ type Sidecar struct {
 	File       string  `json:"file"`
 }
 
-// ReadSidecar reads the .json sidecar beside recording; any failure yields
+// ReadSidecar reads the .json sidecar of recording; any failure yields
 // the zero Sidecar (Python _read_sidecar returns {} — state.py:3536).
 func ReadSidecar(recording string) Sidecar {
 	var s Sidecar
-	data, err := os.ReadFile(withExt(recording, ".json"))
+	data, err := os.ReadFile(ExistingCompanion(recording, ".json"))
 	if err != nil {
 		return s
 	}
@@ -195,10 +195,10 @@ func ReadSidecar(recording string) Sidecar {
 	return s
 }
 
-// WriteSidecar atomically writes the .json sidecar beside recording
+// WriteSidecar atomically writes the .json sidecar into CompanionDir
 // (_atomic_write_json, state.py:548: temp file + replace, never truncate).
 func WriteSidecar(recording string, s Sidecar) error {
-	target := withExt(recording, ".json")
+	target := CompanionPath(recording, ".json")
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false) // ensure_ascii=False spirit (state.py:554)
@@ -207,7 +207,7 @@ func WriteSidecar(recording string, s Sidecar) error {
 		return err
 	}
 	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := EnsureCompanionDir(recording); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, filepath.Base(target)+".tmp-*")
@@ -242,15 +242,19 @@ func readSidecarRaw(sidecarPath string) json.RawMessage {
 // SidecarPaths mirrors recording_sidecar_paths (state.py:592): files removed
 // together with a deleted recording. .json/.jpg are included only when
 // validated (sidecar nil, or sidecar.File == the recording's base name —
-// state.py:603-609); scrub proxies always go (state.py:610-613).
+// state.py:603-609); scrub proxies always go (state.py:610-613), and so does
+// everything in CompanionDir, which only the app writes to.
 func SidecarPaths(recording string, sidecar *Sidecar) []string {
 	validated := sidecar == nil || sidecar.File == filepath.Base(recording)
 	var out []string
 	if validated {
 		out = append(out, withExt(recording, ".json"), withExt(recording, ".jpg"))
 	}
-	for _, suffix := range []string{ScrubProxySuffix, LegacyScrubProxyV2Suffix, LegacyScrubProxySuffix, FilmstripSuffix, LegacyFilmstripV2Suffix, LegacyFilmstripSuffix, ".filmstrip.tmp.jpg", ".scrub.tmp.mp4"} {
+	for _, suffix := range []string{ScrubProxySuffix, LegacyScrubProxyV3Suffix, LegacyScrubProxyV2Suffix, LegacyScrubProxySuffix, FilmstripSuffix, LegacyFilmstripV2Suffix, LegacyFilmstripSuffix, ".filmstrip.tmp.jpg", scrubTempSuffix} {
 		out = append(out, withExt(recording, suffix))
+	}
+	for _, suffix := range []string{".json", ".jpg", ScrubProxySuffix, LegacyScrubProxyV3Suffix, FilmstripSuffix, scrubTempSuffix} {
+		out = append(out, CompanionPath(recording, suffix))
 	}
 	return out
 }

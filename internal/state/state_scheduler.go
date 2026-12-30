@@ -342,6 +342,11 @@ func (s *State) Shutdown() {
 }
 
 func (s *State) pendingDeleteLoop() {
+	func() {
+		defer func() { _ = recover() }()
+		s.recordingsLib.Tidy()
+		s.Broadcast("recordings", map[string]any{})
+	}()
 	delay := time.Second
 	for {
 		func() {
