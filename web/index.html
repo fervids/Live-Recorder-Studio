@@ -21,7 +21,6 @@
     </div>
 
     <nav class="nav" id="nav" aria-label="Main navigation">
-      <div class="nav-group-label">Workspace</div>
       <button class="nav-item active" data-page="studio" data-hotkey="1" aria-current="page" title="Studio (Alt+1)">
         <svg viewBox="0 0 24 24"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m22 8-6 4 6 4V8Z"/></svg>
         <span class="nav-label">Studio</span>
@@ -33,7 +32,6 @@
       </button>
 
       <div class="nav-divider" aria-hidden="true"></div>
-      <div class="nav-group-label">Library &amp; insights</div>
       <button class="nav-item" data-page="recordings" data-hotkey="4" title="Recordings (Alt+4)">
         <svg viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.18"/><path d="M7 2v20M17 2v20M2 12h20M2 7h5M2 17h5M17 17h5M17 7h5"/></svg>
         <span class="nav-label">Recordings</span>
@@ -48,7 +46,6 @@
       </button>
 
       <div class="nav-divider" aria-hidden="true"></div>
-      <div class="nav-group-label">Setup &amp; support</div>
       <button class="nav-item" data-page="cookies" data-hotkey="3" title="Cookies (Alt+3)">
         <svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01M16 15.5v.01M12 12v.01M11 17v.01M7 14v.01"/></svg>
         <span class="nav-label">Cookies</span>
@@ -83,7 +80,7 @@
   <main class="main">
     <header class="topbar">
       <div class="topbar-left">
-        <h1 id="pageTitle" class="sr-only">Studio</h1>
+        <h1 id="pageTitle">Studio</h1>
         <span class="topbar-sub" id="pageSub">Live preview and multi-account recording</span>
       </div>
       <div class="topbar-right">
@@ -195,11 +192,6 @@
               </div>
 
               <div class="hero-stage" id="heroStage">
-                <div class="stage-grid" aria-hidden="true"></div>
-                <span class="stage-corner tl" aria-hidden="true"></span>
-                <span class="stage-corner tr" aria-hidden="true"></span>
-                <span class="stage-corner bl" aria-hidden="true"></span>
-                <span class="stage-corner br" aria-hidden="true"></span>
                 <video id="hero" muted playsinline autoplay></video>
                 <div class="hero-empty" id="heroEmpty">
                   <div class="empty-icon">
@@ -279,7 +271,7 @@
       <section class="page" id="page-accounts">
         <div class="card">
           <div class="card-head">
-            <h3>Tracked accounts</h3>
+            <h3 class="sr-only">Tracked accounts</h3>
             <div class="row gap-8">
               <span class="muted" id="accountsHint">0 tracked · 0 live · 0 auto-record</span>
               <button class="btn btn-ghost btn-sm" id="checkAllBtn2">Check all</button>
@@ -389,7 +381,7 @@
       <section class="page" id="page-recordings">
         <div class="card">
           <div class="card-head rec-head">
-            <h3>Recordings</h3>
+            <h3 class="sr-only">Recordings</h3>
             <div class="rec-tools">
               <div class="rec-search">
                 <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.4"/><path d="m13 13 4 4"/></svg>
@@ -444,7 +436,7 @@
         </div>
         <div class="card">
           <div class="card-head">
-            <h3>Account comparison</h3>
+            <h3>Account comparison <span class="legend"><i></i>Peak viewers <i class="last"></i>Last seen</span></h3>
             <div class="row gap-8">
               <select class="input input-sm" id="exportStatsKind" aria-label="CSV contents" title="CSV contents">
                 <option value="summary">Summary</option>
@@ -483,7 +475,7 @@
       <section class="page" id="page-activity">
         <div class="card">
           <div class="card-head">
-            <h3>Activity</h3>
+            <h3 class="sr-only">Activity</h3>
             <div class="row gap-8">
               <span class="muted" id="logCount">0 events</span>
               <button class="btn btn-ghost btn-sm" id="clearLogs">Clear</button>
