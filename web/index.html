@@ -1354,6 +1354,21 @@
   </div>
 </div>
 
+<!-- Yes/no question, opened by askConfirm() -->
+<dialog class="confirm-dialog remove-dialog" id="askDialog" aria-labelledby="askTitle" aria-describedby="askText">
+  <form method="dialog">
+    <div class="remove-head">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 9v5M12 17v.01"/></svg>
+      <h2 id="askTitle"></h2>
+    </div>
+    <p id="askText"></p>
+    <div class="remove-actions">
+      <button class="btn btn-ghost" id="askCancel" value="" autofocus></button>
+      <button class="btn btn-danger" id="askYes" value="yes"></button>
+    </div>
+  </form>
+</dialog>
+
 <!-- Confirmation for recording maintenance actions -->
 <div class="modal" id="recordingActionModal" role="dialog" aria-modal="true" aria-labelledby="recActionTitle" aria-describedby="recActionDesc" aria-hidden="true">
   <div class="modal-backdrop" data-close-recaction></div>
