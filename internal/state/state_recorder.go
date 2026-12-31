@@ -806,6 +806,13 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		accNow.RoomID = info.RoomID
 	}
 	accNow.Streams = streams
+	// How late we saw this LIVE. It was missed if an earlier check that did
+	// answer came after it started. Local counters only.
+	lateBy, missed := int64(0), false
+	if info.IsLive && !wasLive && info.StartedAt > 0 {
+		lateBy = max(time.Now().Unix()-info.StartedAt, 1)
+		missed = accNow.Error == "" && accNow.LastChecked > info.StartedAt
+	}
 	accNow.LastChecked = time.Now().Unix()
 	if info.IsLive {
 		accNow.Error = ""
@@ -928,6 +935,14 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	// Python logs with the (possibly re-resolved) username; accUsername is
 	// the pre-check name, matching on the common path.
 	s.Log(logLevel, msg)
+	if lateBy > 0 {
+		metrics.Bump("detect_count", 1)
+		metrics.Bump("detect_delay_s_total", lateBy)
+		if missed {
+			metrics.Bump("detect_missed", 1)
+		}
+		s.Log("info", fmt.Sprintf("@%s detected %ds after the LIVE started.", accUsername, lateBy))
+	}
 	if !info.IsLive { // the next live gets a fresh set of retries
 		s.mu.Lock()
 		delete(s.deadStreak, key)

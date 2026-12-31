@@ -359,6 +359,9 @@ func (a *API) ResolveStream(ctx context.Context, roomID, user string) (bool, map
 	if v, ok := payload["status_code"].(float64); ok {
 		statusCode = int(v)
 	}
+	if statusCode != 0 {
+		metrics.Bump("room_status_"+strconv.Itoa(statusCode), 1)
+	}
 	streams := ParseRoomStreams(payload)
 	roomData := asMap(payload["data"])
 	if roomData == nil {

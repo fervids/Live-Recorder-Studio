@@ -169,3 +169,19 @@ func TestParseRoomPayloadNilAndNumbers(t *testing.T) {
 		t.Errorf("viewers = %d, want 1200 for 1.2K", info.Viewers)
 	}
 }
+
+func TestRestricted(t *testing.T) {
+	for _, c := range []struct {
+		payload map[string]any
+		want    bool
+	}{
+		{map[string]any{"status_code": float64(4003110)}, true},
+		{map[string]any{"data": map[string]any{"status": float64(2)}}, true},
+		{map[string]any{"data": map[string]any{"status": float64(4)}}, false},
+		{nil, false},
+	} {
+		if got := restricted(c.payload); got != c.want {
+			t.Errorf("restricted(%v) = %v", c.payload, got)
+		}
+	}
+}

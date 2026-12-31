@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
+	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -94,5 +95,20 @@ func TestRecordingEndSchedulesACheck(t *testing.T) {
 	s.onJobEvent("alice", "job_ended", nil, nil)
 	if d := s.nextCheck["alice"] - epochNow(); d > 10 {
 		t.Fatalf("next check in %.0fs, want within 10s", d)
+	}
+}
+
+func TestLateDetectionIsCountedAsMissed(t *testing.T) {
+	s := newTestState(t, nil)
+	s.AddAccount("alice")
+	start := time.Now().Unix() - 300
+	s.accounts["alice"].LastChecked = start + 100
+	s.fetchOverride = func(string, string, string) liveinfo.Info {
+		return liveinfo.Info{IsLive: true, Username: "alice", RoomID: "9", StartedAt: start}
+	}
+	metrics.Reset()
+	checkWithTimeout(t, s, "alice")
+	if got := metrics.Snapshot()["detect_missed"]; got != float64(1) {
+		t.Fatalf("detect_missed = %v, want 1", got)
 	}
 }

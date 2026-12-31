@@ -32,6 +32,8 @@ type Info struct {
 	// Unchanged means the cached room is still the latest one and has ended;
 	// the profile fields are not filled in.
 	Unchanged bool
+	// StartedAt is when the room was created (epoch seconds), 0 if not given.
+	StartedAt int64
 }
 
 func pickStr(vals ...any) string {
@@ -188,6 +190,9 @@ func ParseRoomPayload(data map[string]any, roomID string) Info {
 			}
 		}
 	}
+	if v, ok := room["create_time"].(float64); ok {
+		info.StartedAt = int64(v)
+	}
 	if room["status"] != nil {
 		info.RawStatus = fmt.Sprint(room["status"])
 	}
@@ -210,6 +215,14 @@ type Fetcher struct {
 	// LookupFirst suits accounts last seen offline: one username lookup is
 	// enough when the cached room is still the latest one and has ended.
 	LookupFirst bool
+}
+
+func restricted(payload map[string]any) bool {
+	if code, _ := payload["status_code"].(float64); code == 4003110 {
+		return true
+	}
+	data := asMap(payload["data"])
+	return data != nil && data["status"] != nil && fmt.Sprint(data["status"]) == "2"
 }
 
 // roomNotFound reports a lookup that was answered: there is no room.
@@ -354,6 +367,12 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 		info.CoverURL = parsed.CoverURL
 		info.AvatarURL = parsed.AvatarURL
 		info.RawStatus = parsed.RawStatus
+		info.StartedAt = parsed.StartedAt
+	}
+	// Live according to TikTok but no stream for us: say so instead of a
+	// silent "offline".
+	if !alive && restricted(payload) {
+		info.Error = "LIVE is restricted by TikTok. Adding cookies may allow recording."
 	}
 	if len(info.LiveURLs) > 0 {
 		flv := []string{}
