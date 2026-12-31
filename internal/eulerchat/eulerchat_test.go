@@ -16,7 +16,7 @@ import (
 
 const bundle = `{"messages":[
  {"type":"workerInfo","data":{}},
- {"type":"WebcastChatMessage","data":{"user":{"nickname":"Ann"},"comment":"hi"}},
+ {"type":"WebcastChatMessage","data":{"user":{"nickname":"Ann","avatarThumb":{"urlList":["http://no","https://pic/a"]}},"comment":"hi"}},
  {"type":"WebcastGiftMessage","data":{"user":{"uniqueId":"bo"},"repeatCount":2,"repeatEnd":0,"giftDetails":{"giftName":"Rose","giftType":1,"diamondCount":1}}},
  {"type":"WebcastGiftMessage","data":{"user":{"uniqueId":"bo"},"repeatCount":"5","repeatEnd":1,"giftDetails":{"giftName":"Rose","giftType":1,"diamondCount":1}}}
 ]}`
@@ -56,7 +56,7 @@ func TestCaptureAndSave(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].User != "Ann" || got[0].Text != "hi" || got[0].T < 9 || got[0].At != 0 {
+	if got[0].User != "Ann" || got[0].Text != "hi" || got[0].Avatar != "https://pic/a" || got[1].Avatar != "" || got[0].T < 9 || got[0].At != 0 {
 		t.Errorf("chat = %+v", got[0])
 	}
 	if got[1].Gift != "Rose" || got[1].Count != 5 || got[1].Diamonds != 5 {
