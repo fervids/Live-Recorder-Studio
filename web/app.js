@@ -721,10 +721,47 @@ async function openReleaseNotes(opts = {}) {
   installBtn.hidden = !(u.available && mode !== "post");
   installBtn.textContent = u.ready ? "Restart to update" : "Install and restart";
 
+  renderShowcase(mode);
+
   state.modalReturnFocus = document.activeElement;
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
   $("#notesCloseBtn")?.focus();
+}
+
+// Presents chat replay once after an update, and again whenever the notes are
+// opened from Settings. For the next big feature, change the content and key.
+const SHOWCASE_KEY = "tk.showcase_seen";
+const SHOWCASE_CHAT = [
+  { t: 2, user: "Mika", text: "first time here, hiii" },
+  { t: 5, user: "jordan.w", text: "what song is this??" },
+  { t: 9, user: "Priya", text: "okay this part is so good" },
+  { t: 12, user: "Theo", type: "gift", gift: "Galaxy", diamonds: 1000 },
+];
+
+function renderShowcase(mode) {
+  const show = mode === "current" || (mode === "post" && lsGet(SHOWCASE_KEY) !== "chat");
+  if (mode === "post") lsSet(SHOWCASE_KEY, "chat");
+  $("#showcase").hidden = !show;
+  if (!show) return;
+  $("#showcaseSetup").textContent = chatReady() ? "Choose creators" : "Set up chat replay";
+  $("#showcaseChat").replaceChildren(...SHOWCASE_CHAT.map(chatLine));
+  const gift = $("#showcaseChat .gift");
+  for (let i = 0; i < 12; i++) {
+    const spark = document.createElement("i");
+    spark.className = "sc-spark";
+    spark.style.setProperty("--turn", `${i * 30}deg`);
+    gift.append(spark);
+  }
+}
+
+function openShowcaseSetup() {
+  closeReleaseNotes();
+  if (chatReady()) { go("accounts"); return; }
+  go("settings");
+  showSettingsSection("integrations");
+  $("#setEulerKey").scrollIntoView({ block: "center" });
+  $("#setEulerKey").focus();
 }
 
 function closeReleaseNotes() {
@@ -7816,6 +7853,7 @@ $("#updateNotesBtn").addEventListener("click", () => openReleaseNotes({ mode: "u
 $("#updateInstallBtn").addEventListener("click", () => installUpdate(false));
 $("#notesInstallBtn").addEventListener("click", () => installUpdate(false));
 $("#notesCloseBtn").addEventListener("click", closeReleaseNotes);
+$("#showcaseSetup").addEventListener("click", openShowcaseSetup);
 $$("[data-close-notes]").forEach((el) => el.addEventListener("click", closeReleaseNotes));
 $("#recUpdateWait").addEventListener("click", closeRecordingsWarning);
 $$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeRecordingsWarning));
