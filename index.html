@@ -518,43 +518,46 @@ Get-Content "$zip.sha256"</pre><button type="button" class="copy" data-copy="has
   };
   for (const h of [from, to]) h.addEventListener("input", () => trim(h));
 
-  /* Multiview: 36 tiles drawn from the five clips, each cropped its own way. */
+  /* Multiview: 36 tiles drawn from the five clips, each cropped its own way.
+     Copying a video frame is the slow part, so each clip is copied once per
+     redraw and the tiles share that copy. */
   const pen = canvas.getContext("2d");
-  const posters = NAMES.map(n => Object.assign(new Image(), { src: "/demo/clips/" + n + ".jpg", onload: () => draw(true) }));
-  const tiles = Array.from({ length: 36 }, (_, i) => ({ art: (i * 3 + Math.floor(i / 5)) % 5, flip: i % 3 === 1, zoom: 1 + (i * 7 % 5) * .09, rec: i * 5 % 4 === 0, box: null }));
-  let shown = 16, chosen = false, turned = 0;
-  const place = i => {
-    const wide = canvas.width > canvas.height * 1.4, cols = { 4: wide ? 4 : 2, 16: wide ? 8 : 4, 36: wide ? 12 : 6 }[shown], rows = shown / cols;
-    const w = canvas.width / cols, h = canvas.height / rows, x = i % cols * w, y = Math.floor(i / cols) * h;
-    return i < shown ? [x, y, w, h] : [x + w / 2, canvas.height, 0, 0];
-  };
-  const draw = snap => {
-    const dpr = canvas.width / (canvas.clientWidth || 1), gap = 3 * dpr;
+  const posters = NAMES.map(n => Object.assign(new Image(), { src: "/demo/clips/" + n + ".jpg", onload: () => draw() }));
+  const copies = NAMES.map(() => document.createElement("canvas").getContext("2d"));
+  const tiles = Array.from({ length: 36 }, (_, i) => ({ art: (i * 3 + Math.floor(i / 5)) % 5, flip: i % 3 === 1, zoom: 1 + (i * 7 % 5) * .09, rec: i * 5 % 4 === 0 }));
+  let shown = 16, chosen = false, turned = 0, drawn = 0;
+  const draw = () => {
+    const wide = canvas.width > canvas.height * 1.4, cols = { 4: wide ? 4 : 2, 16: wide ? 8 : 4, 36: wide ? 12 : 6 }[shown];
+    const dpr = canvas.width / (canvas.clientWidth || 1), gap = 3 * dpr, w = canvas.width / cols, h = canvas.height / (shown / cols), tw = w - gap * 2, th = h - gap * 2;
+    if (tw < 4 || th < 4) return;
+    copies.forEach((copy, i) => {
+      const video = heroClips[i], art = video.readyState > 1 ? video : posters[i], size = shown > 4 ? .5 : 1;
+      copy.canvas.width = (art.videoWidth || art.naturalWidth) * size; copy.canvas.height = (art.videoHeight || art.naturalHeight) * size;
+      if (copy.canvas.width) copy.drawImage(art, 0, 0, copy.canvas.width, copy.canvas.height);
+    });
     pen.clearRect(0, 0, canvas.width, canvas.height);
-    tiles.forEach((tile, i) => {
-      const goal = place(i);
-      tile.box = snap || !tile.box ? goal : tile.box.map((v, k) => v + (goal[k] - v) * .14);
-      const [x, y, w, h] = tile.box, video = heroClips[tile.art], art = video.readyState > 1 ? video : posters[tile.art];
-      const aw = art.videoWidth || art.naturalWidth, ah = art.videoHeight || art.naturalHeight, tw = w - gap * 2, th = h - gap * 2;
-      if (!aw || tw < 4 || th < 4) return;
+    tiles.slice(0, shown).forEach((tile, i) => {
+      const art = copies[tile.art].canvas, aw = art.width, ah = art.height, x = i % cols * w + gap, y = Math.floor(i / cols) * h + gap;
+      if (!aw) return;
       const scale = Math.max(tw / aw, th / ah) * tile.zoom, sw = tw / scale, sh = th / scale;
       pen.save();
-      pen.beginPath(); pen.roundRect(x + gap, y + gap, tw, th, Math.min(12 * dpr, tw * .09)); pen.clip();
-      pen.translate(x + gap + (tile.flip ? tw : 0), y + gap); pen.scale(tile.flip ? -1 : 1, 1);
+      pen.beginPath(); pen.roundRect(x, y, tw, th, Math.min(12 * dpr, tw * .09)); pen.clip();
+      pen.translate(x + (tile.flip ? tw : 0), y); pen.scale(tile.flip ? -1 : 1, 1);
       pen.drawImage(art, (aw - sw) / 2, (ah - sh) / 2, sw, sh, 0, 0, tw, th);
       pen.restore();
-      if (tile.rec) { pen.fillStyle = "#E11D48"; pen.beginPath(); pen.arc(x + gap + tw * .5, y + gap + 13 * dpr, 5 * dpr, 0, 7); pen.fill(); }
+      if (tile.rec) { pen.fillStyle = "#E11D48"; pen.beginPath(); pen.arc(x + tw * .5, y + 13 * dpr, 5 * dpr, 0, 7); pen.fill(); }
     });
   };
   const show = n => {
     shown = n;
     for (const b of $("pick").children) b.setAttribute("aria-pressed", +b.dataset.n === n);
-    if (still) draw(true);
+    draw();
+    if (!still) canvas.animate({ opacity: [.2, 1] }, 250);
   };
   $("pick").addEventListener("click", e => { const b = e.target.closest("button"); if (b) { chosen = true; show(+b.dataset.n); } });
   new ResizeObserver(() => {
-    const dpr = Math.min(devicePixelRatio || 1, 2);
-    canvas.width = canvas.clientWidth * dpr; canvas.height = canvas.clientHeight * dpr; draw(true);
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    canvas.width = canvas.clientWidth * dpr; canvas.height = canvas.clientHeight * dpr; draw();
   }).observe(canvas);
 
   const frame = now => {
@@ -566,7 +569,7 @@ Get-Content "$zip.sha256"</pre><button type="button" class="copy" data-copy="has
     }
     if (seen.has(canvas)) {
       if (!chosen && now - turned > 3200) { if (turned) show({ 4: 16, 16: 36, 36: 4 }[shown]); turned = now; }
-      draw();
+      if (now - drawn > 80) { drawn = now; draw(); }
     }
     requestAnimationFrame(frame);
   };
