@@ -65,12 +65,27 @@ func (s *State) syncChat(key string, job *recorder.Job, status string) {
 	spool := recordings.CompanionPath(anchor, fmt.Sprintf("-%s-%d%s", username, time.Now().UnixNano(), recordings.ChatSpoolSuffix))
 	chat = eulerchat.Start(apiKey, username, spool,
 		func(messages []eulerchat.Message) {
+			s.setChatViewers(key, messages)
 			s.Broadcast("chat", map[string]any{"username": username, "messages": messages})
 		},
 		func(code int) { s.chatEnded(username, apiKey, code) })
 	s.mu.Lock()
 	s.chats[job] = chat
 	s.mu.Unlock()
+}
+
+// setChatViewers keeps the account's count as fresh as the chat's, so a later
+// account update does not put an older number back on screen.
+func (s *State) setChatViewers(key string, messages []eulerchat.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if acc := s.accounts[key]; acc != nil && acc.Live {
+		for _, m := range messages {
+			if m.Type == "viewers" {
+				acc.Viewers = m.Count
+			}
+		}
+	}
 }
 
 // chatEnded explains why Euler ended a chat, and stops spending on a dead key

@@ -5309,6 +5309,9 @@ let liveChatShown = "";
 function addLiveChat({ username, messages }) {
   const key = userKey(username);
   const t = state.jobs[key]?.elapsed;
+  const viewers = messages.findLast((m) => m.type === "viewers")?.count;
+  const acc = state.accounts.find((a) => userKey(a.username) === key);
+  if (acc?.live && viewers) { acc.viewers = viewers; renderStudioLive(); }
   const added = messages.filter((m) => m.type !== "viewers").map((m) => ({ ...m, t }));
   if (!added.length) return;
   liveChats.set(key, [...(liveChats.get(key) || []), ...added].slice(-LIVE_CHAT_MAX));
