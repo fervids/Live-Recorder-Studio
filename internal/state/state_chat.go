@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/eulerchat"
@@ -34,6 +35,9 @@ func (s *State) syncChat(key string, job *recorder.Job, status string) {
 		return
 	}
 	s.chats[job] = nil
+	if s.watch != nil && s.watch.key == key {
+		s.closeChatWatchLocked() // the recording's connection takes over
+	}
 	username, paused := acc.Username, time.Now().Before(s.chatPausedUntil)
 	s.mu.Unlock()
 
@@ -72,6 +76,63 @@ func (s *State) syncChat(key string, job *recorder.Job, status string) {
 	s.mu.Lock()
 	s.chats[job] = chat
 	s.mu.Unlock()
+}
+
+// chatWatch is the chat of the live creator on screen, which is shown but not
+// saved. chat is nil if it is not running.
+type chatWatch struct {
+	key    string
+	chat   *eulerchat.Capture
+	expiry *time.Timer
+}
+
+// chatWatchTTL closes a watched chat once the screen stops asking for it.
+const chatWatchTTL = time.Minute
+
+func (s *State) closeChatWatchLocked() {
+	if s.watch == nil {
+		return
+	}
+	s.watch.expiry.Stop()
+	if s.watch.chat != nil {
+		go s.watch.chat.Close() // may wait for a dial to finish
+	}
+	s.watch = nil
+}
+
+// WatchChat connects the chat of the creator on screen, or keeps it connected.
+// An empty name disconnects. Only one is watched, so Euler usage stays low.
+func (s *State) WatchChat(name string) {
+	key := strings.ToLower(name)
+	apiKey, proxied := s.SettingString("euler_api_key"), s.SettingString("proxy") != ""
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	acc := s.accounts[key]
+	if acc == nil || !acc.Live || !acc.SaveChat || apiKey == "" || proxied || time.Now().Before(s.chatPausedUntil) {
+		s.closeChatWatchLocked()
+		return
+	}
+	if s.watch != nil && s.watch.key == key {
+		s.watch.expiry.Reset(chatWatchTTL) // one connection per visit, even if it ended
+		return
+	}
+	s.closeChatWatchLocked()
+	watch := &chatWatch{key: key}
+	watch.expiry = time.AfterFunc(chatWatchTTL, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.watch == watch {
+			s.closeChatWatchLocked()
+		}
+	})
+	username := acc.Username
+	watch.chat = eulerchat.Start(apiKey, username, "",
+		func(messages []eulerchat.Message) {
+			s.setChatViewers(key, messages)
+			s.Broadcast("chat", map[string]any{"username": username, "messages": messages})
+		},
+		func(code int) { s.chatEnded(username, apiKey, code) })
+	s.watch = watch
 }
 
 // setChatViewers keeps the account's count as fresh as the chat's, so a later

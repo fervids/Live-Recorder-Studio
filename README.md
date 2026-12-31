@@ -58,7 +58,7 @@ I built it to save streams without a paid service or handing my recordings to so
 
 - **Records while you're away.** Pick the creators to auto-record. Studio checks them about every 60 seconds and starts when they go live.
 - **Replays the chat.** Save a live's chat and gifts, then watch them play back in time with the video. [Set it up](#save-the-chat-too).
-- **Shows the chat live.** Messages and gifts scroll past in Studio while you record.
+- **Shows the chat live.** Messages, gifts and a coin total show in Studio while you watch or record.
 - **Watches up to 36 lives at once.** Preview them in one grid and switch quality as you watch.
 - **Records several at once.** Nine by default, and you can change the limit. Each creator gets a folder under `Videos\TikTokRecorder\`, and you choose the file name pattern.
 - **Survives bad connections.** Recording carries on through CDN reconnects, timestamp jumps and short network drops.
@@ -145,7 +145,7 @@ Recordings are saved on your PC and the app never uploads them. Cookie profiles 
 
 - **Telemetry**, on by default, described below.
 - **Room lookup.** When TikTok's own lookup doesn't return a room ID, the app sends that creator's handle to `tikrec.com`, then to `tiktok.eulerstream.com`. You can turn off tikrec in **Settings → Integrations**; the second fallback has no switch.
-- **Chat capture**, off until you verify an Euler Stream key and turn it on for a creator. The app sends the key to `api.eulerstream.com` to check it and show how much of your plan is left. While recording that creator, it sends the key and the creator's handle to `ws.eulerstream.com` and saves viewers' names, picture links, messages and viewer counts beside the recording. Showing that chat loads the pictures from TikTok, except while a proxy is set.
+- **Chat capture**, off until you verify an Euler Stream key and turn it on for a creator. The app sends the key to `api.eulerstream.com` to check it and show how much of your plan is left. While you watch or record that creator’s live, it sends the key and the creator's handle to `ws.eulerstream.com` and saves viewers' names, picture links, messages and viewer counts. They are saved only for recordings, beside the video. Showing that chat loads the pictures from TikTok, except while a proxy is set.
 - **Webhook and Discord Rich Presence**, both off until you set them up. Webhook messages can include the creator's handle, the live title, the recording's filename, a cookie profile's name and error text, never the recording itself.
 
 Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. While the app is running, including in the tray, it sends a report at launch, every 5 minutes, at exit, and when a recording starts, finishes or fails. Reports contain a random installation ID, app version, session times, recording durations and sizes, the handles of the creators you track (up to 200) and which one each recording belongs to, some settings and library totals, hardware info (CPU model, RAM, disk space, Windows version) and short error codes. The server uses your public IP to work out a country code and a temporary salted rate-limit hash; it stores the country code with the installation ID, never the IP itself. Telemetry never includes stream URLs, filenames, cookies or any recording content.

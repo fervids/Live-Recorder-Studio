@@ -1146,6 +1146,15 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 			time.Sleep(600 * time.Millisecond)
 			s.Updater.NotifyInstalled()
 		}()
+	case p == "/api/chat/watch":
+		data, rerr := body()
+		if rerr != nil {
+			s.fail(w, r, rerr)
+			return
+		}
+		name, _ := data["username"].(string)
+		s.State.WatchChat(state.SanitizeUsername(name))
+		s.writeJSON(w, r, 200, map[string]any{"ok": true})
 	case p == "/api/stop-all":
 		s.State.StopAll()
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})

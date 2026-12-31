@@ -146,7 +146,7 @@ type Capture struct {
 	file *os.File
 }
 
-// Start connects in the background and appends messages to spool, passing each
+// Start connects in the background and appends messages to spool (if not empty), passing each
 // batch to onMessages as it arrives. onEnd runs if Euler ends the capture for
 // good, with the close code (0 when unknown).
 func Start(apiKey, username, spool string, onMessages func([]Message), onEnd func(code int)) *Capture {
@@ -255,6 +255,9 @@ func readFrame(conn *websocket.Conn) (data []byte, code int, err error) {
 }
 
 func (c *Capture) write(messages []Message) {
+	if c.spool == "" {
+		return // shown on screen only
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.file == nil {

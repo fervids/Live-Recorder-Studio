@@ -2261,6 +2261,11 @@ select.input { cursor: pointer; }
 .studio-rail:has(.live-chat:not([hidden])) { min-height: calc(100vh - 92px); }
 .live-chat { flex: 1 0 280px; contain: size; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.4; }
 .live-chat[hidden] { display: none; }
+.live-chat-coins { flex: none; display: flex; align-items: center; gap: 8px; margin: 10px 10px 2px; padding: 9px 12px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--warn) 32%, transparent); background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.live-chat-coins b { color: var(--warn); font-size: 20px; line-height: 1; font-variant-numeric: tabular-nums; }
+.live-chat-coins span, .live-chat-coins small { color: var(--muted); font-size: 12px; }
+.live-chat-coins small { margin-left: auto; }
+.coin { width: 18px; height: 18px; border-radius: 50%; background: var(--warn); box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--warn) 55%, #000); }
 .live-chat-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
 .sessions .card-head, .live-chat .card-head, .watch-card .card-head { padding: 11px 14px; min-height: 44px; }
 .sessions-list .session {

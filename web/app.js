@@ -5265,7 +5265,7 @@ function chatLine(m) {
   const line = el("div", gift ? "chat-line gift" : "chat-line", "");
   const avatar = chatAvatar(m);
   const body = el("div", "chat-body", "");
-  body.append(el("span", "chat-user", user), el("time", "chat-time", fmtClock(m.t)));
+  body.append(el("span", "chat-user", user), el("time", "chat-time", m.t === null ? "" : fmtClock(m.t)));
   if (gift) {
     const text = el("div", "chat-text", `Sent ${m.gift || "a gift"} `);
     if (m.count > 1) text.append(el("b", "", `×${m.count}`));
@@ -5301,7 +5301,7 @@ function renderPlayerChat() {
   box.scrollTop = box.scrollHeight;
 }
 
-// Live chat by creator: the last messages of the chat being recorded now.
+// Live chat by creator: the last messages of the chats connected now.
 const LIVE_CHAT_MAX = 100;
 const liveChats = new Map();
 let liveChatShown = "";
@@ -5312,8 +5312,9 @@ function addLiveChat({ username, messages }) {
   const viewers = messages.findLast((m) => m.type === "viewers")?.count;
   const acc = state.accounts.find((a) => userKey(a.username) === key);
   if (acc?.live && viewers) { acc.viewers = viewers; renderStudioLive(); }
-  const added = messages.filter((m) => m.type !== "viewers").map((m) => ({ ...m, t }));
+  const added = messages.filter((m) => m.type !== "viewers").map((m) => ({ ...m, t: isRecording(acc || {}) ? t : null }));
   if (!added.length) return;
+  addChatCoins(acc, added);
   liveChats.set(key, [...(liveChats.get(key) || []), ...added].slice(-LIVE_CHAT_MAX));
   if (key !== liveChatShown) return;
   const box = $("#liveChatList");
@@ -5326,10 +5327,52 @@ function addLiveChat({ username, messages }) {
   if (follow) box.scrollTop = box.scrollHeight;
 }
 
-// Shows the chat of the creator on screen if it is being recorded, or else of
-// the first one that is.
+// Coins gifted per live (a new live has a new room).
+// shortcut: counts only what arrived while this window was connected; keep the
+// total in the app if people need it to survive a reload.
+const chatCoins = new Map();
+const coinKey = (acc) => `${userKey(acc.username)}|${acc.room_id || ""}`;
+
+function addChatCoins(acc, messages) {
+  const gifts = messages.filter((m) => m.type === "gift");
+  if (!acc || !gifts.length) return;
+  const total = chatCoins.get(coinKey(acc)) || { coins: 0, gifts: 0 };
+  for (const g of gifts) {
+    total.coins += g.diamonds || 0;
+    total.gifts += g.count || 1;
+  }
+  chatCoins.set(coinKey(acc), total);
+  if (userKey(acc.username) === liveChatShown) renderChatCoins(acc);
+}
+
+function renderChatCoins(acc) {
+  const { coins, gifts } = (acc && chatCoins.get(coinKey(acc))) || { coins: 0, gifts: 0 };
+  $("#liveChatCoins").textContent = coins.toLocaleString();
+  $("#liveChatGifts").textContent = `${gifts.toLocaleString()} ${gifts === 1 ? "gift" : "gifts"}`;
+}
+
+// Chat for a creator who is on screen but not being recorded needs its own
+// connection, which the app drops unless it is asked for again.
+let chatWatched = "", chatWatchedAt = 0;
+
+function syncChatWatch() {
+  const acc = state.accounts.find((a) => a.username === state.hero?.username);
+  const name = state.page === "studio" && !document.hidden && chatReady()
+    && acc?.live && acc.save_chat && !isRecording(acc) ? acc.username : "";
+  if (name === chatWatched && (!name || Date.now() - chatWatchedAt < 20000)) return;
+  chatWatched = name;
+  chatWatchedAt = Date.now();
+  api("/api/chat/watch", { method: "POST", body: JSON.stringify({ username: name }) })
+    .catch(() => { chatWatchedAt = 0; });
+}
+setInterval(renderLiveChat, 3000);
+
+// Shows the chat of the creator on screen if it is live or being recorded, or
+// else of the first one being recorded.
 function renderLiveChat() {
-  const active = chatReady() ? state.accounts.filter((a) => a.save_chat && isRecording(a)) : [];
+  syncChatWatch();
+  const active = chatReady() ? state.accounts.filter((a) => a.save_chat
+    && (isRecording(a) || (a.live && a.username === state.hero?.username))) : [];
   for (const key of liveChats.keys()) {
     if (!active.some((a) => userKey(a.username) === key)) liveChats.delete(key);
   }
@@ -5340,6 +5383,7 @@ function renderLiveChat() {
   if (key === liveChatShown || (acc && !box.clientHeight)) return;
   liveChatShown = key;
   $("#liveChatUser").textContent = acc ? `@${acc.username}` : "";
+  renderChatCoins(acc);
   const lines = (liveChats.get(key) || []).map(chatLine);
   if (!lines.length) {
     const empty = document.createElement("p");
@@ -6965,8 +7009,6 @@ function handleEvent(msg) {
         if (nextStatus !== prevStatus) {
           if (["starting", "recording"].includes(nextStatus) && !["starting", "recording"].includes(prevStatus)) {
             playCue("record");
-            liveChats.delete(name);  // the last recording's chat
-            if (liveChatShown === name) liveChatShown = "";
           }
           else if (nextStatus === "done") playCue("saved");
           else if (nextStatus === "error") playCue("error");
