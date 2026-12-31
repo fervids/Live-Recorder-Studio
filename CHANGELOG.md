@@ -1,5 +1,14 @@
 # Changelog
 
+## 9.5.0
+
+- **Save live chat and replay it with the video.** You can now keep a live's chat and gifts with its recording and watch them play back beside the video, in time with it.
+- **Showcase chat replay after an update.** The "Welcome to vX" window now opens with a short animation of a recording playing with its chat, and a button that goes to setup (or to Accounts when a key is already verified).
+- **Stop reporting live creators as offline.** The rate saver's quick check read 19-digit room IDs as float64, so they came out rounded and matched no account. Live creators without Auto-record then showed as offline with a fresh "Last checked".
+- **Show Euler Stream usage in the sidebar.** Two small gauges above the engine bars show today's chat lives and requests once a key is verified. They refresh every 5 minutes, turn amber at 80% and red at the limit, and open the full details in Settings. A failed refresh keeps the last numbers.
+- **Show live chat in Studio while recording.** A panel under Tracked shows messages and gifts as they arrive for the creator on screen, or the first one being recorded with Chat on. It reuses the connection that saves the chat, so it costs no extra quota.
+- **Keep chat on HLS recordings and handle key changes.** - Set the start time on HLS captures; without it their chat was dropped. - Close the chat connection when a proxy is set during a recording. - End the plan limit pause when another key is verified. - Tell the window when Euler Stream rejects the saved key. - Keep a typed but unverified key when other settings are saved. - Log when chat is switched off during a recording.
+
 ## 9.4.6
 
 - **Remove the likes count.** The Studio preview no longer shows likes, and the app no longer reads them from TikTok or saves them with new recordings.
