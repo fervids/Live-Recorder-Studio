@@ -127,7 +127,7 @@ Install [FFmpeg](https://ffmpeg.org/download.html) and add its `bin` folder to `
   <img src="assets/screenshots/06-chat.png" width="840" alt="A recording playing with its saved chat and gifts in a panel beside the video">
 </p>
 
-Chat replay is new and will be in the next version after v9.4.5. It uses [Euler Stream](https://www.eulerstream.com), a separate service with a free plan, and your own key.
+Chat replay is new and will be in the next version after v9.4.6. It uses [Euler Stream](https://www.eulerstream.com), a separate service with a free plan, and your own key.
 
 1. Open **Settings → Integrations → Save live chat and gifts** and press **Get key**.
 2. Paste the key and press **Verify**.

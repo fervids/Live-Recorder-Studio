@@ -1,6 +1,6 @@
 # Chat replay
 
-Save a live's chat and gifts with the recording, then watch them play back in time with the video. It is optional and off until you set it up. It is new, and will be in the next version after v9.4.5.
+Save a live's chat and gifts with the recording, then watch them play back in time with the video. It is optional and off until you set it up. It is new, and will be in the next version after v9.4.6.
 
 ![A recording playing with its saved chat beside the video](../assets/screenshots/06-chat.png)
 
