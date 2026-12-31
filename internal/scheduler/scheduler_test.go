@@ -1137,3 +1137,17 @@ func TestCooldownLeavesAccountsDue(t *testing.T) {
 		t.Fatalf("checked = %v during a cooldown, want none", got)
 	}
 }
+
+func TestDueAccountsAreOrderedByUrgency(t *testing.T) {
+	h := newFakeHost()
+	h.add(AccountRef{Key: "plain"}, 5, 0)
+	h.add(AccountRef{Key: "older"}, 1, 0)
+	h.add(AccountRef{Key: "vip", Priority: 9}, 9, 0)
+	h.add(AccountRef{Key: "auto", AutoRecord: true}, 9, 0)
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	names := h.Order()
+	s.sortByUrgency(names)
+	if want := []string{"auto", "vip", "older", "plain"}; !slicesEq(names, want) {
+		t.Fatalf("order = %v, want %v", names, want)
+	}
+}

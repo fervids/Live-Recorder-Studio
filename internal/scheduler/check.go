@@ -1,10 +1,12 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"sync"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
@@ -69,6 +71,7 @@ func (s *Scheduler) checkCycle(automatic bool, cycle int, fullSweep bool) bool {
 			}
 		}
 		names = due
+		s.sortByUrgency(names)
 		if len(names) == 0 || s.Host.CooldownRemaining() > 0 {
 			return true
 		}
@@ -198,6 +201,25 @@ batches:
 	// otherwise a new pool can overlap with the previous one.
 	wg.Wait()
 	return true
+}
+
+// sortByUrgency puts auto-record accounts first, then higher priority, then
+// whoever has waited longest.
+func (s *Scheduler) sortByUrgency(names []string) {
+	slices.SortStableFunc(names, func(a, b string) int {
+		x, _ := s.Host.Account(a)
+		y, _ := s.Host.Account(b)
+		if x.AutoRecord != y.AutoRecord {
+			if x.AutoRecord {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(y.Priority, x.Priority); c != 0 {
+			return c
+		}
+		return cmp.Compare(s.Host.NextCheck(a), s.Host.NextCheck(b))
+	})
 }
 
 // batchGate mirrors _batch_gate: one batched cookie-less check-alive

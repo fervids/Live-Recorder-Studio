@@ -53,6 +53,7 @@ type AccountRef struct {
 	// room ID was entered by hand.
 	RoomResolvedAt float64
 	LastChecked    float64 // epoch seconds; 0 if never
+	Priority       int
 }
 
 // GateAPI is the cookie-less batched liveness client used by the batch
