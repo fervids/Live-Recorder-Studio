@@ -1,5 +1,9 @@
 # Changelog
 
+## 9.4.6
+
+- **Remove the likes count.** The Studio preview no longer shows likes, and the app no longer reads them from TikTok or saves them with new recordings.
+
 ## 9.4.5
 
 - **Longer trims work properly again.** Trims that took more than a few seconds showed no progress and then an error, even when the clip was saved. You now see the progress, and the real reason if a trim fails.
