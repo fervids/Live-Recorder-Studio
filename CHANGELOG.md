@@ -1,5 +1,11 @@
 # Changelog
 
+## 9.7.1
+
+- **Keep the watching count live from Euler while recording.**
+- **Show live chat while watching, with a coin total.**
+- **Move the viewer graph marker with the scrub bar.** It only moved on the video's own time events, so it trailed the bar while dragging.
+
 ## 9.7.0
 
 - **More reliable live detection.** When TikTok or your connection doesn't answer, a creator now shows as unknown instead of offline, and the app keeps checking.
