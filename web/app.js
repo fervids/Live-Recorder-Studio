@@ -5108,7 +5108,7 @@ function chatLine(m) {
     const text = el("div", "chat-text", `Sent ${m.gift || "a gift"} `);
     if (m.count > 1) text.append(el("b", "", `×${m.count}`));
     body.append(text);
-    if (m.diamonds) body.append(el("div", "chat-diamonds", `${fmtNum(m.diamonds)} ${m.diamonds === 1 ? "diamond" : "diamonds"}`));
+    if (m.diamonds) body.append(el("div", "chat-diamonds", `${fmtNum(m.diamonds)} ${m.diamonds === 1 ? "coin" : "coins"}`));
   } else {
     body.append(el("div", "chat-text", m.text));
   }
