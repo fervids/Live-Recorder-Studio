@@ -13,7 +13,7 @@
 | Retention | Off | Delete recordings older than N days |
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
 | Discord Rich Presence | Off | Optional "now playing" Discord status — see [Discord Rich Presence](Discord-Rich-Presence.md) |
-| Theme | Dark | Dark, Blackout, Midnight, Tungsten, Phosphor, Light, Paper or Fog |
+| Theme | Dark | Dark, Blackout, Midnight, Tungsten, Phosphor, Light, Paper, Fog, Catppuccin Mocha, Catppuccin Latte, Nord, Dracula, Gruvbox, Tokyo Night or Rosé Pine |
 | Window material | Flat | Flat (default), Liquid Glass, or Mica |
 | Automatic update checks | On | Checks at startup and every 15 minutes while the app is running |
 | Room lookup through tikrec | On | Sends a creator's handle to `tikrec.com` when TikTok's own lookup doesn't return a room ID |

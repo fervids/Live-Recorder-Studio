@@ -282,6 +282,7 @@ func DefaultSettings() map[string]any {
 var Themes = map[string]bool{
 	"dark": false, "blackout": false, "tungsten": false, "phosphor": false, "midnight": false,
 	"light": true, "paper": true, "fog": true,
+	"mocha": false, "latte": true, "nord": false, "dracula": false, "gruvbox": false, "tokyo-night": false, "rose-pine": false,
 }
 
 var windowMaterials = map[string]bool{"flat": true, "liquid_glass": true, "mica": true}

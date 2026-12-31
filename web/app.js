@@ -6231,7 +6231,7 @@ function materialFromSettings(s) {
   return s && s.liquid_glass ? "liquid_glass" : "flat";
 }
 
-const LIGHT_THEMES = new Set(["light", "paper", "fog"]);
+const LIGHT_THEMES = new Set(["light", "paper", "fog", "latte"]);
 
 function applyTheme(theme) {
   document.body.dataset.theme = LIGHT_THEMES.has(theme) ? "light" : "dark";
