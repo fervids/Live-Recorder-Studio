@@ -21,6 +21,8 @@ While a creator with **Chat** on is being recorded, new messages also appear in 
 
 Play the recording from **Recordings**. If chat was saved, it appears beside the video and follows along when you skip forwards or back. There is no panel if nothing was saved.
 
+Above the timeline, a graph shows how many people were watching. Click it to jump there, or click **Peak** for the busiest moment. **Top gifters** in the chat panel lists who sent the most coins. Recordings made before this was added have no graph.
+
 ## Stay within your plan
 
 Euler Stream limits how much each key can use. Once your key is verified, the sidebar shows what you have used today, just above the coloured bars. Click it for details.

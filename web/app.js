@@ -5155,9 +5155,13 @@ async function openRecordingPlayer(rec) {
 
   try {
     const { messages } = await api(`/api/recordings/chat?path=${encodeURIComponent(rec.path)}`);
-    if (token !== state.scrubToken || !messages.length) return;
-    playerChat = messages;
-    $("#playerChatCount").textContent = `${fmtNum(messages.length)} ${messages.length === 1 ? "message" : "messages"}`;
+    if (token !== state.scrubToken) return;
+    playerViewers = messages.filter((m) => m.type === "viewers");
+    renderViewerGraph();
+    playerChat = messages.filter((m) => m.type !== "viewers");
+    if (!playerChat.length) return;
+    renderTopGifters();
+    $("#playerChatCount").textContent = `${fmtNum(playerChat.length)} ${playerChat.length === 1 ? "message" : "messages"}`;
     $("#playerChat").hidden = false;
     renderPlayerChat();
   } catch (_) {}
@@ -5171,6 +5175,50 @@ function resetPlayerChat() {
   playerChatShown = -1;
   $("#playerChat").hidden = true;
   $("#playerChatList").replaceChildren();
+  $("#playerGifters").hidden = true;
+  playerViewers = [];
+  $("#viewerGraph").hidden = true;
+}
+
+let playerViewers = [];
+
+// Coins per sender, most first.
+function renderTopGifters() {
+  const totals = new Map();
+  let all = 0;
+  for (const m of playerChat) {
+    if (m.type !== "gift" || !m.diamonds) continue;
+    const user = m.user || "Someone";
+    totals.set(user, (totals.get(user) || 0) + m.diamonds);
+    all += m.diamonds;
+  }
+  $("#playerGifters").hidden = !all;
+  $("#playerGiftersTotal").textContent = `${fmtNum(all)} ${all === 1 ? "coin" : "coins"}`;
+  $("#playerGiftersList").replaceChildren(...[...totals].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([user, coins]) => {
+    const li = document.createElement("li");
+    const name = document.createElement("span");
+    const sum = document.createElement("b");
+    name.textContent = user;
+    sum.textContent = fmtNum(coins);
+    li.append(name, sum);
+    return li;
+  }));
+}
+
+// Viewer count along the video's timeline. Needs the duration, so it also runs
+// when the video reports one.
+function renderViewerGraph() {
+  const duration = $("#recordingPlayer").duration;
+  const box = $("#viewerGraph");
+  box.hidden = playerViewers.length < 2 || !Number.isFinite(duration) || !duration;
+  if (box.hidden) return;
+  const peak = playerViewers.reduce((a, b) => (b.count > a.count ? b : a));
+  const points = playerViewers.map((m) =>
+    `${(Math.min(m.t / duration, 1) * 1000).toFixed(1)},${(30 - (m.count / peak.count) * 28).toFixed(1)}`);
+  $("#viewerLine").setAttribute("points", points.join(" "));
+  const button = $("#viewerPeak");
+  button.textContent = `Peak ${fmtNum(peak.count)} viewers at ${fmtClock(peak.t)}`;
+  button.dataset.t = peak.t;
 }
 
 function chatLine(m) {
@@ -5243,7 +5291,8 @@ let liveChatShown = "";
 function addLiveChat({ username, messages }) {
   const key = userKey(username);
   const t = state.jobs[key]?.elapsed;
-  const added = messages.map((m) => ({ ...m, t }));
+  const added = messages.filter((m) => m.type !== "viewers").map((m) => ({ ...m, t }));
+  if (!added.length) return;
   liveChats.set(key, [...(liveChats.get(key) || []), ...added].slice(-LIVE_CHAT_MAX));
   if (key !== liveChatShown) return;
   const box = $("#liveChatList");
@@ -7745,6 +7794,12 @@ trackPresentedFrames($("#scrubPreview"), "proxy");
   $("#recordingPlayer").addEventListener(evt, () => { updateScrubber(); ensureScrubLoop(); })
 );
 $("#recordingPlayer").addEventListener("timeupdate", renderPlayerChat);
+$("#recordingPlayer").addEventListener("durationchange", renderViewerGraph);
+$("#viewerPeak").addEventListener("click", (ev) => jumpTo(Number(ev.currentTarget.dataset.t)));
+$("#viewerPlot").addEventListener("click", (ev) => {
+  const rect = ev.currentTarget.getBoundingClientRect();
+  jumpTo((ev.clientX - rect.left) / rect.width * $("#recordingPlayer").duration);
+});
 $("#recordingPlayer").addEventListener("seeked", () => {
   // A newer seek already started before this event ran: it must not complete
   // the current seek/step early.
