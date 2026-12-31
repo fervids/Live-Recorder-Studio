@@ -4654,6 +4654,9 @@ function updateScrubber() {
   const pct = dur ? Math.max(0, Math.min(100, (t / dur) * 100)) : 0;
   $("#scrubProgress").style.width = `${pct}%`;
   $("#scrubHead").style.left = `${pct}%`;
+  // The viewer graph's marker moves with the bar, including while dragging.
+  $("#viewerHead").style.left = `${pct}%`;
+  if (!$("#viewerPlot").matches(":hover")) showViewers(t);
   const track = $("#scrubTrack");
   track.setAttribute("aria-valuenow", String(Math.round(pct)));
   track.setAttribute("aria-valuetext", `${fmtClock(t, true)} of ${fmtClock(dur)}`);
@@ -5199,13 +5202,11 @@ function renderTopGifters() {
   }));
 }
 
-// The count at time t: by default, where the video is.
-function showViewers(t = $("#recordingPlayer").currentTime) {
+// The count at time t: by default, where the player bar is.
+function showViewers(t = playerDisplayTime()) {
   if ($("#viewerGraph").hidden) return;
-  const player = $("#recordingPlayer");
   const at = playerViewers.findLast((m) => m.t <= t) || playerViewers[0];
   $("#viewerNow").textContent = `${fmtNum(at.count)} watching`;
-  $("#viewerHead").style.left = `${player.currentTime / player.duration * 100}%`;
 }
 
 // Viewer count along the video's timeline. Needs the duration, so it also runs
@@ -5223,7 +5224,7 @@ function renderViewerGraph() {
   $("#viewerArea").setAttribute("points", `${first},32 ${points.join(" ")} ${last},32`);
   const button = $("#viewerPeak");
   button.textContent = `Peak ${fmtNum(peak.count)} at ${fmtClock(peak.t)}`;
-  showViewers();
+  updateScrubber();
   button.dataset.t = peak.t;
 }
 
@@ -7858,7 +7859,6 @@ trackPresentedFrames($("#scrubPreview"), "proxy");
 );
 $("#recordingPlayer").addEventListener("timeupdate", renderPlayerChat);
 $("#recordingPlayer").addEventListener("durationchange", renderViewerGraph);
-for (const evt of ["timeupdate", "seeked"]) $("#recordingPlayer").addEventListener(evt, () => showViewers());
 $("#viewerPlot").addEventListener("pointermove", (ev) => {
   const rect = ev.currentTarget.getBoundingClientRect();
   showViewers((ev.clientX - rect.left) / rect.width * $("#recordingPlayer").duration);
