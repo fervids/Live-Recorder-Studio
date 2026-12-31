@@ -27,6 +27,7 @@ code,pre{font-family:ui-monospace,Consolas,monospace;font-size:.9em;overflow-wra
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:50px;padding:10px 22px;border:2px solid transparent;border-radius:10px;font-weight:700;text-decoration:none}
 .btn.main{background:var(--cyan);color:var(--ink)}.btn.main:hover{background:#8DE6F2}
 .btn.line{border-color:#ffffff4d}.btn.line:hover{border-color:#fff}
+@media (pointer:coarse) and (max-width:599px),(pointer:coarse) and (max-height:599px){.demo-link{display:none}}
 .btn.ink{background:var(--ink);color:#fff}.btn.ink:hover{background:#26323E}
 .btn.small{min-height:44px;padding:6px 16px}
 .row{display:flex;flex-wrap:wrap;gap:12px}
