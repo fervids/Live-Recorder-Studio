@@ -111,3 +111,30 @@ func TestConvertingDoesNotBlockTheNextRecording(t *testing.T) {
 		t.Errorf("recorded seconds = %v, want the converted recording counted", got)
 	}
 }
+
+// "Notify when an account goes live" has to work without "Check all accounts".
+func TestGoLiveAlertFollowsItsOwnSetting(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		s := newTestState(t, nil)
+		s.ApplySettings(map[string]any{"notify_on_live": on, "notify_all_live": false})
+		s.AddAccount("creator")
+		events := s.Subscribe()
+		s.SetFetchOverrideForTest(func(_, _, _ string) liveinfo.Info {
+			return liveinfo.Info{Username: "creator", RoomID: "123", IsLive: true}
+		})
+		for range 2 { // the second check finds the same live
+			if _, err := s.CheckAccount("creator", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		alerts := 0
+		for len(events) > 0 {
+			if (<-events)["type"] == "live_notification" {
+				alerts++
+			}
+		}
+		if want := map[bool]int{true: 1, false: 0}[on]; alerts != want {
+			t.Errorf("notify_on_live=%v: %d alerts, want %d", on, alerts, want)
+		}
+	}
+}

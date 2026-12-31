@@ -737,6 +737,7 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	pollBase := pollIntervalFrom(settingsSnap)
 	rateSaver := settingBool(settingsSnap, "rate_saver", true)
 	notifyAllLive := settingBool(settingsSnap, "notify_all_live", false)
+	notifyOnLive := settingBool(settingsSnap, "notify_on_live", true)
 	offlineCapSetting := toFloatLoose(settingsSnap["offline_backoff_max"], 900)
 	detectCap := maxDetectDelayFrom(settingsSnap)
 
@@ -904,7 +905,7 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		}
 		s.nextCheck[key] = float64(time.Now().Unix()) + pacedDelaySnap(settingsSnap, pacerSnap, delay, accNow.AutoRecord)
 	}
-	becameLive := info.IsLive && !wasLive && notifyAllLive
+	becameLive := info.IsLive && !wasLive && (notifyAllLive || notifyOnLive)
 	pubNoStreams := s.publicAccountLocked(accNow, false)
 	pubWithStreams := s.publicAccountLocked(accNow, true)
 	s.mu.Unlock()
@@ -951,7 +952,9 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		username := accUsername
 		message := "@" + username + " just went live."
 		s.Log("success", message)
-		s.notify("TikTok LIVE", strings.TrimSpace(message+" "+info.Title), "live", "notify_on_live")
+		if notifyAllLive { // the webhook stays opt-in for go-live messages
+			s.notify("TikTok LIVE", strings.TrimSpace(message+" "+info.Title), "live", "notify_on_live")
+		}
 		title := info.Title
 		if title == "" {
 			title = "TikTok LIVE"

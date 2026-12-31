@@ -848,13 +848,15 @@ function starBannerEligible() {
 
 function syncStarBanner() {
   const banner = $("#starBanner");
-  if (!banner || !starReady) return;
+  if (!banner || !starReady || banner.classList.contains("thanks")) return;
   // Never stack on top of the update, cookie or test build notices.
   const quiet = ["#testBuildBanner", "#updateBanner", "#cookieBanner"]
     .every((sel) => $(sel)?.hidden !== false);
   const gateOpen = $("#cookieGate")?.classList.contains("open")
     || $("#cookieHelper")?.classList.contains("open");
   banner.hidden = !(starBannerEligible() && quiet && !gateOpen);
+  const saved = state.recordings.length;
+  $("#starTitle").textContent = saved > 1 ? `${saved} recordings saved. Nice.` : "Enjoying Live Recorder Studio?";
 }
 
 function dismissStarBanner() {
@@ -863,41 +865,86 @@ function dismissStarBanner() {
   if (banner) banner.hidden = true;
 }
 
+// GitHub opens in the browser; say thanks here and then leave for good.
+function thankForStar() {
+  lsSet(STAR_KEY_DISMISSED, "1");
+  const banner = $("#starBanner");
+  if (banner.classList.contains("thanks")) return;
+  banner.classList.add("thanks");
+  $("#starTitle").textContent = "Thank you!";
+  $("#starText").textContent = "Press Star at the top of the page that just opened.";
+  $("#starBurst").replaceChildren(...Array.from({ length: 14 }, (_, i) => {
+    const spark = document.createElement("i");
+    spark.style.setProperty("--turn", `${i * 360 / 14}deg`);
+    spark.style.setProperty("--far", `${i % 2 ? 34 : 52}px`);
+    return spark;
+  }));
+  playCue("star");
+  setTimeout(() => { banner.hidden = true; }, 7000);
+}
+
+/* ------------------------------------------------------------------ sounds */
+// Every cue is synthesized, so there are no sound files to load or license.
 let audioCtx = null;
 let audioMaster = null;
+let audioIdleTimer = 0;
+let cueStart = 0;      // when the cue being built starts, in audioCtx time
+let cueBusyUntil = 0;
+let cueLast = "";
 
 function ensureAudio() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC) return null;
   if (!audioCtx) {
     audioCtx = new AC();
-    audioMaster = audioCtx.createGain();
-    audioMaster.gain.value = 0.65;
-    const comp = audioCtx.createDynamicsCompressor();
-    comp.threshold.value = -18;
-    comp.knee.value = 18;
-    comp.ratio.value = 4;
-    comp.attack.value = 0.004;
-    comp.release.value = 0.2;
-    audioMaster.connect(comp);
-    comp.connect(audioCtx.destination);
+    cueBusyUntil = 0;
+    wireAudio(audioCtx);
   }
-  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+  if (audioCtx.state !== "running") audioCtx.resume().catch(() => {});
   return audioCtx;
 }
 
-// Browsers only allow audio after a user gesture. Create/resume the context on
-// the first click or key press so later live alerts and recording cues play.
-function unlockAudio() {
-  try { ensureAudio(); } catch (_) {}
-  window.removeEventListener("pointerdown", unlockAudio);
-  window.removeEventListener("keydown", unlockAudio);
+// Master bus: a short soft room around the dry sound, then a gentle limiter.
+function wireAudio(ctx) {
+  audioMaster = ctx.createGain();
+  audioMaster.gain.value = 1.8;
+  const comp = ctx.createDynamicsCompressor();
+  comp.threshold.value = -14;
+  comp.knee.value = 18;
+  comp.ratio.value = 4;
+  comp.attack.value = 0.004;
+  comp.release.value = 0.2;
+  const len = Math.floor(ctx.sampleRate * 0.9);
+  const room = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = room.getChannelData(ch);
+    for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len) ** 4;
+  }
+  const reverb = ctx.createConvolver();
+  reverb.buffer = room;
+  const damp = ctx.createBiquadFilter();
+  damp.type = "lowpass";
+  damp.frequency.value = 3800;
+  const wet = ctx.createGain();
+  wet.gain.value = 0.22;
+  audioMaster.connect(comp);
+  audioMaster.connect(reverb).connect(damp).connect(wet).connect(comp);
+  comp.connect(ctx.destination);
 }
-window.addEventListener("pointerdown", unlockAudio, { passive: true });
-window.addEventListener("keydown", unlockAudio);
+
+// Let go of the sound device once the cue has rung out. Holding it open keeps
+// the PC awake, and a held device can stay silent after sleep or when the
+// speakers change. The next cue opens a fresh one.
+function releaseAudioWhenIdle(ctx) {
+  clearTimeout(audioIdleTimer);
+  audioIdleTimer = setTimeout(() => {
+    audioCtx = null;
+    ctx.close().catch(() => {});
+  }, (cueBusyUntil - ctx.currentTime + 4) * 1000);
+}
 
 function audioTone(ctx, { freq, at = 0, dur = 0.25, type = "sine", gain = 0.08, attack = 0.006, slideTo = 0, pan = 0, detune = 0, filter = 0 }) {
-  const t0 = ctx.currentTime + at;
+  const t0 = cueStart + at;
   const osc = ctx.createOscillator();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, t0);
@@ -930,7 +977,7 @@ function audioTone(ctx, { freq, at = 0, dur = 0.25, type = "sine", gain = 0.08, 
 }
 
 function audioNoise(ctx, { at = 0, dur = 0.12, gain = 0.05, type = "bandpass", freq = 1200, freqTo = 0, q = 0.8, pan = 0 }) {
-  const t0 = ctx.currentTime + at;
+  const t0 = cueStart + at;
   const len = Math.max(1, Math.floor(ctx.sampleRate * Math.max(0.05, dur + 0.03)));
   const buffer = ctx.createBuffer(1, len, ctx.sampleRate);
   const data = buffer.getChannelData(0);
@@ -960,61 +1007,98 @@ function audioNoise(ctx, { at = 0, dur = 0.12, gain = 0.05, type = "bandpass", f
   src.stop(t0 + dur + 0.02);
 }
 
-// Warm glassy pluck: sine fundamental, quiet octave shimmer, and a slightly
-// detuned triangle for body.
+// Struck glass: a sine whose overtones flash on the hit and die away fast.
 function audioBell(ctx, freq, at, gain = 0.09, dur = 0.5, pan = 0) {
-  audioTone(ctx, { freq, at, dur, type: "sine", gain, attack: 0.008, pan });
-  audioTone(ctx, { freq: freq * 2, at, dur: dur * 0.62, type: "sine", gain: gain * 0.22, attack: 0.006, pan });
-  audioTone(ctx, { freq, at, dur: dur * 0.8, type: "triangle", gain: gain * 0.18, attack: 0.01, detune: 4, pan });
+  const t0 = cueStart + at;
+  const strike = ctx.createOscillator();
+  strike.frequency.value = freq * 3.5;
+  const depth = ctx.createGain();
+  depth.gain.setValueAtTime(freq * 1.4, t0);
+  depth.gain.exponentialRampToValueAtTime(freq * 0.01, t0 + Math.min(0.16, dur));
+  const osc = ctx.createOscillator();
+  osc.frequency.value = freq;
+  strike.connect(depth).connect(osc.frequency);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(gain, t0 + 0.005);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  const p = ctx.createStereoPanner();
+  p.pan.value = pan;
+  osc.connect(g).connect(p).connect(audioMaster);
+  for (const o of [strike, osc]) { o.start(t0); o.stop(t0 + dur + 0.03); }
+  audioTone(ctx, { freq: freq * 2, at, dur: dur * 0.6, gain: gain * 0.2, pan });
 }
 
-function playCue(kind = "info") {
-  if (!state.settings || state.settings.notify_sound === false) return;
-  let ctx;
-  try { ctx = ensureAudio(); } catch (_) { return; }
-  if (!ctx) return;
-  try {
-    switch (kind) {
-      case "live":
-        // Bright three-note signal lock with an airy upward sweep.
-        audioNoise(ctx, { at: 0, dur: 0.22, gain: 0.022, type: "bandpass", freq: 900, freqTo: 3600, q: 0.7, pan: -0.1 });
-        audioBell(ctx, 587.33, 0.00, 0.09, 0.42, -0.18);
-        audioBell(ctx, 880.00, 0.085, 0.10, 0.5, 0.05);
-        audioBell(ctx, 1174.66, 0.17, 0.095, 0.62, 0.1);
-        audioBell(ctx, 1760.00, 0.27, 0.022, 0.5, 0.2);
-        audioTone(ctx, { freq: 293.66, at: 0.02, dur: 0.55, type: "sine", gain: 0.035, attack: 0.03, pan: -0.05 });
-        break;
-      case "record":
-        // Tactile punch-in: soft low thump, tiny switch click, two rising notes.
-        audioTone(ctx, { freq: 150, slideTo: 74, at: 0, dur: 0.13, type: "sine", gain: 0.16, attack: 0.004 });
-        audioNoise(ctx, { at: 0.005, dur: 0.028, gain: 0.045, type: "highpass", freq: 1600, q: 0.6 });
-        audioBell(ctx, 440.00, 0.085, 0.055, 0.22, -0.08);
-        audioBell(ctx, 659.25, 0.16, 0.06, 0.3, 0.08);
-        break;
-      case "saved":
-        // Warm major arpeggio for a finished recording or trim.
-        audioBell(ctx, 392.00, 0.0, 0.055, 0.72, -0.12);
-        audioBell(ctx, 523.25, 0.06, 0.075, 0.62, -0.04);
-        audioBell(ctx, 659.25, 0.13, 0.075, 0.62, 0.06);
-        audioBell(ctx, 783.99, 0.21, 0.085, 0.74, 0.12);
-        audioNoise(ctx, { at: 0.02, dur: 0.18, gain: 0.016, type: "bandpass", freq: 1200, freqTo: 4200, q: 0.6 });
-        break;
-      case "error":
-        // Low descending two-note cue; firm but never shrill.
-        audioTone(ctx, { freq: 247, at: 0, dur: 0.2, type: "sine", gain: 0.11, attack: 0.005, pan: -0.08 });
-        audioTone(ctx, { freq: 185, at: 0.14, dur: 0.32, type: "sine", gain: 0.12, attack: 0.006, pan: 0.06 });
-        audioTone(ctx, { freq: 92.5, at: 0.14, dur: 0.3, type: "triangle", gain: 0.035, attack: 0.01 });
-        audioNoise(ctx, { at: 0, dur: 0.06, gain: 0.022, type: "lowpass", freq: 420, q: 0.5 });
-        break;
-      case "tick":
-        // Quiet tactile click for navigation and segmented controls.
-        audioTone(ctx, { freq: 1320, at: 0, dur: 0.045, type: "sine", gain: 0.018, attack: 0.003 });
-        audioNoise(ctx, { at: 0, dur: 0.015, gain: 0.008, type: "highpass", freq: 2200, q: 0.5 });
-        break;
-      default:
-        audioBell(ctx, 783.99, 0, 0.08, 0.36);
+const CUES = {
+  // Someone is live: a bright rising call that lands on an open octave.
+  live: { len: 0.75, play(ctx) {
+    audioNoise(ctx, { dur: 0.26, gain: 0.03, freq: 700, freqTo: 4200, q: 0.7 });
+    audioTone(ctx, { freq: 146.83, dur: 0.6, gain: 0.07, attack: 0.02 });
+    audioBell(ctx, 587.33, 0.00, 0.14, 0.50, -0.25);
+    audioBell(ctx, 880.00, 0.09, 0.15, 0.55, 0.15);
+    audioBell(ctx, 1174.66, 0.18, 0.16, 0.95, 0);
+    audioBell(ctx, 1479.98, 0.30, 0.07, 0.80, 0.25);
+  } },
+  // Recording starts: a soft thump, then two notes up.
+  record: { len: 0.45, play(ctx) {
+    audioTone(ctx, { freq: 160, slideTo: 58, dur: 0.17, gain: 0.32, attack: 0.004 });
+    audioNoise(ctx, { dur: 0.03, gain: 0.07, type: "highpass", freq: 1800 });
+    audioBell(ctx, 523.25, 0.09, 0.13, 0.30, -0.1);
+    audioBell(ctx, 783.99, 0.18, 0.15, 0.55, 0.1);
+  } },
+  // Recording ends: the same two notes back down.
+  stop: { len: 0.45, play(ctx) {
+    audioBell(ctx, 783.99, 0.00, 0.12, 0.28, 0.1);
+    audioBell(ctx, 523.25, 0.10, 0.14, 0.50, -0.1);
+    audioTone(ctx, { freq: 110, slideTo: 62, at: 0.10, dur: 0.20, gain: 0.20, attack: 0.006 });
+  } },
+  // The file is ready: a warm chord that opens upwards.
+  saved: { len: 0.8, play(ctx) {
+    audioTone(ctx, { freq: 130.81, dur: 0.8, gain: 0.07, attack: 0.03 });
+    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => audioBell(ctx, f, i * 0.07, 0.11 + i * 0.012, 0.95, i * 0.14 - 0.2));
+    audioNoise(ctx, { at: 0.2, dur: 0.4, gain: 0.014, freq: 3200, freqTo: 7000, q: 0.6 });
+  } },
+  // Something failed: two low notes down, firm but not shrill.
+  error: { len: 0.5, play(ctx) {
+    for (const [freq, at] of [[311.13, 0], [220, 0.16]]) {
+      audioTone(ctx, { freq, at, dur: 0.34, type: "triangle", gain: 0.26, attack: 0.006, filter: 1400 });
+      audioTone(ctx, { freq: freq / 2, at, dur: 0.36, gain: 0.14 });
     }
-  } catch (_) {}
+    audioNoise(ctx, { dur: 0.05, gain: 0.05, type: "lowpass", freq: 500 });
+  } },
+  // An update is waiting: two unhurried notes.
+  ready: { len: 0.6, play(ctx) {
+    audioBell(ctx, 698.46, 0.00, 0.11, 0.60, -0.15);
+    audioBell(ctx, 1046.5, 0.16, 0.13, 0.95, 0.15);
+  } },
+  // Thank you for the star: a quick run of sparkles.
+  star: { len: 0.8, play(ctx) {
+    [783.99, 987.77, 1174.66, 1567.98, 1975.53, 2349.32].forEach((f, i) => audioBell(ctx, f, i * 0.055, 0.11 - i * 0.008, 0.45 + i * 0.09, i % 2 ? 0.35 : -0.35));
+    audioNoise(ctx, { at: 0.1, dur: 0.5, gain: 0.018, freq: 4000, freqTo: 9000, q: 0.6 });
+  } },
+  // Moving around the app.
+  tick: { len: 0.05, play(ctx) {
+    audioTone(ctx, { freq: 1500, slideTo: 1050, dur: 0.05, gain: 0.12, attack: 0.002 });
+    audioNoise(ctx, { dur: 0.014, gain: 0.03, type: "highpass", freq: 2600 });
+  } },
+};
+
+function playCue(kind) {
+  if (!state.settings || state.settings.notify_sound === false) return;
+  const cue = CUES[kind];
+  try {
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    // Cues take turns instead of piling up. A repeat of the one playing says
+    // nothing new, and a tick is not worth waiting for.
+    const wait = cueBusyUntil - ctx.currentTime;
+    if (wait > 0 && (kind === "tick" || kind === cueLast || wait > 2)) return;
+    cueStart = Math.max(ctx.currentTime + 0.02, cueBusyUntil);
+    cueBusyUntil = cueStart + cue.len;
+    cueLast = kind;
+    cue.play(ctx);
+    releaseAudioWhenIdle(ctx);
+  } catch (e) { console.warn("sound cue failed:", e); }
 }
 
 // Keep assistive tech and Tab order inside an open dialog without hiding the
@@ -6772,10 +6856,12 @@ function handleEvent(msg) {
       const name = (msg.username || "").toLowerCase();
       const acc = state.accounts.find((a) => a.username.toLowerCase() === name);
       const prevJob = state.jobs[name];
-      const prevStatus = prevJob?.status || acc?.job_status || "";
+      const nextStatus = msg.job?.status || "";
+      // A first "starting" is always news. acc already says "starting" when the
+      // Record button set it, which used to silence the cue.
+      const prevStatus = prevJob?.status || (nextStatus === "starting" ? "" : acc?.job_status) || "";
       const prevOutput = prevJob?.output_file || "";
       if (msg.job) state.jobs[name] = msg.job;
-      const nextStatus = msg.job?.status || "";
       const nextOutput = msg.job?.output_file || "";
       if (acc && msg.job) {
         acc.job_status = nextStatus;
@@ -6790,6 +6876,7 @@ function handleEvent(msg) {
           }
           else if (nextStatus === "done") playCue("saved");
           else if (nextStatus === "error") playCue("error");
+          else if (["starting", "recording"].includes(prevStatus) && !["starting", "recording"].includes(nextStatus)) playCue("stop");
         }
       }
       if (state.page === "recordings" && acc && msg.job && (prevStatus !== nextStatus || prevOutput !== nextOutput)) loadRecordings();
@@ -6819,6 +6906,7 @@ function handleEvent(msg) {
     case "update_ready":
       updateDismissed = false;
       applyUpdateStatus(msg.update);
+      playCue("ready");
       toast("Update downloaded. Restart when your recordings are done.", "success");
       break;
     case "update_progress":
@@ -8005,7 +8093,7 @@ $("#updateDismissBtn").addEventListener("click", () => {
   syncStarBanner();
 });
 $("#starBannerDismiss").addEventListener("click", dismissStarBanner);
-$("#starBanner .btn-star").addEventListener("click", dismissStarBanner);
+$("#starBanner .btn-star").addEventListener("click", thankForStar);
 $$('#feedbackCategoryGrid input[type="radio"]').forEach((r) => {
   r.addEventListener("change", () => setFeedbackCategory(r.value));
 });
