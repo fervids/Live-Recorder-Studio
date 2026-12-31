@@ -7,10 +7,11 @@
   Used by .github/workflows/release.yml to maintain the release pull request;
   it only edits files and never commits, tags or publishes.
 
-  The version comes from the Conventional Commits since the last tag:
-  breaking change = major, feat = minor, fix/perf = patch. Other types, and
-  the admin, site, ci and release scopes, do not ship in the app and are
-  ignored. Notes already on -PreviousRef are kept as they are, so edits made
+  The version comes from the Conventional Commits since the last tag. feat,
+  fix and perf are all a patch release. For a bigger step, put a
+  "Release: minor" or "Release: major" line in a commit body; a breaking
+  change is always major. Other types, and the admin, site, ci and release
+  scopes, do not ship in the app and are ignored. Notes already on -PreviousRef are kept as they are, so edits made
   in the pull request survive; only newer commits are added below them.
 
   Writes "version=X.Y.Z" (blank when there is nothing to release) to
@@ -64,8 +65,8 @@ foreach ($sha in ($log -split "`n" | Where-Object { $_ })) {
   $type, $scope, $bang, $summary = $Matches[1], $Matches[2], $Matches[3], $Matches[4]
   if (@('admin', 'site', 'ci', 'release') -contains $scope) { continue }
   $rank = 1
-  if ($type -eq 'feat') { $rank = 2 }
-  if ($bang -or $body -cmatch '(?m)^BREAKING[ -]CHANGE:') { $rank = 3 }
+  if ($body -cmatch '(?m)^Release: minor\s*$') { $rank = 2 }
+  if ($bang -or $body -cmatch '(?m)^(BREAKING[ -]CHANGE:|Release: major\s*$)') { $rank = 3 }
   $level = [Math]::Max($level, $rank)
 
   # "**Summary.** First paragraph of the body", without trailers.

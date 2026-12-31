@@ -50,6 +50,7 @@ Use Conventional Commits for every commit:
 - Types: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`.
 - Scope is optional but preferred where it helps (`admin`, `web`, `site`, `recorder`, `telemetry`).
 - Body: explain why the change was needed rather than repeating the diff; wrap at 72 characters.
+- Versions: every release bumps the last number. For a bigger step, add a `Release: minor` or `Release: major` line to a commit body.
 
 Examples:
 
