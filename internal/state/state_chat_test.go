@@ -143,3 +143,17 @@ func TestDeadChatKeyTellsTheWindow(t *testing.T) {
 		t.Errorf("first event = %v, want euler_key_removed", ev["type"])
 	}
 }
+
+func TestSetChatViewers(t *testing.T) {
+	s := newTestState(t, nil)
+	s.accounts["a"] = &Account{Username: "a", Live: true, Viewers: 5}
+	s.setChatViewers("a", []eulerchat.Message{{Type: "viewers", Count: 7}, {Type: "chat"}, {Type: "viewers", Count: 9}})
+	if got := s.accounts["a"].Viewers; got != 9 {
+		t.Errorf("viewers = %d, want 9", got)
+	}
+	s.accounts["a"].Live = false
+	s.setChatViewers("a", []eulerchat.Message{{Type: "viewers", Count: 3}})
+	if got := s.accounts["a"].Viewers; got != 9 {
+		t.Errorf("offline viewers = %d, want 9", got)
+	}
+}
