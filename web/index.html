@@ -1132,8 +1132,14 @@
     </div>
     <div class="scrubber">
       <div class="viewer-graph" id="viewerGraph" hidden>
-        <button type="button" id="viewerPeak" title="Jump to the busiest moment"></button>
-        <svg id="viewerPlot" viewBox="0 0 1000 30" preserveAspectRatio="none" aria-hidden="true"><polyline id="viewerLine"/></svg>
+        <div class="viewer-graph-head">
+          <span id="viewerNow"></span>
+          <button type="button" id="viewerPeak" title="Jump to the busiest moment"></button>
+        </div>
+        <div class="viewer-plot" id="viewerPlot" aria-hidden="true">
+          <svg viewBox="0 0 1000 32" preserveAspectRatio="none"><polygon id="viewerArea"/><polyline id="viewerLine"/></svg>
+          <i id="viewerHead"></i>
+        </div>
       </div>
       <div class="filmstrip" id="filmstrip"></div>
       <div class="scrub-track" id="scrubTrack" role="slider" tabindex="0" aria-label="Seek recording" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
