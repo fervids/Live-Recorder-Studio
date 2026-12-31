@@ -594,6 +594,9 @@ type State struct {
 	resumePending   map[string]bool
 	cookieHealth    map[string]cookieVerdict // by login session
 	offlineSince    map[string]float64
+	// Consecutive dead-stream failures, and when auto-record may try again.
+	deadStreak      map[string]int
+	deadRetryAt     map[string]float64
 	lastJobEnd      map[string]float64
 	starting        map[string]bool
 	profileCacheSig string
@@ -671,6 +674,8 @@ func New(st *store.Store, dataDir, cookiesPath string) *State {
 		resumePending: map[string]bool{},
 		cookieHealth:  map[string]cookieVerdict{},
 		offlineSince:  map[string]float64{},
+		deadStreak:    map[string]int{},
+		deadRetryAt:   map[string]float64{},
 		lastJobEnd:    map[string]float64{},
 		starting:      map[string]bool{},
 		apiPool:       map[string][]*pooledAPI{},
@@ -1357,6 +1362,8 @@ func (s *State) renameAccountLocked(key string, acc *Account, name string) strin
 	moveKey(s.manualStop, key, newKey)
 	moveKey(s.resumePending, key, newKey)
 	moveKey(s.offlineSince, key, newKey)
+	moveKey(s.deadStreak, key, newKey)
+	moveKey(s.deadRetryAt, key, newKey)
 	moveKey(s.nextCheck, key, newKey)
 	moveKey(s.checkBackoff, key, newKey)
 	moveKey(s.lastJobEnd, key, newKey)
@@ -1400,6 +1407,8 @@ func (s *State) RemoveAccounts(names []string) []string {
 		delete(s.manualStop, key)
 		delete(s.resumePending, key)
 		delete(s.offlineSince, key)
+		delete(s.deadStreak, key)
+		delete(s.deadRetryAt, key)
 		delete(s.nextCheck, key)
 		delete(s.checkBackoff, key)
 		delete(s.lastJobEnd, key)

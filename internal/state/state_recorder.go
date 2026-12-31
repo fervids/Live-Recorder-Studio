@@ -926,6 +926,12 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	// Python logs with the (possibly re-resolved) username; accUsername is
 	// the pre-check name, matching on the common path.
 	s.Log(logLevel, msg)
+	if !info.IsLive { // the next live gets a fresh set of retries
+		s.mu.Lock()
+		delete(s.deadStreak, key)
+		delete(s.deadRetryAt, key)
+		s.mu.Unlock()
+	}
 	// Phase 1c: if an auto-recording ended because the stream dropped and the
 	// creator came back within the resume window, start a fresh recording.
 	if info.IsLive {
@@ -1136,6 +1142,14 @@ func (s *State) StartRecording(name string, automatic bool) map[string]any {
 		pub := s.publicAccountLocked(acc, true)
 		s.mu.Unlock()
 		return pub
+	}
+	if automatic && epochNow() < s.deadRetryAt[key] {
+		s.mu.Unlock()
+		return nil
+	}
+	if !automatic {
+		delete(s.deadStreak, key)
+		delete(s.deadRetryAt, key)
 	}
 	delete(s.manualStop, key)
 	if existing, has := s.jobs[key]; has {
@@ -1400,6 +1414,12 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 				// Phase 1c: arm resume for a dropped live stream (not a
 				// permanent failure such as ffmpeg missing or disk full).
 				if kind == "stream_unavailable" || kind == "stream_stalled" {
+					// A live that never delivers data must not be retried every
+					// cycle: the first retry is free, then 2, 4, 8… up to 30 min.
+					s.deadStreak[key]++
+					if n := s.deadStreak[key]; n > 1 {
+						s.deadRetryAt[key] = epochNow() + float64(min(60<<min(n-1, 5), 1800))
+					}
 					if accRef.AutoRecord {
 						s.resumePending[key] = true
 						s.offlineSince[key] = float64(time.Now().Unix())
@@ -1407,6 +1427,8 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 				}
 			} else if !superseded && stats.Status == "done" {
 				accRef.LastFailureKind = ""
+				delete(s.deadStreak, key)
+				delete(s.deadRetryAt, key)
 				delete(s.resumePending, key)
 				delete(s.offlineSince, key)
 			}
