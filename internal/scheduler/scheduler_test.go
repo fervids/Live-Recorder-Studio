@@ -1096,3 +1096,14 @@ func TestStartStopLifecycle(t *testing.T) {
 		return !s.watcherRunning
 	})
 }
+
+func TestFullSweepSkipsAccountsNotDue(t *testing.T) {
+	h := newFakeHost()
+	fastSettings(h)
+	h.add(AccountRef{Key: "later"}, t0+60, 0)
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	s.checkCycle(true, 10, true)
+	if got := h.checkedNames(); len(got) != 0 {
+		t.Fatalf("checked = %v, want none", got)
+	}
+}

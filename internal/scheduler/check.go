@@ -59,18 +59,16 @@ func (s *Scheduler) checkCycle(automatic bool, cycle int, fullSweep bool) bool {
 	s.mu.Unlock()
 
 	if automatic {
-		// Ordinary ticks only touch accounts whose own deadline has
-		// arrived; a full sweep checks everyone (gate disabled).
-		if !fullSweep {
-			now := s.nowEpoch()
-			due := make([]string, 0, len(names))
-			for _, name := range names {
-				if s.Host.NextCheck(name) <= now {
-					due = append(due, name)
-				}
+		// Only accounts whose own deadline has arrived; a full sweep just
+		// skips the gate.
+		now := s.nowEpoch()
+		due := make([]string, 0, len(names))
+		for _, name := range names {
+			if s.Host.NextCheck(name) <= now {
+				due = append(due, name)
 			}
-			names = due
 		}
+		names = due
 		if len(names) == 0 {
 			return true
 		}
