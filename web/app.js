@@ -1204,9 +1204,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     // Long sessions / app sleep: stop every Multiview decoder rather than
     // keeping 16–36 background streams open, and cancel scheduled hero/grid
-    // retries so a hidden window never generates reconnect traffic. The hero
-    // player itself stays attached so its audio is not cut off unexpectedly.
-    clearHeroTimers();
+    // retries so a hidden window never generates reconnect traffic. A hero
+    // with audio on keeps playing. A muted one is paused by the browser while
+    // hidden and would come back stale or frozen, so it reconnects on return.
+    if (state.hero && (!state.audioEnabled || state.heroRetryTimer)) {
+      destroyPlayer();
+      state.heroNeedsResume = true;
+    }
     destroyGridPlayers();
     $$("#strip .tile.video video").forEach((v) => {
       try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) {}
@@ -1305,6 +1309,7 @@ function scheduleHeroRetry(gen, retries, hint) {
   if (gen !== state.heroToken) return;
   const acc = currentHero();
   if (!acc || !acc.live || !studioVisible() || state.view !== "hero") {
+    if (acc?.live) state.heroNeedsResume = true;  // the player is dead; reconnect on return
     $("#heroSpinner").classList.remove("on");
     $("#heroStage").classList.remove("connecting", "retry-pending");
     $("#heroHint").removeAttribute("title");
@@ -1522,6 +1527,11 @@ $("#heroStage").addEventListener("click", () => {
   if (acc && acc.live) playHero(acc, state.quality, true, 0);
 });
 $("#hero").addEventListener("waiting", () => $("#heroSpinner").classList.add("on"));
+// A live stream that ends or drops cleanly raises no player error; without
+// this the last frame stays on screen forever.
+$("#hero").addEventListener("ended", () => {
+  if ($("#hero").ended) scheduleHeroRetry(state.heroToken, state.heroRetries, "Stream ended · reconnecting…");
+});
 $("#hero").addEventListener("error", () => $("#heroSpinner").classList.remove("on"));
 
 /* ------------------------------------------------------------------- hero */
@@ -2373,6 +2383,7 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
       tile.classList.toggle("portrait", video.videoHeight > video.videoWidth * 1.05);
     }
   });
+  on("ended", () => { if (current() && video.ended) scheduleRetry(false); });
   on("playing", () => {
     if (!current()) return;
     if (state.tileStableTimers[key]) clearTimeout(state.tileStableTimers[key]);
