@@ -22,8 +22,31 @@ permissions:
   contents: read
 
 jobs:
+  # Website, wiki and badge changes cannot affect the Go tests. A skipped job
+  # still satisfies the required check; if this job fails, the tests run.
+  changes:
+    name: Find Go changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      go: ${{ steps.diff.outputs.go }}
+    steps:
+      - id: diff
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          [ -n "$BASE" ] || exit 0
+          files=$(gh api "repos/$GITHUB_REPOSITORY/compare/$BASE...$HEAD" --jq '.files[] | .filename, .previous_filename // empty')
+          # The API lists at most 300 files.
+          [ -n "$files" ] && [ "$(wc -l <<< "$files")" -lt 300 ] || exit 0
+          grep -qvE '^(index\.html|README\.md|site/|wiki/|assets/(badges|listings|screenshots|demo)/|scripts/make_badges\.ps1)' <<< "$files" || echo "go=false" >> "$GITHUB_OUTPUT"
+
   go-windows:
     name: Go tests (Windows)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.go != 'false' }}
     runs-on: windows-latest
     timeout-minutes: 40
     env:
@@ -43,15 +66,6 @@ jobs:
           go-version: '1.27.x'
           cache: true
           cache-dependency-path: go.sum
-
-      # Same key as go-build.yml, so the workflows share compiled packages.
-      - name: Cache Go build cache
-        uses: actions/cache@v6
-        with:
-          path: ~\AppData\Local\go-build
-          key: ${{ runner.os }}-gocache-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gocache-
 
       # Without ffmpeg and ffprobe on PATH the integration tests skip
       # themselves, so a failed download fails the job instead.

@@ -63,19 +63,6 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
-      # setup-go caches the module cache, not compiler outputs. Cache the
-      # Go build cache too: without it every run recompiles all packages
-      # (modernc.org/sqlite's generated C is the slow part) for both the
-      # test and build steps. Entries are content-addressed by Go itself,
-      # so a go.sum-keyed cache with prefix restore is safe across commits.
-      - name: Cache Go build cache
-        uses: actions/cache@v6
-        with:
-          path: ~\AppData\Local\go-build
-          key: ${{ runner.os }}-gocache-${{ hashFiles('go.sum') }}
-          restore-keys: |
-            ${{ runner.os }}-gocache-
-
       # setup-go already caches the module cache; this caches the MyGo CLI
       # binary installed below so repeat runs skip the `go install`.
       - name: Cache MyGo CLI
