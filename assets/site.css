@@ -100,6 +100,7 @@ pre{margin:10px 0 0;padding:16px;border-radius:10px;background:var(--ink);color:
 .foot{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:36px}
 .foot h2{margin-bottom:22px}.foot h3{font-size:1rem;margin-bottom:6px}.foot li a{display:inline-block;padding:5px 0;color:var(--mist);text-decoration:none}.foot li a:hover{color:#fff;text-decoration:underline}
 .legal{display:grid;gap:10px;margin-top:44px;padding-top:22px;border-top:1px solid #ffffff2b;color:var(--mist);font-size:.95rem}
+.made img { display: inline-block; width: 14px; height: 14px; margin: 0 5px 0 2px; vertical-align: -2px; }
 @media(max-width:900px){
 .pitch,.split,.split.flip,.sides,.after,.get,.faq{grid-template-columns:minmax(0,1fr)}.flip>figure{order:0}
 .stats .wrap{grid-template-columns:repeat(3,auto);justify-content:space-between}.stats .wrap>div:first-child{grid-column:1/-1}

@@ -23,6 +23,7 @@ Copy-Item "$root\assets\listings" "$public\assets\listings" -Recurse -Force
 Copy-Item "$PSScriptRoot\pages\*" "$public\" -Recurse -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.svg" "$public\assets\live-recorder-studio-logo.svg" -Force
 Copy-Item "$root\assets\live-recorder-studio-logo.png" "$public\assets\live-recorder-studio-logo.png" -Force
+Copy-Item "$root\assets\claude.svg", "$root\assets\opencode.svg" "$public\assets\" -Force
 Copy-Item "$root\assets\social-preview.png" "$public\assets\social-preview.png" -Force
 Copy-Item "$root\assets\screenshots\*.png" "$public\assets\screenshots\" -Force
 Copy-Item "$root\assets\screenshots\*.webp" "$public\assets\screenshots\" -Force
