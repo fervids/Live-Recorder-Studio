@@ -180,3 +180,4 @@ Based on [Michele0303/tiktok-live-recorder](https://github.com/Michele0303/tikto
 Not affiliated with or endorsed by TikTok. Record only with permission, and follow TikTok's terms and your local law. Use at your own risk.
 
 <sub>Made possible by <a href="https://claude.com"><img src="assets/claude.svg" alt="" width="12" height="12"> Claude</a> and <a href="https://opencode.ai"><img src="assets/opencode.svg" alt="" width="12" height="12"> OpenCode</a></sub>
+
