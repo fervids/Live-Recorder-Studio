@@ -819,16 +819,26 @@
                 <p>Theme, optional window material, and update checks.</p>
               </div>
               <div class="settings-group">
-                <div class="setting-row">
-                  <div class="setting-copy"><label for="setTheme">Theme</label><span>Dark graphite by default; light keeps the same layout.</span></div>
-                  <select class="input" id="setTheme"><option value="dark">Dark</option><option value="light">Light</option></select>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label id="themeLabel">Theme</label><span>Click one to try it. Save to keep it.</span></div>
+                  <div class="theme-grid" id="themeGrid" role="radiogroup" aria-labelledby="themeLabel">
+                    <label class="theme-option"><input type="radio" name="theme" value="dark" /><span class="theme-swatch" data-palette="dark" aria-hidden="true"><i></i></span>Dark</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="blackout" /><span class="theme-swatch" data-palette="blackout" aria-hidden="true"><i></i></span>Blackout</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="midnight" /><span class="theme-swatch" data-palette="midnight" aria-hidden="true"><i></i></span>Midnight</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="tungsten" /><span class="theme-swatch" data-palette="tungsten" aria-hidden="true"><i></i></span>Tungsten</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="phosphor" /><span class="theme-swatch" data-palette="phosphor" aria-hidden="true"><i></i></span>Phosphor</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="light" /><span class="theme-swatch" data-palette="light" aria-hidden="true"><i></i></span>Light</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="paper" /><span class="theme-swatch" data-palette="paper" aria-hidden="true"><i></i></span>Paper</label>
+                    <label class="theme-option"><input type="radio" name="theme" value="fog" /><span class="theme-swatch" data-palette="fog" aria-hidden="true"><i></i></span>Fog</label>
+                  </div>
+                  <input type="hidden" id="setTheme" value="dark" />
                 </div>
                 <div class="setting-row setting-row-stack">
-                  <div class="setting-copy"><label for="setWindowMaterial">Window material</label><span>Optional layer over the flat theme. Flat restores the default look immediately.</span></div>
+                  <div class="setting-copy"><label for="setWindowMaterial">Window material</label><span>Liquid Glass floats the menu, top bar and dialogs on glass. Mica tints the window with your wallpaper on Windows 11.</span></div>
                   <select class="input" id="setWindowMaterial">
                     <option value="flat">Flat (default)</option>
-                    <option value="liquid_glass">Liquid Glass (translucent)</option>
-                    <option value="mica">Mica (Windows 11 tint)</option>
+                    <option value="liquid_glass">Liquid Glass</option>
+                    <option value="mica">Mica</option>
                   </select>
                 </div>
                 <div class="setting-row">

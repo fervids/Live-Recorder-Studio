@@ -8,6 +8,8 @@ import (
 	"syscall"
 )
 
+func nativeMicaSupported() bool { return false }
+
 // acquireInstanceLock takes an exclusive flock on <dataDir>/.instance.lock.
 // A second launch on the same data dir does not acquire it (acquired=false)
 // and must signal the first instance instead. The lock is released by the

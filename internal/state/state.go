@@ -277,6 +277,13 @@ func DefaultSettings() map[string]any {
 	}
 }
 
+// Themes lists the colour themes; true marks a light one. web/app.js
+// (LIGHT_THEMES) and web/styles.css (data-palette) carry the same names.
+var Themes = map[string]bool{
+	"dark": false, "blackout": false, "tungsten": false, "phosphor": false, "midnight": false,
+	"light": true, "paper": true, "fog": true,
+}
+
 var windowMaterials = map[string]bool{"flat": true, "liquid_glass": true, "mica": true}
 
 // NormaliseWindowMaterial mirrors normalise_window_material.

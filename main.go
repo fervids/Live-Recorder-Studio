@@ -233,7 +233,32 @@ func main() {
 		}
 	}
 	srv.ReleaseNotes = loadReleaseNotes
+	srv.NativeMica = !headless && nativeMicaSupported()
+	// showAppearance gives the window the light or dark title bar and the
+	// Windows material that match the saved settings.
+	showAppearance := func(settings map[string]any) {
+		theme, _ := settings["theme"].(string)
+		source := mygo.ThemeDark
+		if state.Themes[theme] {
+			source = mygo.ThemeLight
+		}
+		mygo.Theme.SetSource(source)
+		windowMu.Lock()
+		win := mainWin
+		windowMu.Unlock()
+		if win == nil || !srv.NativeMica {
+			return
+		}
+		if settings["window_material"] == "mica" {
+			win.SetVibrancy(mygo.VibrancyMica)
+		} else {
+			win.SetVibrancy(mygo.VibrancyNone)
+		}
+	}
 	srv.OnSettingsSaved = func(settings map[string]any) {
+		if !headless {
+			showAppearance(settings)
+		}
 		upd.SetAutoCheckEnabled(settings["update_check_enabled"] != false)
 	}
 	upd.RestoreMeta(
@@ -388,7 +413,14 @@ func main() {
 		title += " — TEST BUILD"
 	}
 	mygo.App.WhenReady(func() {
+		material := mygo.VibrancyNone
+		if srv.NativeMica {
+			// Windows only shows a material in a window created with one, so it
+			// is always created with Mica and showAppearance turns it off.
+			material = mygo.VibrancyMica
+		}
 		win := mygo.NewWindow(mygo.WindowOptions{
+			Vibrancy:        material,
 			Title:           title,
 			URL:             url,
 			Width:           1480,
@@ -401,6 +433,7 @@ func main() {
 		windowMu.Lock()
 		mainWin = win
 		windowMu.Unlock()
+		showAppearance(appState.SettingsSnapshot())
 		showWindowFn = func() { win.Show(); win.Focus() }
 		quitting := false
 		win.OnClose(func(e *mygo.CloseEvent) {

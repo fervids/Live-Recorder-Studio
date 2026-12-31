@@ -57,6 +57,8 @@ type Server struct {
 	WebFS     fs.FS // root is the web/ directory
 	TestBuild bool
 	AppRoot   string
+	// NativeMica is true when the app window can show Windows' own Mica.
+	NativeMica bool
 
 	mu       sync.Mutex
 	sseCount int
@@ -548,6 +550,7 @@ func (s *Server) bootstrap() map[string]any {
 		"update":        s.updateStatus(),
 		"whats_new":     s.takeWhatsNew(),
 		"test_build":    s.TestBuild,
+		"native_mica":   s.NativeMica,
 		"accounts":      s.State.AccountsPublic(true),
 		"settings":      s.State.SettingsSnapshot(),
 		"stats":         s.State.StatsPublic(),
