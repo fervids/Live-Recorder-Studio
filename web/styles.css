@@ -1313,6 +1313,16 @@ body.mv .strip.grid-mode .tile.video { aspect-ratio: auto; min-height: 0; height
 .player-chat[hidden] { display: none; }
 .player-chat-head { display: flex; align-items: baseline; justify-content: space-between; padding: 11px 14px; border-bottom: 1px solid var(--border); }
 .player-chat-head span { color: var(--muted); font-size: 12px; }
+.player-gifters { flex: none; padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.player-gifters summary { cursor: pointer; font-weight: 600; }
+.player-gifters summary span { float: right; color: var(--warn); font-weight: 400; font-size: 12px; }
+.player-gifters ol { margin: 6px 0 0; padding-left: 18px; }
+.player-gifters li span { display: inline-block; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.player-gifters li b { float: right; color: var(--warn); font-weight: 600; }
+.viewer-graph button { padding: 0; border: 0; background: none; color: var(--muted); font-size: 11px; cursor: pointer; }
+.viewer-graph button:hover { color: var(--text); }
+.viewer-graph svg { display: block; width: 100%; height: 30px; cursor: pointer; }
+.viewer-graph polyline { fill: none; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .player-chat-list { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--border) transparent; overflow-wrap: anywhere; }
 .player-chat-list > :first-child { margin-top: auto; }
 .chat-line { flex: none; display: flex; gap: 9px; padding: 6px 8px; border-radius: 8px; }

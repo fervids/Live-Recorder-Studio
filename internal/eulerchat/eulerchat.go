@@ -124,7 +124,7 @@ func get(ctx context.Context, apiKey, path string, out any) error {
 type Message struct {
 	At       float64 `json:"at,omitempty"`
 	T        float64 `json:"t"`
-	Type     string  `json:"type"` // "chat" or "gift"
+	Type     string  `json:"type"` // "chat", "gift" or "viewers" (Count is how many were watching)
 	User     string  `json:"user"`
 	Avatar   string  `json:"avatar,omitempty"` // TikTok picture link; it expires
 	Text     string  `json:"text,omitempty"`
@@ -394,6 +394,11 @@ func Parse(frame []byte) []Message {
 			m.Gift = text(gift, "giftName", "name")
 			m.Count = max(1, number(e.Data, "repeatCount"))
 			m.Diamonds = number(gift, "diamondCount") * m.Count
+		case "WebcastRoomUserSeqMessage":
+			m.Type = "viewers"
+			if m.Count = number(e.Data, "viewerCount"); m.Count <= 0 {
+				continue
+			}
 		default:
 			continue
 		}

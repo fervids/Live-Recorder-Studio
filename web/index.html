@@ -1123,10 +1123,18 @@
     </div>
     <section class="player-chat" id="playerChat" aria-label="Saved chat" hidden>
       <div class="player-chat-head"><strong>Chat</strong><span id="playerChatCount"></span></div>
+      <details class="player-gifters" id="playerGifters" hidden>
+        <summary>Top gifters <span id="playerGiftersTotal"></span></summary>
+        <ol id="playerGiftersList"></ol>
+      </details>
       <div class="player-chat-list" id="playerChatList" role="log" aria-live="off" aria-label="Chat messages" tabindex="0"></div>
     </section>
     </div>
     <div class="scrubber">
+      <div class="viewer-graph" id="viewerGraph" hidden>
+        <button type="button" id="viewerPeak" title="Jump to the busiest moment"></button>
+        <svg id="viewerPlot" viewBox="0 0 1000 30" preserveAspectRatio="none" aria-hidden="true"><polyline id="viewerLine"/></svg>
+      </div>
       <div class="filmstrip" id="filmstrip"></div>
       <div class="scrub-track" id="scrubTrack" role="slider" tabindex="0" aria-label="Seek recording" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
         <div class="scrub-buffered" id="scrubBuffered"></div>

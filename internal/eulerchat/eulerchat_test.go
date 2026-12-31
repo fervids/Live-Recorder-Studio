@@ -21,6 +21,13 @@ const bundle = `{"messages":[
  {"type":"WebcastGiftMessage","data":{"user":{"uniqueId":"bo"},"repeatCount":"5","repeatEnd":1,"giftDetails":{"giftName":"Rose","giftType":1,"diamondCount":1}}}
 ]}`
 
+func TestParseViewers(t *testing.T) {
+	got := Parse([]byte(`{"messages":[{"type":"WebcastRoomUserSeqMessage","data":{"viewerCount":603,"totalUser":15867}},{"type":"WebcastRoomUserSeqMessage","data":{}}]}`))
+	if len(got) != 1 || got[0].Type != "viewers" || got[0].Count != 603 {
+		t.Errorf("viewers = %+v", got)
+	}
+}
+
 func TestCaptureAndSave(t *testing.T) {
 	srv := httptest.NewServer(websocket.Handler(func(ws *websocket.Conn) {
 		q := ws.Request().URL.Query()
