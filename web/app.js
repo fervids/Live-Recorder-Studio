@@ -1179,9 +1179,6 @@ function renderTopbarContext() {
     case "stats":
       text = "All-time viewer trends and recorded time";
       break;
-    case "activity":
-      text = `${state.logs.length} event${state.logs.length === 1 ? "" : "s"}`;
-      break;
     case "settings":
       text = $("#settingsDirty")?.textContent ? "Unsaved changes" : "Recording, automation and network";
       break;
@@ -2916,6 +2913,13 @@ async function bulkSetAutoRecord(desired) {
   }
 }
 
+// The line under @username, without repeating it when the nickname is the same.
+function accountSubtitle(acc) {
+  const same = userKey(acc.nickname) === userKey(acc.username);
+  return (same ? "" : acc.nickname) || acc.title
+    || (same ? "" : acc.room_id ? `room ${acc.room_id}` : "not checked yet");
+}
+
 function buildAccountRow(acc, idx) {
   const key = userKey(acc.username);
   const selected = state.selectedAccounts.has(key);
@@ -2942,7 +2946,7 @@ function buildAccountRow(acc, idx) {
         <div class="avatar">${avatarHtml(acc)}</div>
         <div class="acc-text">
           <div class="acc-name">@${esc(acc.username)} ${cookieBadge(acc)}</div>
-          <div class="acc-sub">${esc(acc.nickname || acc.title || (acc.room_id ? `room ${acc.room_id}` : "not checked yet"))}</div>
+          <div class="acc-sub">${esc(accountSubtitle(acc))}</div>
         </div>
       </div>
       <div class="acc-status">
@@ -3433,7 +3437,7 @@ function renderWatchlist() {
     row.innerHTML = `
       <span class="watch-dot ${acc.live ? "live" : ""}" aria-hidden="true"></span>
       <span class="watch-name">@${esc(acc.username)}</span>
-      ${acc.auto_record ? '<span class="watch-auto" aria-label="Auto-record on">AUTO</span>' : ""}
+      ${acc.auto_record ? '<span class="watch-auto" aria-label="Auto-record on">Auto</span>' : ""}
       <span class="watch-meta">${esc(meta)}</span>`;
     row.addEventListener("click", () => {
       if (acc.live) { go("studio"); playHero(acc, 0); }
@@ -3791,7 +3795,9 @@ function renderRecordings() {
       return (b.mtime || 0) - (a.mtime || 0);
     });
   const total = list.reduce((s, r) => s + (r.size || 0), 0);
-  $("#recMeta").textContent = `${list.length} file${list.length === 1 ? "" : "s"} · ${fmtBytes(total)}`;
+  // The top bar already counts everything; only a filtered list needs its own.
+  $("#recMeta").textContent = list.length === state.recordings.length ? ""
+    : `${list.length} file${list.length === 1 ? "" : "s"} · ${fmtBytes(total)}`;
   // Bulk actions must never touch a recording hidden by the search filter or
   // one that is still being recorded.
   const selectable = new Set(list.filter((r) => !r.recording).map((r) => r.path));
@@ -3851,7 +3857,7 @@ function renderRecordings() {
       .filter(Boolean)
       .join(" · ");
     const folder = rec.path.split("\\").slice(-2, -1)[0] || "";
-    const subParts = [when, metaLine, folder].filter(Boolean);
+    const subParts = [when, metaLine, userKey(folder) === userKey(meta.nickname) ? "" : folder].filter(Boolean);
     const subLine = subParts.join(" · ");
     const seekable = rec.faststart !== false;
     if (locked) {
