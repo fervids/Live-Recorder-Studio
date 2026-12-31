@@ -100,7 +100,10 @@ func firstAnyString(vals ...any) string {
 				return t
 			}
 		case float64:
-			return strconv.FormatInt(int64(t), 10)
+			// Longer IDs are already rounded, and a wrong room reads as offline.
+			if t < 1<<53 {
+				return strconv.FormatInt(int64(t), 10)
+			}
 		}
 	}
 	return ""

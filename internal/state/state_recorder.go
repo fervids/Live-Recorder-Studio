@@ -1339,6 +1339,13 @@ func (s *State) onJobStats(key string, stats recorder.Stats, job *recorder.Job) 
 		}
 	}
 	s.mu.Unlock()
+	if job != nil {
+		status := stats.Status
+		if superseded {
+			status = "stopped"
+		}
+		s.syncChat(key, job, status)
+	}
 	if superseded {
 		return
 	}
@@ -1434,6 +1441,7 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 			s.telemFailed++
 		}
 		s.mu.Unlock()
+		s.saveChat(job, stats)
 		s.Save()
 		if session != nil && (stats.Status == "done" || stats.Status == "stopped") && stats.OutputFile != "" {
 			go s.createRecordingSidecar(stats.OutputFile, stats)

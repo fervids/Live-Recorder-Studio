@@ -411,16 +411,16 @@ func TestSidecarRoundTripAndPaths(t *testing.T) {
 
 	// SidecarPaths gating (state.py:603-613).
 	good := SidecarPaths(rec, &s)
-	if len(good) != 17 || good[0] != withExt(rec, ".json") || good[1] != withExt(rec, ".jpg") {
+	if len(good) != 18 || good[0] != withExt(rec, ".json") || good[1] != withExt(rec, ".jpg") {
 		t.Fatalf("validated SidecarPaths = %v", good)
 	}
 	other := s
 	other.File = "other.mp4"
-	if gated := SidecarPaths(rec, &other); len(gated) != 15 {
-		t.Fatalf("mismatched sidecar SidecarPaths = %v, want 15: media caches and CompanionDir", gated)
+	if gated := SidecarPaths(rec, &other); len(gated) != 16 {
+		t.Fatalf("mismatched sidecar SidecarPaths = %v, want 16: media caches and CompanionDir", gated)
 	}
-	if legacy := SidecarPaths(rec, nil); len(legacy) != 17 {
-		t.Fatalf("nil-sidecar SidecarPaths = %v, want 17 (legacy behavior)", legacy)
+	if legacy := SidecarPaths(rec, nil); len(legacy) != 18 {
+		t.Fatalf("nil-sidecar SidecarPaths = %v, want 18 (legacy behavior)", legacy)
 	}
 	_ = lib
 }

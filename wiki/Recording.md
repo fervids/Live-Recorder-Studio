@@ -8,7 +8,7 @@ From Studio: preview a live, then hit **Record**. The Activity page shows what's
 
 - **Auto-record** master switch in Settings records live accounts whose per-account toggle is also on.
 - Auto-record accounts are checked roughly every 60 s (regular accounts follow the poll interval, default 90 s).
-- The rate-limit saver backs off offline regular accounts, with a full check at least every 30 minutes or so; auto-record accounts still run full checks.
+- The rate-limit saver backs off offline regular accounts, with a full check at least every 15 minutes or so; auto-record accounts still run full checks.
 
 ## Concurrency and folders
 

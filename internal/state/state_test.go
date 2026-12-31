@@ -90,7 +90,7 @@ func TestPublicAccountShape(t *testing.T) {
 	s.AddAccount("@alice_1")
 	pub := s.PublicAccount("alice_1")
 	want := []string{
-		"username", "auto_record", "live", "viewers", "title",
+		"username", "auto_record", "save_chat", "live", "viewers", "title",
 		"nickname", "avatar", "cover", "avatar_cached", "room_id", "streams",
 		"last_checked", "error", "recording", "elapsed", "bytes",
 		"job_status", "cookie_profile", "tags", "notes", "priority", "platform",

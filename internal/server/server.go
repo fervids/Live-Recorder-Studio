@@ -593,6 +593,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.recordingThumbHandler(w, r)
 	case p == "/api/recordings/filmstrip":
 		s.recordingFilmstripHandler(w, r)
+	case p == "/api/recordings/chat":
+		s.recordingChatHandler(w, r)
 	case p == "/api/recordings/metadata":
 		s.recordingMetadataHandler(w, r)
 	case p == "/api/recordings/scrub-proxy":
@@ -628,6 +630,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.feedbackRepliesHandler(w, r)
 	case p == "/api/ui/heartbeat":
 		s.writeJSON(w, r, 200, map[string]any{"ok": true})
+	case p == "/api/euler-usage":
+		s.eulerUsageHandler(w, r)
 	case p == "/api/request-stats":
 		counts := metrics.Snapshot()
 		num := func(k string) float64 {
@@ -1069,6 +1073,8 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		}
 		updated := s.State.SetAutoRecordMany(names, pythonStrBool(enabledRaw))
 		s.writeJSON(w, r, 200, map[string]any{"ok": true, "updated": updated})
+	case p == "/api/euler-key":
+		s.eulerKeyHandler(w, r, ctx)
 	case p == "/api/check-all":
 		if s.State.Scheduler() == nil || !s.State.Scheduler().CheckAll() {
 			s.writeError(w, r, "Check all is cooling down. Please wait 65 seconds.", 429)

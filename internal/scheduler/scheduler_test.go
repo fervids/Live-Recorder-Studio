@@ -629,8 +629,8 @@ func TestBatchGateStaleRoomGetsRealCheck(t *testing.T) {
 	clock := &fakeClock{t: t0}
 	h := newFakeHost()
 	h.settings["rate_saver"] = true
-	h.add(AccountRef{Key: "stale", RoomID: "R1", HasRoom: true, RoomResolvedAt: t0 - 900}, t0-10, 0)
-	h.add(AccountRef{Key: "fresh", RoomID: "R2", HasRoom: true, RoomResolvedAt: t0 - 899}, t0-10, 0)
+	h.add(AccountRef{Key: "stale", RoomID: "R1", HasRoom: true, RoomResolvedAt: t0 - 300}, t0-10, 0)
+	h.add(AccountRef{Key: "fresh", RoomID: "R2", HasRoom: true, RoomResolvedAt: t0 - 299}, t0-10, 0)
 	h.add(AccountRef{Key: "byhand", RoomID: "R3", HasRoom: true}, t0-10, 0)
 	s := newTestScheduler(h, clock)
 

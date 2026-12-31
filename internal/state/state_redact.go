@@ -21,7 +21,7 @@ func (s *State) scrubText(text string) string {
 	}
 	secrets := s.CookieSecrets()
 	if snap := s.SettingsSnapshot(); snap != nil {
-		for _, k := range []string{"proxy", "webhook_url"} {
+		for _, k := range []string{"proxy", "webhook_url", "euler_api_key"} {
 			if v, ok := snap[k].(string); ok && v != "" {
 				secrets = append(secrets, v)
 			}

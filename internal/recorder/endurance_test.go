@@ -512,6 +512,9 @@ func TestEnduranceHLSMissingFFmpegFailsFast(t *testing.T) {
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Errorf("missing ffmpeg retried for %v", elapsed)
 	}
+	if job.Stats().StartedAt == 0 {
+		t.Error("StartedAt not set, so chat could not be timed or saved")
+	}
 }
 
 func TestEnduranceHLSAppendAttemptsStayRaw(t *testing.T) {

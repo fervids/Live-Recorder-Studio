@@ -621,7 +621,8 @@ func (s *Server) doPut(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	updates := map[string]any{}
 	for key, rawVal := range raw {
 		_, inCurrent := current[key]
-		if !inCurrent && !humanKeys[key] {
+		// The Euler key is saved only by /api/euler-key, once it is verified.
+		if key == "euler_api_key" || !inCurrent && !humanKeys[key] {
 			continue
 		}
 		var v any

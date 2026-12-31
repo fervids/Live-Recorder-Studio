@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/eulerchat"
 	"github.com/fervids/Live-Recorder-Studio/internal/rangefile"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 )
@@ -90,6 +91,22 @@ func (s *Server) recordingMetadataHandler(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.writeJSON(w, r, 200, lib.Metadata(rec))
+}
+
+func (s *Server) recordingChatHandler(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.recordingsLib().SafePath(r.URL.Query().Get("path"), true)
+	if !ok {
+		s.writeError(w, r, "File not found", 404)
+		return
+	}
+	messages := []eulerchat.Message{}
+	chat := recordings.CompanionPath(rec, recordings.ChatSuffix)
+	if !isSymlink(chat) {
+		if saved, err := eulerchat.Read(chat); err == nil {
+			messages = saved
+		}
+	}
+	s.writeJSON(w, r, 200, map[string]any{"messages": messages})
 }
 
 func isMP4Path(p string) bool {

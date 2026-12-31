@@ -6,7 +6,7 @@
 | File name | `{creator} - {date} {time}` | Name pattern for new recordings; see [File names](Recording.md#file-names) |
 | Poll interval | 90 s | How often regular accounts are checked (auto-record accounts check every ~60 s) |
 | Auto-record | Off | Master switch; records live accounts whose per-account toggle is also on |
-| Rate-limit saver | On | Backs off offline regular accounts, with a full check at least every 30 minutes or so; auto-record accounts still run full checks |
+| Rate-limit saver | On | Backs off offline regular accounts, with a full check at least every 15 minutes or so; auto-record accounts still run full checks |
 | Max concurrent | 9 | Simultaneous recordings |
 | Quality / encoder | Best / Auto | GPU encoder is detected automatically |
 | Min free disk | 5 GB | Stops recording before the disk fills |
@@ -33,7 +33,7 @@ Desktop alerts, optional sound and a Discord-compatible webhook. Notifications i
 
 ## Backup
 
-**Settings → Backup** exports your settings as JSON. Be careful sharing it — it can contain proxy or webhook URLs.
+**Settings → Backup** exports your settings as JSON. Be careful sharing it — it can contain proxy or webhook URLs and your Euler Stream key.
 
 ## Cookie warning
 

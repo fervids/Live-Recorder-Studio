@@ -246,9 +246,8 @@ func (s *Scheduler) batchGate(names []string, cycle int, fullSweep bool) []strin
 			continue
 		}
 		if hasAcc && acc.AutoRecord {
-			// The cheap gate runs without cookies and reports these
-			// accounts offline even while live; they always get a
-			// real check on their 60s deadline.
+			// The gate can't see a new LIVE, which has a new room, so
+			// these always get a real check on their 60s deadline.
 			continue
 		}
 		if !hasAcc || acc.Live || !acc.HasRoom || acc.RoomID == "" {
