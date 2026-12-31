@@ -25,6 +25,7 @@
   <a href="https://katalog.nks-hub.cz/en/entries/live-recorder-studio"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/nks-hub-dark.svg"><img src="assets/badges/nks-hub-light.svg" width="98" height="28" align="absmiddle" alt="NKS Hub"></picture></a>
   <a href="https://mygo.run/showcase"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/mygo-dark.svg"><img src="assets/badges/mygo-light.svg" width="148" height="28" align="absmiddle" alt="MyGo Showcase"></picture></a>
   <a href="https://github.com/alantriesagain/awesome-local-first"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/awesome-local-first-dark.svg"><img src="assets/badges/awesome-local-first-light.svg" width="193" height="28" align="absmiddle" alt="Awesome Local-First"></picture></a>
+  <a href="https://github.com/fithisux/awesome-windows-foss"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/badges/awesome-windows-foss-dark.svg"><img src="assets/badges/awesome-windows-foss-light.svg" width="218" height="28" align="absmiddle" alt="Awesome Windows FOSS"></picture></a>
 </p>
 
 <p align="center">

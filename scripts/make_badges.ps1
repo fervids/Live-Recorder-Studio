@@ -68,6 +68,7 @@ $listings = @(
     @{ File = 'nks-hub'; Text = 'NKS Hub'; Logo = 'nks-hub.png'; Mime = 'image/png'; LogoW = 20 }
     @{ File = 'mygo'; Text = 'MyGo Showcase'; Logo = 'mygo.svg'; Mime = 'image/svg+xml'; LogoW = 20 }
     @{ File = 'awesome-local-first'; Text = 'Awesome Local-First'; Logo = 'awesome.svg'; Mime = 'image/svg+xml'; LogoW = 28 }
+    @{ File = 'awesome-windows-foss'; Text = 'Awesome Windows FOSS'; Logo = 'awesome.svg'; Mime = 'image/svg+xml'; LogoW = 28 }
 )
 foreach ($l in $listings) {
     $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $root "assets/listings/$($l.Logo)")))
