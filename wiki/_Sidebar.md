@@ -7,6 +7,7 @@
 - [The pages](UI-Pages.md)
 - [Recording](Recording.md)
 - [Player and trimming](Player-and-Trimming.md)
+- [Chat replay](Chat-Replay.md)
 - [Cookies](Cookies.md)
 - [Settings](Settings.md)
 - [Discord Rich Presence](Discord-Rich-Presence.md)

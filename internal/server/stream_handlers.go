@@ -41,7 +41,7 @@ func scrubLogText(text string) string {
 func (s *Server) scrubText(text string) string {
 	secrets := s.State.CookieSecrets()
 	if snap := s.State.SettingsSnapshot(); snap != nil {
-		for _, k := range []string{"proxy", "webhook_url"} {
+		for _, k := range []string{"proxy", "webhook_url", "euler_api_key"} {
 			if v, ok := snap[k].(string); ok && v != "" {
 				secrets = append(secrets, v)
 			}

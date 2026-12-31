@@ -82,7 +82,7 @@
     poll_interval: 90, preview_quality: "best", proxy: "", rate_saver: true, request_timeout_s: 15,
     respect_retry_after: true, resume_window_seconds: 120, retention_days: 0, scheduler_tick_s: 10,
     telemetry_enabled: true, telemetry_endpoint: "", theme: "dark", tls_version: "auto",
-    update_check_enabled: false, use_tikrec: true, webhook_url: "", window_material: "flat",
+    update_check_enabled: false, use_tikrec: true, webhook_url: "", euler_api_key: "", window_material: "flat",
   };
   let logs = [];
   const telemetry = { disabled_by_build: false, enabled_setting: true, endpoint: "", install_id: "browser-demo", queued: 0 };

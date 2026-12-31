@@ -9,6 +9,8 @@ Your recordings are saved on your PC and the app never uploads them. The local s
 | TikTok | Requests for the creators you track, with your cookie profile if you set one up | On | Needed for the app to work |
 | The maintainer's telemetry server | Usage telemetry, including the handles of the creators you track ([details below](#usage-telemetry)) | On | **Settings → Privacy → Send usage telemetry** |
 | `tikrec.com` | A creator's handle, when TikTok's own lookup doesn't return a room ID | On | **Settings → Integrations → Use third-party room-ID service (tikrec)** |
+| `api.eulerstream.com` | Your Euler Stream key, to check it and read its usage | Off | **Settings → Integrations → Save live chat and gifts** |
+| `ws.eulerstream.com` | Your Euler Stream key and a creator's handle, while recording creators with chat turned on | Off | **Accounts → Chat** |
 | `tiktok.eulerstream.com` | A creator's handle, when the lookups above don't return a room ID | On | No setting |
 | GitHub | Update checks and downloads | On | **Settings → Automatically check for updates while the app is running** |
 | Your webhook URL | Notification text: creator handle, live title, recording filename, cookie profile name, error text | Off | Leave the webhook URL blank |

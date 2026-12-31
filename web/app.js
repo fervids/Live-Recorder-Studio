@@ -1105,6 +1105,7 @@ function go(page) {
   if (page === "cookies") { resetCookieForm(); loadCookieProfiles(); }
   if (page === "stats") { renderStats(); loadRequestStats(); }
   if (page === "activity") renderLogs();
+  if (page === "settings") loadEulerUsage();
   if (page === "feedback") {
     renderFeedbackState();
     setFeedbackNavBadge(false);
@@ -2428,6 +2429,12 @@ function avatarFallback(img) {
   img.outerHTML = esc(initial(img.dataset.user || ""));
 }
 
+// Chat controls stay hidden until an Euler key is verified; the server stores
+// a key only after that. Chat cannot run through a proxy.
+function chatReady() {
+  return !!state.settings.euler_api_key && !state.settings.proxy;
+}
+
 function accountRowDeltaKey(acc) {
   // Exactly the fields a row renders. Job ticks stream elapsed/bytes through
   // the accounts payload; those are not in the key, so a recording in
@@ -2437,7 +2444,7 @@ function accountRowDeltaKey(acc) {
     Number(acc.viewers || 0), Number(acc.last_checked || 0),
     (acc.tags || []).join(), String(acc.notes || ""), Number(acc.priority || 0),
     Number(acc.cookie_profile ?? 0), Boolean(acc.auto_record), acc.avatar_cached || "", acc.avatar || "",
-    acc.cookie_status || "", acc.platform || "",
+    acc.cookie_status || "", acc.platform || "", chatReady() && !!acc.save_chat, chatReady(),
     // Record-button/recording state comes from job fields; transitions are
     // rare, so including them does not reintroduce churn.
     String(acc.job_status || "idle"), Boolean(acc.recording),
@@ -2792,12 +2799,18 @@ function buildAccountRow(acc, idx) {
         <div class="acc-detail-line">${tagChips || '<span class="acc-no-tags">No tags</span>'}${Number(acc.priority) ? `<span class="detail-meta">Priority ${Number(acc.priority)}</span>` : ""}${acc.notes ? '<span class="note-mark" title="Has a private note">note</span>' : ""}</div>
         <button class="text-btn acc-edit-btn" type="button" data-edit-details>Edit details</button>
       </div>
-      <div class="acc-switch-cell">
+      <div class="acc-switch-cell${chatReady() ? " has-chat" : ""}">
+        ${chatReady() ? '<span aria-hidden="true">Auto</span>' : ""}
         <label class="switch${anyAuto && !master && acc.auto_record ? " warn" : ""}"
                title="${anyAuto && !master && acc.auto_record ? "Master auto-record is off in Settings, so this toggle won't record" : "Auto-record when live"}">
           <input type="checkbox" ${acc.auto_record ? "checked" : ""} data-auto="${esc(acc.username)}" aria-label="Auto-record @${esc(acc.username)}"/>
           <i></i>
         </label>
+        ${chatReady() ? `<span aria-hidden="true">Chat</span>
+        <label class="switch" title="Save chat with recordings">
+          <input type="checkbox" ${acc.save_chat ? "checked" : ""} data-chat aria-label="Save chat for @${esc(acc.username)}"/>
+          <i></i>
+        </label>` : ""}
       </div>
       <div class="acc-actions">
         <button class="mini-btn" data-act="check">Check</button>
@@ -2886,6 +2899,17 @@ function buildAccountRow(acc, idx) {
     row.querySelector('[data-act="open-tiktok"]')?.addEventListener("click", () => {
       closeRowMenus();
       window.open(`https://www.tiktok.com/@${encodeURIComponent(acc.username)}`, "_blank");
+    });
+    row.querySelector("[data-chat]")?.addEventListener("change", async (e) => {
+      try {
+        await api(`/api/accounts/${encodeURIComponent(acc.username)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ save_chat: e.target.checked }),
+        });
+      } catch (err) {
+        toast(err.message, "error");
+        e.target.checked = !e.target.checked;  // keep the toggle in sync
+      }
     });
     row.querySelector('[data-act="remove"]').addEventListener("click", async () => {
       closeRowMenus();
@@ -4937,6 +4961,7 @@ async function openRecordingPlayer(rec) {
   const token = state.scrubToken;
   state.playerRec = rec;
   state.playerMeta = null;
+  resetPlayerChat();
   $("#playerCurrent").textContent = "0:00";
   $("#playerDuration").textContent = "0:00";
   $("#playerTitle").textContent = rec.name;
@@ -4970,10 +4995,82 @@ async function openRecordingPlayer(rec) {
     const meta = await api(`/api/recordings/metadata?path=${encodeURIComponent(rec.path)}`);
     if (token === state.scrubToken) state.playerMeta = meta;
   } catch (_) {}
+
+  try {
+    const { messages } = await api(`/api/recordings/chat?path=${encodeURIComponent(rec.path)}`);
+    if (token !== state.scrubToken || !messages.length) return;
+    playerChat = messages;
+    $("#playerChatCount").textContent = `${fmtNum(messages.length)} ${messages.length === 1 ? "message" : "messages"}`;
+    $("#playerChat").hidden = false;
+    renderPlayerChat();
+  } catch (_) {}
+}
+
+let playerChat = [];
+let playerChatShown = -1;
+
+function resetPlayerChat() {
+  playerChat = [];
+  playerChatShown = -1;
+  $("#playerChat").hidden = true;
+  $("#playerChatList").replaceChildren();
+}
+
+function chatLine(m) {
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = text;
+    return node;
+  };
+  const user = m.user || "Someone";
+  const gift = m.type === "gift";
+  const line = el("div", gift ? "chat-line gift" : "chat-line", "");
+  const avatar = el("span", "chat-avatar", [...user][0].toUpperCase());
+  avatar.setAttribute("aria-hidden", "true");
+  let hue = 0;
+  for (const ch of user) hue = (hue * 31 + ch.codePointAt(0)) % 360;
+  avatar.style.setProperty("--hue", hue);
+  const body = el("div", "chat-body", "");
+  body.append(el("span", "chat-user", user), el("time", "chat-time", fmtClock(m.t)));
+  if (gift) {
+    const text = el("div", "chat-text", `Sent ${m.gift || "a gift"} `);
+    if (m.count > 1) text.append(el("b", "", `×${m.count}`));
+    body.append(text);
+    if (m.diamonds) body.append(el("div", "chat-diamonds", `${fmtNum(m.diamonds)} ${m.diamonds === 1 ? "diamond" : "diamonds"}`));
+  } else {
+    body.append(el("div", "chat-text", m.text));
+  }
+  line.append(avatar, body);
+  return line;
+}
+
+// Shows the latest messages up to the playback position.
+function renderPlayerChat() {
+  const now = $("#recordingPlayer").currentTime;
+  let lo = 0, hi = playerChat.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (playerChat[mid].t <= now) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === playerChatShown) return;
+  playerChatShown = lo;
+  const box = $("#playerChatList");
+  if (!lo) {
+    const empty = document.createElement("p");
+    empty.className = "chat-empty";
+    empty.textContent = "Messages appear here as the video plays.";
+    box.replaceChildren(empty);
+    return;
+  }
+  box.replaceChildren(...playerChat.slice(Math.max(0, lo - 50), lo).map(chatLine));
+  box.scrollTop = box.scrollHeight;
 }
 
 function closeRecordingPlayer() {
   state.playerRec = null;
+  resetPlayerChat();
   state.scrubToken++;
   abortFilmstrip();
   clearPlayerSeek();
@@ -5974,6 +6071,8 @@ function fillSettings() {
   $("#setUseTikrec").checked = s.use_tikrec !== false;
   $("#setProxy").value = s.proxy || "";
   $("#setWebhook").value = s.webhook_url || "";
+  $("#setEulerKey").value = s.euler_api_key || "";
+  renderEulerKey();
   $("#setDiscordPresence").checked = !!s.discord_presence;
   $("#setDiscordClientId").value = s.discord_client_id || "";
   renderDiscordStatus();
@@ -6065,6 +6164,91 @@ function updateSettingsDirty() {
   if (save && !saveSettingsBusy) save.disabled = !dirty;
   if (typeof renderTopbarContext === "function") renderTopbarContext();
   return dirty;
+}
+
+function renderEulerKey(error = "") {
+  const saved = !!state.settings.euler_api_key;
+  const input = $("#setEulerKey"), btn = $("#eulerKeyBtn"), status = $("#eulerKeyStatus");
+  input.readOnly = saved;
+  input.setAttribute("aria-invalid", String(!!error));
+  btn.textContent = saved ? "Remove" : "Verify";
+  btn.className = saved ? "btn btn-ghost danger-action" : "btn btn-primary";
+  btn.disabled = !saved && !input.value.trim();
+  $("#eulerKeyGet").hidden = saved;
+  $("#eulerKeyCreators").hidden = !chatReady();
+  $("#page-accounts").classList.toggle("chat-on", chatReady());
+  status.className = `setting-status ${error ? "is-error" : chatReady() ? "is-ok" : "is-warn"}`;
+  status.textContent = error || (!saved ? ""
+    : chatReady() ? "✓ Key verified"
+      : "Key verified, but chat is off while a proxy is set.");
+  loadEulerUsage();
+}
+
+let eulerUsageAt = 0;
+
+// Euler allows about 10 of these reads a minute and each load makes two, so
+// this runs only while the section is open, at most every 30 seconds.
+async function loadEulerUsage() {
+  const box = $("#eulerUsage");
+  if (!chatReady()) { box.hidden = true; eulerUsageAt = 0; return; }
+  if (state.page !== "settings" || $(".settings-tab.active")?.dataset.section !== "integrations") return;
+  if (Date.now() - eulerUsageAt < 30000) return;
+  eulerUsageAt = Date.now();
+  try {
+    renderEulerUsage(await api("/api/euler-usage"));
+  } catch (e) {
+    const note = document.createElement("p");
+    note.textContent = `Usage unavailable: ${e.message}`;
+    box.replaceChildren(note);
+  }
+  box.hidden = !chatReady();
+}
+
+function renderEulerUsage(usage) {
+  const items = [
+    ["Live rooms today", usage.rooms_day],
+    ["Requests today", usage.requests_day],
+    ["Requests this hour", usage.requests_hour],
+  ].filter(([, q]) => q).map(([label, q]) => {
+    const item = document.createElement("div");
+    const value = document.createElement("strong");
+    const used = Math.max(0, q.max - q.remaining);
+    value.textContent = q.max > 0 ? `${fmtNum(used)} of ${fmtNum(q.max)}` : "No limit";
+    item.append(label, value);
+    if (q.max > 0) {
+      const bar = document.createElement("div"), fill = document.createElement("i");
+      const share = Math.min(1, used / q.max);
+      bar.className = `usage-bar${share >= 1 ? " is-full" : share >= 0.8 ? " is-high" : ""}`;
+      fill.style.width = `${share * 100}%`;
+      bar.append(fill);
+      item.append(bar);
+    }
+    return item;
+  });
+  const reset = usage.rooms_day?.reset_at && new Date(usage.rooms_day.reset_at);
+  if (reset && !Number.isNaN(reset.getTime())) {
+    const note = document.createElement("p");
+    note.textContent = `Live rooms reset at ${reset.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Recording the same live again that day doesn't use another.`;
+    items.push(note);
+  }
+  $("#eulerUsage").replaceChildren(...items);
+}
+
+async function submitEulerKey() {
+  const input = $("#setEulerKey"), btn = $("#eulerKeyBtn");
+  const key = state.settings.euler_api_key ? "" : input.value.trim();
+  if (btn.disabled || (!key && !state.settings.euler_api_key)) return;
+  btn.disabled = true;
+  if (key) btn.textContent = "Checking…";
+  let error = "";
+  try {
+    const res = await api("/api/euler-key", { method: "POST", body: JSON.stringify({ key }) });
+    state.settings.euler_api_key = res.settings.euler_api_key;
+    input.value = res.settings.euler_api_key;
+    renderAccounts();
+  } catch (e) { error = e.message; }
+  btn.disabled = false;
+  renderEulerKey(error);
 }
 
 async function saveSettings(savedMessage = "Settings saved") {
@@ -7291,6 +7475,7 @@ trackPresentedFrames($("#scrubPreview"), "proxy");
 ["play", "pause", "seeked", "timeupdate", "loadedmetadata"].forEach((evt) =>
   $("#recordingPlayer").addEventListener(evt, () => { updateScrubber(); ensureScrubLoop(); })
 );
+$("#recordingPlayer").addEventListener("timeupdate", renderPlayerChat);
 $("#recordingPlayer").addEventListener("seeked", () => {
   // A newer seek already started before this event ran: it must not complete
   // the current seek/step early.
@@ -7405,6 +7590,14 @@ $("#recSearch").addEventListener("input", () => {
 });
 $("#saveSettings").addEventListener("click", () => saveSettings());
 $("#setFilename").addEventListener("input", renderFilenamePreview);
+// The key has its own Verify button, so it is not part of the Save form.
+["input", "change"].forEach((evt) => $("#setEulerKey").addEventListener(evt, (e) => {
+  e.stopPropagation();
+  if (evt === "input") renderEulerKey();
+}));
+$("#eulerKeyCreators").addEventListener("click", () => go("accounts"));
+$("#setEulerKey").addEventListener("keydown", (e) => { if (e.key === "Enter") submitEulerKey(); });
+$("#eulerKeyBtn").addEventListener("click", submitEulerKey);
 const markSettingsDirty = (e) => {
   if (e.target.matches("input, select, textarea") && e.target.id !== "settingsFilter") updateSettingsDirty();
 };
@@ -7449,6 +7642,7 @@ function showSettingsSection(name) {
     tab.tabIndex = on ? 0 : -1;
   });
   $$(".settings-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
+  loadEulerUsage();
 }
 function applySettingsFilter() {
   const input = $("#settingsFilter");

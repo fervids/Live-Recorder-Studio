@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/discordrpc"
+	"github.com/fervids/Live-Recorder-Studio/internal/eulerchat"
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
@@ -233,6 +234,7 @@ func DefaultSettings() map[string]any {
 		"use_tikrec":               true,
 		"check_concurrency":        3,
 		"proxy":                    "",
+		"euler_api_key":            "",
 		"webhook_url":              "",
 		"discord_presence":         false,
 		"discord_client_id":        "",
@@ -481,6 +483,7 @@ type Account struct {
 	Username      string
 	Platform      string
 	AutoRecord    bool
+	SaveChat      bool
 	Added         float64
 	Live          bool
 	Viewers       int64
@@ -632,9 +635,12 @@ type State struct {
 	// runningJobs retains pointers to live capture jobs even if their account
 	// entry was removed (or the watchdog dropped s.jobs[key]), so their output
 	// stays protected until the job goroutine exits.
-	runningJobs  map[*recorder.Job]struct{}
-	shutdownCh   chan struct{}
-	shutdownOnce sync.Once
+	runningJobs map[*recorder.Job]struct{}
+	chats       map[*recorder.Job]*eulerchat.Capture // nil once tried but not running
+
+	chatPausedUntil time.Time
+	shutdownCh      chan struct{}
+	shutdownOnce    sync.Once
 }
 
 // New loads state from the store, mirroring AppState._load's merge rules
@@ -662,6 +668,7 @@ func New(st *store.Store, dataDir, cookiesPath string) *State {
 		apiPool:       map[string][]*pooledAPI{},
 		avatarCl:      map[string]*httpclient.Client{},
 		runningJobs:   map[*recorder.Job]struct{}{},
+		chats:         map[*recorder.Job]*eulerchat.Capture{},
 		shutdownCh:    make(chan struct{}),
 	}
 	s.persist = s.store.Save
@@ -726,6 +733,7 @@ func (s *State) mergeLoad(p store.Payload) {
 			Username:       name,
 			Platform:       plat,
 			AutoRecord:     truthy(raw["auto_record"]),
+			SaveChat:       truthy(raw["save_chat"]),
 			Added:          toFloatLoose(raw["added"], float64(time.Now().Unix())),
 			RoomID:         strValue(raw["room_id"]),
 			RoomResolvedAt: toFloatLoose(raw["room_resolved_at"], 0),
@@ -886,6 +894,7 @@ func (s *State) payloadLocked() store.Payload {
 			"username":         a.Username,
 			"platform":         a.Platform,
 			"auto_record":      a.AutoRecord,
+			"save_chat":        a.SaveChat,
 			"added":            a.Added,
 			"room_id":          a.RoomID,
 			"room_resolved_at": a.RoomResolvedAt,
@@ -1161,6 +1170,7 @@ func (s *State) publicAccountLocked(a *Account, includeStreams bool) map[string]
 		"username":          a.Username,
 		"platform":          a.Platform,
 		"auto_record":       a.AutoRecord,
+		"save_chat":         a.SaveChat,
 		"live":              a.Live,
 		"viewers":           a.Viewers,
 		"title":             a.Title,
@@ -1471,6 +1481,9 @@ func (s *State) UpdateAccount(name string, data map[string]any) map[string]any {
 	}
 	if v, present := data["tags"]; present {
 		a.Tags = normalizeTags(v)
+	}
+	if v, ok := data["save_chat"].(bool); ok {
+		a.SaveChat = v
 	}
 	if v, present := data["notes"]; present {
 		a.Notes = truncateRunes(strValue(v), 2000)

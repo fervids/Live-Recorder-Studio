@@ -1,0 +1,42 @@
+# Chat replay
+
+Save a live's chat and gifts with the recording, then watch them play back in time with the video. It is optional and off until you set it up. It is new, and will be in the next version after v9.4.5.
+
+![A recording playing with its saved chat beside the video](../assets/screenshots/06-chat.png)
+
+## Set it up
+
+The app gets chat from [Euler Stream](https://www.eulerstream.com), a separate service with a free plan. You use your own key.
+
+1. Open **Settings → Integrations** and find **Save live chat and gifts**.
+2. Press **Get key**, sign in to Euler Stream and copy your API key.
+3. Paste it and press **Verify**. The app only keeps a key that Euler Stream accepts.
+4. Press **Choose creators**. The **Accounts** page now has a **Chat** switch for each creator. Turn it on for the ones you want.
+
+Now record as usual, by hand or with auto-record.
+
+## Watch it
+
+Play the recording from **Recordings**. If chat was saved, it appears beside the video and follows along when you skip forwards or back. There is no panel if nothing was saved.
+
+## Stay within your plan
+
+Euler Stream limits how much each key can use. Once your key is verified, the same setting shows what you have used today.
+
+- The app connects only while it is recording a creator with **Chat** on.
+- Recording the same live again on the same day doesn't use another live room.
+- If you reach a limit, the video keeps recording. Chat pauses for an hour before the app tries again.
+
+## Good to know
+
+- **Only new recordings have chat.** It can't be added to lives you already recorded.
+- **Trimmed clips don't include it.** The chat stays with the original recording.
+- **It doesn't work with a proxy.** Chat stays off while a proxy is set.
+- **It is saved on your PC**, including viewers' names, in the hidden data folder beside the recording. Deleting the recording in the app deletes its chat too.
+- **Euler Stream receives** your key and the handles of creators you record with **Chat** on. See [Privacy and telemetry](Privacy-and-Telemetry.md).
+
+## No chat on a recording?
+
+1. Check that **Chat** was on for that creator on the **Accounts** page.
+2. Check that **Settings → Integrations** still says **Key verified** and that you have usage left.
+3. Look on the **Activity** page. If chat stopped or couldn't be saved, the reason is there.

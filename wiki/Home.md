@@ -16,6 +16,7 @@
 - Built-in one-click cookie helper so live detection works reliably
 - Handles reconnects, timestamp jumps, and short network blips while recording
 - Frame-by-frame scrubbing with a proxy-backed preview; trim clips without touching the original file
+- Saves chat and gifts for the creators you choose and [replays them beside the video](Chat-Replay.md) (optional, needs your own Euler Stream key)
 - Tracks viewers, sessions and recording time; account avatars cached for instant rendering
 - All outbound requests behave like one coherent human browser session
 - Recordings are saved on your PC and never uploaded by the app; cookies are sent only to TikTok
@@ -29,6 +30,7 @@
 - [The pages (UI)](UI-Pages.md)
 - [Recording](Recording.md)
 - [Player and trimming](Player-and-Trimming.md)
+- [Chat replay](Chat-Replay.md)
 - [Cookies](Cookies.md)
 - [Settings](Settings.md)
 - [Discord Rich Presence](Discord-Rich-Presence.md)

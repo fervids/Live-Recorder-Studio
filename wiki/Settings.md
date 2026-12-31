@@ -33,7 +33,7 @@ Desktop alerts, optional sound and a Discord-compatible webhook. Notifications i
 
 ## Backup
 
-**Settings → Backup** exports your settings as JSON. Be careful sharing it — it can contain proxy or webhook URLs.
+**Settings → Backup** exports your settings as JSON. Be careful sharing it — it can contain proxy or webhook URLs and your Euler Stream key.
 
 ## Cookie warning
 

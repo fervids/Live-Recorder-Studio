@@ -51,6 +51,7 @@ I built it to save streams without a paid service or handing my recordings to so
 
 ## Features
 
+- **New: chat replay.** Save a live's chat and gifts, then watch them play back in time with the video. [Set it up](#save-the-chat-too).
 - **Auto-record.** Pick the creators to record; their live status is checked about every 60 seconds.
 - **Multiview.** Preview up to 36 streams in one grid and switch quality as you watch.
 - **Several recordings at once.** Each creator gets a folder under `Videos\TikTokRecorder\`, and you choose the file name pattern.
@@ -120,6 +121,20 @@ Install [FFmpeg](https://ffmpeg.org/download.html) and add its `bin` folder to `
 3. **Record.** Click a live creator to preview, then press **Record**. To record automatically, turn on auto-record in **Settings** and for each creator on the **Accounts** page.
 4. **Find it under Recordings.** When a recording stops it becomes an MP4 you can play, trim or export.
 
+### Save the chat too
+
+<p align="center">
+  <img src="assets/screenshots/06-chat.png" width="840" alt="A recording playing with its saved chat and gifts in a panel beside the video">
+</p>
+
+Chat replay is new and will be in the next version after v9.4.5. It uses [Euler Stream](https://www.eulerstream.com), a separate service with a free plan, and your own key.
+
+1. Open **Settings → Integrations → Save live chat and gifts** and press **Get key**.
+2. Paste the key and press **Verify**.
+3. Press **Choose creators** and turn on **Chat** for the ones you want.
+
+Record as usual. When you play the recording, its chat appears beside the video and follows along as you skip around. Chat is off for every creator until you turn it on, so your plan is only used where you want it, and Settings shows how much is left. [More about chat replay](wiki/Chat-Replay.md).
+
 The [manual](wiki/Home.md) covers every page and setting, plus [troubleshooting](wiki/Troubleshooting.md).
 
 ## Privacy
@@ -128,6 +143,7 @@ Recordings are saved on your PC and the app never uploads them. Cookie profiles 
 
 - **Telemetry**, on by default, described below.
 - **Room lookup.** When TikTok's own lookup doesn't return a room ID, the app sends that creator's handle to `tikrec.com`, then to `tiktok.eulerstream.com`. You can turn off tikrec in **Settings → Integrations**; the second fallback has no switch.
+- **Chat capture**, off until you verify an Euler Stream key and turn it on for a creator. The app sends the key to `api.eulerstream.com` to check it and show how much of your plan is left. While recording that creator, it sends the key and the creator's handle to `ws.eulerstream.com` and saves viewers' names and messages beside the recording.
 - **Webhook and Discord Rich Presence**, both off until you set them up. Webhook messages can include the creator's handle, the live title, the recording's filename, a cookie profile's name and error text, never the recording itself.
 
 Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. While the app is running, including in the tray, it sends a report at launch, every 5 minutes, at exit, and when a recording starts, finishes or fails. Reports contain a random installation ID, app version, session times, recording durations and sizes, the handles of the creators you track (up to 200) and which one each recording belongs to, some settings and library totals, hardware info (CPU model, RAM, disk space, Windows version) and short error codes. The server uses your public IP to work out a country code and a temporary salted rate-limit hash; it stores the country code with the installation ID, never the IP itself. Telemetry never includes stream URLs, filenames, cookies or any recording content.

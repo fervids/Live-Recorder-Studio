@@ -300,7 +300,7 @@
             <label class="acc-check acc-check-all" title="Select all accounts">
               <input type="checkbox" id="accSelectAll" aria-label="Select all accounts" />
             </label>
-            <span></span><span>Account</span><span>Status</span><span>Last checked</span><span>Details</span><span>Auto-record</span><span></span>
+            <span></span><span>Account</span><span>Status</span><span>Last checked</span><span>Details</span><span class="acc-switch-head"><span>Auto-record</span><span class="acc-chat-head">Chat</span></span><span></span>
           </div>
           <div id="accountsList" class="accounts-list"></div>
           <div class="empty-state" id="accountsEmpty">
@@ -704,6 +704,12 @@
                   <div class="setting-copy"><label for="setWebhook">Webhook URL</label><span>Discord-compatible endpoint that receives live and recording notices.</span></div>
                   <input class="input" id="setWebhook" placeholder="https://discord.com/api/webhooks/..." spellcheck="false" />
                 </div>
+                <div class="setting-row setting-row-stack">
+                  <div class="setting-copy"><label for="setEulerKey">Save live chat and gifts</label><span>Watch a recording with its chat playing alongside. Paste a key from Euler Stream, then turn on Chat for the creators you want. Viewers' names are saved with the recording. Euler Stream receives your key and those creators' handles.</span></div>
+                  <div class="setting-path-row"><input class="input" id="setEulerKey" type="password" autocomplete="off" placeholder="Euler Stream API key" aria-describedby="eulerKeyStatus" spellcheck="false" /><button class="btn btn-primary" id="eulerKeyBtn" type="button" disabled>Verify</button><a class="btn btn-ghost" id="eulerKeyGet" href="https://www.eulerstream.com/dashboard" target="_blank" rel="noopener">Get key ↗</a><button class="btn btn-ghost" id="eulerKeyCreators" type="button" hidden>Choose creators</button></div>
+                  <span class="setting-status" id="eulerKeyStatus" role="status"></span>
+                  <div class="euler-usage" id="eulerUsage" hidden></div>
+                </div>
                 <div class="setting-row">
                   <div class="setting-copy"><label for="setDiscordPresence">Discord Rich Presence status</label><span>Shows what you are recording or previewing while the app is open. Off by default.</span></div>
                   <label class="switch"><input type="checkbox" id="setDiscordPresence" /><i></i></label>
@@ -1031,12 +1037,18 @@
       <strong id="playerTitle">Recording</strong>
       <button class="icon-btn" data-close-player title="Close player" aria-label="Close player">✕</button>
     </div>
+    <div class="player-body">
     <div class="player-stage" id="playerStage" title="Scroll to zoom · drag to pan · double-click to toggle zoom">
       <video id="recordingPlayer" playsinline></video>
       <video id="scrubPreview" muted playsinline preload="none"></video>
       <video id="scrubVideo" muted playsinline preload="none"></video>
       <div class="frame-badge" id="frameBadge">—</div>
       <div class="zoom-badge" id="zoomBadge" aria-hidden="true">100%</div>
+    </div>
+    <section class="player-chat" id="playerChat" aria-label="Saved chat" hidden>
+      <div class="player-chat-head"><strong>Chat</strong><span id="playerChatCount"></span></div>
+      <div class="player-chat-list" id="playerChatList" role="log" aria-live="off" aria-label="Chat messages" tabindex="0"></div>
+    </section>
     </div>
     <div class="scrubber">
       <div class="filmstrip" id="filmstrip"></div>

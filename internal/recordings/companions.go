@@ -14,6 +14,12 @@ import (
 // files the app makes for it: metadata, thumbnail, filmstrip and scrub proxy.
 const CompanionDir = ".recorder-data"
 
+// ChatSuffix names a recording's saved chat; ChatSpoolSuffix one still being captured.
+const (
+	ChatSuffix      = ".chat.jsonl"
+	ChatSpoolSuffix = ".chat.part"
+)
+
 // maxScrubProxies bounds the seek copies kept across the library; each can be
 // as big as its recording and is rebuilt on demand.
 // shortcut: caps by count, switch to total size if three get too large.
@@ -99,7 +105,7 @@ func (l *Library) Tidy() {
 		emptyCapture := info.Size() == 0 && strings.HasSuffix(name, ".flv") && age > time.Hour && !pathEq(filepath.Dir(p), root)
 		abandoned := inCompanions && strings.HasSuffix(name, scrubTempSuffix) && age > ScrubProxyTimeout
 		outdated := inCompanions && strings.HasSuffix(name, LegacyScrubProxyV3Suffix)
-		if (emptyCapture || abandoned || outdated) && os.Remove(p) == nil {
+		if (emptyCapture || abandoned || outdated || (inCompanions && strings.HasSuffix(name, ChatSpoolSuffix) && age > 24*time.Hour)) && os.Remove(p) == nil {
 			l.removeEmptyDirs(p)
 		}
 		return nil
