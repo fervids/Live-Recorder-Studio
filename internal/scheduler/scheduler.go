@@ -85,6 +85,7 @@ type Host interface {
 	SettingsSnapshot() map[string]any
 	PollInterval() int64
 	PacerAdaptive() float64
+	CooldownRemaining() float64 // seconds left on the rate-limit cooldown
 	PacerNextGap(context string) float64
 	PushDiscordActivity()
 	AutoRecordEnabled() bool

@@ -866,9 +866,11 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	}
 	base := float64(pollBase)
 	if info.Error != "" {
-		backoff := s.checkBackoff[key] + 1
-		if backoff > 5 {
-			backoff = 5
+		backoff := s.checkBackoff[key]
+		// A rate limit is not this account's fault; the shared cooldown
+		// already backs off.
+		if pacerSnap.Guard().Remaining() <= 0 {
+			backoff = min(backoff+1, 5)
 		}
 		s.checkBackoff[key] = backoff
 		delay := base * float64(int64(1)<<uint(backoff))

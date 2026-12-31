@@ -244,6 +244,8 @@ func (s *State) PollInterval() int64 { return pollIntervalFrom(s.SettingsSnapsho
 
 func (s *State) PacerAdaptive() float64 { return s.buildPacer().AdaptiveFactor() }
 
+func (s *State) CooldownRemaining() float64 { return s.buildPacer().Guard().Remaining().Seconds() }
+
 func (s *State) PacerNextGap(context string) float64 { return s.buildPacer().NextGap(context) }
 
 // PushDiscordActivity is implemented in state_discord.go.

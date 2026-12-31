@@ -69,7 +69,7 @@ func (s *Scheduler) checkCycle(automatic bool, cycle int, fullSweep bool) bool {
 			}
 		}
 		names = due
-		if len(names) == 0 {
+		if len(names) == 0 || s.Host.CooldownRemaining() > 0 {
 			return true
 		}
 		names = s.batchGate(names, cycle, fullSweep)
@@ -104,6 +104,10 @@ func (s *Scheduler) checkCycle(automatic bool, cycle int, fullSweep bool) bool {
 batches:
 	for start := 0; start < len(names); start += batchSize {
 		if s.stopped() {
+			break
+		}
+		// Leave the rest due rather than hold the watcher through a cooldown.
+		if automatic && s.Host.CooldownRemaining() > 0 {
 			break
 		}
 		end := start + batchSize

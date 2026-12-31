@@ -133,7 +133,10 @@ type fakeHost struct {
 	saves       int
 	cleanups    int
 	discord     int
+	cooldown    float64
 }
+
+func (h *fakeHost) CooldownRemaining() float64 { return h.cooldown }
 
 var _ Host = (*fakeHost)(nil)
 var _ GateAPI = (*fakeGate)(nil)
@@ -1120,5 +1123,17 @@ func TestReconcileWaitsForACheckAfterTheRecordingEnded(t *testing.T) {
 	h.add(AccountRef{Key: "a", Live: true, AutoRecord: true, LastChecked: t0 - 100}, 0, 0)
 	if n := s.reconcileAutoRecordings(); n != 1 {
 		t.Fatalf("started %d after a fresh check, want 1", n)
+	}
+}
+
+func TestCooldownLeavesAccountsDue(t *testing.T) {
+	h := newFakeHost()
+	fastSettings(h)
+	h.cooldown = 30
+	h.add(AccountRef{Key: "a"}, 0, 0)
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	s.checkCycle(true, 1, false)
+	if got := h.checkedNames(); len(got) != 0 {
+		t.Fatalf("checked = %v during a cooldown, want none", got)
 	}
 }
