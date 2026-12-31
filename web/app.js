@@ -5188,6 +5188,16 @@ function chatLine(m) {
   let hue = 0;
   for (const ch of user) hue = (hue * 31 + ch.codePointAt(0)) % 360;
   avatar.style.setProperty("--hue", hue);
+  // The picture covers the letter. A proxy user's address must not reach TikTok directly.
+  if (m.avatar && !state.settings.proxy) {
+    const img = el("img", "", "");
+    img.alt = "";
+    img.loading = "lazy";
+    img.referrerPolicy = "no-referrer";
+    img.onerror = () => img.remove();
+    img.src = m.avatar;
+    avatar.append(img);
+  }
   const body = el("div", "chat-body", "");
   body.append(el("span", "chat-user", user), el("time", "chat-time", fmtClock(m.t)));
   if (gift) {

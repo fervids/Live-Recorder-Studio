@@ -34,7 +34,8 @@ Euler Stream limits how much each key can use. Once your key is verified, the si
 - **Only new recordings have chat.** It can't be added to lives you already recorded.
 - **Trimmed clips don't include it.** The chat stays with the original recording.
 - **It doesn't work with a proxy.** Chat stays off while a proxy is set.
-- **It is saved on your PC**, including viewers' names, in the hidden data folder beside the recording. Deleting the recording in the app deletes its chat too.
+- **It is saved on your PC**, including viewers' names and picture links, in the hidden data folder beside the recording. Deleting the recording in the app deletes its chat too.
+- **Profile pictures load from TikTok** as chat is shown. TikTok's links expire, so older replays show initials instead. Pictures are not loaded while a proxy is set.
 - **Euler Stream receives** your key and the handles of creators you record with **Chat** on. See [Privacy and telemetry](Privacy-and-Telemetry.md).
 
 ## No chat on a recording?

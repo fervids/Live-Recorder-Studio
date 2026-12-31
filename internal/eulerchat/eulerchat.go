@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -125,6 +126,7 @@ type Message struct {
 	T        float64 `json:"t"`
 	Type     string  `json:"type"` // "chat" or "gift"
 	User     string  `json:"user"`
+	Avatar   string  `json:"avatar,omitempty"` // TikTok picture link; it expires
 	Text     string  `json:"text,omitempty"`
 	Gift     string  `json:"gift,omitempty"`
 	Count    int64   `json:"count,omitempty"`
@@ -372,7 +374,7 @@ func Parse(frame []byte) []Message {
 	var out []Message
 	for _, e := range events {
 		user, _ := e.Data["user"].(map[string]any)
-		m := Message{User: text(user, "nickname", "nickName", "uniqueId", "displayId")}
+		m := Message{User: text(user, "nickname", "nickName", "uniqueId", "displayId"), Avatar: avatar(user)}
 		switch e.Type {
 		case "WebcastChatMessage":
 			m.Type = "chat"
@@ -398,6 +400,22 @@ func Parse(frame []byte) []Message {
 		out = append(out, m)
 	}
 	return out
+}
+
+// avatar is the user's smallest picture link. Only https is kept.
+func avatar(user map[string]any) string {
+	for _, k := range []string{"avatarThumb", "profilePictureThumb", "profilePicture"} {
+		image, _ := user[k].(map[string]any)
+		for _, list := range []string{"urlList", "url", "urls", "url_list"} {
+			urls, _ := image[list].([]any)
+			for _, u := range urls {
+				if s, ok := u.(string); ok && strings.HasPrefix(s, "https://") {
+					return s
+				}
+			}
+		}
+	}
+	return ""
 }
 
 func text(data map[string]any, keys ...string) string {
