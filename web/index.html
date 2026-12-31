@@ -144,25 +144,6 @@
           <button class="btn btn-ghost btn-sm" id="cookieBannerLater">Continue without</button>
         </div>
       </div>
-      <!-- Quiet one-time note shown only after the app has been used a bit.
-           Its own visual language keeps it distinct from update/cookie notices. -->
-      <div class="star-banner" id="starBanner" hidden role="status" aria-live="polite">
-        <div class="star-banner-glow" aria-hidden="true"></div>
-        <span class="star-banner-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><path d="m12 2.5 2.9 6 6.6 1-4.8 4.6 1.1 6.5L12 17.6 6.2 20.6l1.1-6.5L2.5 9.5l6.6-1L12 2.5Z"/></svg>
-        </span>
-        <div class="star-banner-copy">
-          <strong>Enjoying Live Recorder Studio?</strong>
-          <span>A star on GitHub helps other people find it.</span>
-        </div>
-        <div class="star-banner-actions">
-          <a class="btn btn-primary btn-star" href="https://github.com/fervids/Live-Recorder-Studio" target="_blank" rel="noopener">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2.5 2.9 6 6.6 1-4.8 4.6 1.1 6.5L12 17.6 6.2 20.6l1.1-6.5L2.5 9.5l6.6-1L12 2.5Z"/></svg>
-            Star on GitHub
-          </a>
-          <button class="btn btn-ghost btn-sm" id="starBannerDismiss">Not now</button>
-        </div>
-      </div>
       <!-- ============================ STUDIO ============================ -->
       <section class="page active" id="page-studio">
         <div class="studio">
@@ -659,7 +640,7 @@
               </div>
               <div class="settings-group">
                 <div class="setting-row">
-                  <div class="setting-copy"><label for="setNotifyLive">Notify when an account goes live</label><span>Also covers all-account live alerts.</span></div>
+                  <div class="setting-copy"><label for="setNotifyLive">Notify when an account goes live</label><span>Plays a sound and shows a message when a check finds them live.</span></div>
                   <label class="switch"><input type="checkbox" id="setNotifyLive" /><i></i></label>
                 </div>
                 <div class="setting-row">
@@ -675,7 +656,7 @@
                   <label class="switch"><input type="checkbox" id="setNotifyError" /><i></i></label>
                 </div>
                 <div class="setting-row">
-                  <div class="setting-copy"><label for="setNotifySound">Play sound effects</label><span>Live alerts, recording cues, and quiet UI ticks. Visual toasts still appear.</span></div>
+                  <div class="setting-copy"><label for="setNotifySound">Play sound effects</label><span>Live alerts, recording cues and quiet clicks. Messages still appear when this is off.</span></div>
                   <label class="switch"><input type="checkbox" id="setNotifySound" /><i></i></label>
                 </div>
                 <div class="setting-row setting-row-stack">
@@ -683,9 +664,11 @@
                   <div class="sound-preview-row">
                     <button class="mini-btn" type="button" data-sound-preview="live">Account live</button>
                     <button class="mini-btn" type="button" data-sound-preview="record">Recording starts</button>
-                    <button class="mini-btn" type="button" data-sound-preview="saved">Clip saved</button>
+                    <button class="mini-btn" type="button" data-sound-preview="stop">Recording ends</button>
+                    <button class="mini-btn" type="button" data-sound-preview="saved">Recording saved</button>
                     <button class="mini-btn" type="button" data-sound-preview="error">Recording failed</button>
-                    <button class="mini-btn" type="button" data-sound-preview="tick">UI tick</button>
+                    <button class="mini-btn" type="button" data-sound-preview="ready">Update ready</button>
+                    <button class="mini-btn" type="button" data-sound-preview="tick">Moving around</button>
                   </div>
                 </div>
               </div>
@@ -1033,6 +1016,21 @@
   </main>
 </div>
 
+  <!-- One-time ask, shown only after the app has been used a bit. -->
+  <aside class="star-banner" id="starBanner" hidden role="status" aria-live="polite">
+    <span class="star-banner-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m12 2.5 2.9 6 6.6 1-4.8 4.6 1.1 6.5L12 17.6 6.2 20.6l1.1-6.5L2.5 9.5l6.6-1L12 2.5Z"/></svg><span id="starBurst"></span></span>
+    <div class="star-banner-copy">
+      <strong id="starTitle">Enjoying Live Recorder Studio?</strong>
+      <span id="starText">It's free and open source. A star on GitHub helps other people find it.</span>
+    </div>
+    <div class="star-banner-actions">
+      <a class="btn btn-star" href="https://github.com/fervids/Live-Recorder-Studio" target="_blank" rel="noopener">
+        <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m12 2.5 2.9 6 6.6 1-4.8 4.6 1.1 6.5L12 17.6 6.2 20.6l1.1-6.5L2.5 9.5l6.6-1L12 2.5Z"/></svg>
+        Star on GitHub
+      </a>
+      <button class="btn btn-ghost" id="starBannerDismiss">No thanks</button>
+    </div>
+  </aside>
 <div class="toasts" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 
 <div class="modal" id="playerModal" role="dialog" aria-modal="true" aria-labelledby="playerTitle" aria-hidden="true">
