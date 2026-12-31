@@ -5189,20 +5189,32 @@ function renderTopGifters() {
   for (const m of playerChat) {
     if (m.type !== "gift" || !m.diamonds) continue;
     const user = m.user || "Someone";
-    totals.set(user, (totals.get(user) || 0) + m.diamonds);
+    const total = totals.get(user) || { user, coins: 0 };
+    total.coins += m.diamonds;
+    total.avatar = m.avatar || total.avatar;
+    totals.set(user, total);
     all += m.diamonds;
   }
   $("#playerGifters").hidden = !all;
   $("#playerGiftersTotal").textContent = `${fmtNum(all)} ${all === 1 ? "coin" : "coins"}`;
-  $("#playerGiftersList").replaceChildren(...[...totals].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([user, coins]) => {
+  $("#playerGiftersList").replaceChildren(...[...totals.values()].sort((a, b) => b.coins - a.coins).slice(0, 5).map((top) => {
     const li = document.createElement("li");
     const name = document.createElement("span");
     const sum = document.createElement("b");
-    name.textContent = user;
-    sum.textContent = fmtNum(coins);
-    li.append(name, sum);
+    name.textContent = top.user;
+    sum.textContent = fmtNum(top.coins);
+    li.append(chatAvatar(top), name, sum);
     return li;
   }));
+}
+
+// The count at time t: by default, where the video is.
+function showViewers(t = $("#recordingPlayer").currentTime) {
+  if ($("#viewerGraph").hidden) return;
+  const player = $("#recordingPlayer");
+  const at = playerViewers.findLast((m) => m.t <= t) || playerViewers[0];
+  $("#viewerNow").textContent = `${fmtNum(at.count)} watching`;
+  $("#viewerHead").style.left = `${player.currentTime / player.duration * 100}%`;
 }
 
 // Viewer count along the video's timeline. Needs the duration, so it also runs
@@ -5216,12 +5228,15 @@ function renderViewerGraph() {
   const points = playerViewers.map((m) =>
     `${(Math.min(m.t / duration, 1) * 1000).toFixed(1)},${(30 - (m.count / peak.count) * 28).toFixed(1)}`);
   $("#viewerLine").setAttribute("points", points.join(" "));
+  const first = points[0].split(",")[0], last = points[points.length - 1].split(",")[0];
+  $("#viewerArea").setAttribute("points", `${first},32 ${points.join(" ")} ${last},32`);
   const button = $("#viewerPeak");
-  button.textContent = `Peak ${fmtNum(peak.count)} viewers at ${fmtClock(peak.t)}`;
+  button.textContent = `Peak ${fmtNum(peak.count)} at ${fmtClock(peak.t)}`;
+  showViewers();
   button.dataset.t = peak.t;
 }
 
-function chatLine(m) {
+function chatAvatar(m) {
   const el = (tag, cls, text) => {
     const node = document.createElement(tag);
     node.className = cls;
@@ -5229,8 +5244,6 @@ function chatLine(m) {
     return node;
   };
   const user = m.user || "Someone";
-  const gift = m.type === "gift";
-  const line = el("div", gift ? "chat-line gift" : "chat-line", "");
   const avatar = el("span", "chat-avatar", [...user][0].toUpperCase());
   avatar.setAttribute("aria-hidden", "true");
   let hue = 0;
@@ -5246,6 +5259,20 @@ function chatLine(m) {
     img.src = m.avatar;
     avatar.append(img);
   }
+  return avatar;
+}
+
+function chatLine(m) {
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    node.className = cls;
+    node.textContent = text;
+    return node;
+  };
+  const user = m.user || "Someone";
+  const gift = m.type === "gift";
+  const line = el("div", gift ? "chat-line gift" : "chat-line", "");
+  const avatar = chatAvatar(m);
   const body = el("div", "chat-body", "");
   body.append(el("span", "chat-user", user), el("time", "chat-time", fmtClock(m.t)));
   if (gift) {
@@ -7795,6 +7822,12 @@ trackPresentedFrames($("#scrubPreview"), "proxy");
 );
 $("#recordingPlayer").addEventListener("timeupdate", renderPlayerChat);
 $("#recordingPlayer").addEventListener("durationchange", renderViewerGraph);
+for (const evt of ["timeupdate", "seeked"]) $("#recordingPlayer").addEventListener(evt, () => showViewers());
+$("#viewerPlot").addEventListener("pointermove", (ev) => {
+  const rect = ev.currentTarget.getBoundingClientRect();
+  showViewers((ev.clientX - rect.left) / rect.width * $("#recordingPlayer").duration);
+});
+$("#viewerPlot").addEventListener("pointerleave", () => showViewers());
 $("#viewerPeak").addEventListener("click", (ev) => jumpTo(Number(ev.currentTarget.dataset.t)));
 $("#viewerPlot").addEventListener("click", (ev) => {
   const rect = ev.currentTarget.getBoundingClientRect();
