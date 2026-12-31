@@ -7254,7 +7254,7 @@ async function bootstrap() {
     state.storageBytes = data.storage_bytes;
     state.logs = data.logs || [];
     state.telemetry = data.telemetry || null;
-    $("#version").textContent = data.version || "9.6.0";
+    $("#version").textContent = data.version || "9.7.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.nativeMica = !!data.native_mica;
