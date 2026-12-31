@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Record TikTok LIVE streams on your own PC.</strong><br>
-  Preview the creators you follow, auto-record them when they go live, and trim the MP4s.
+  Auto-record the creators you follow, replay the chat with the video, and trim the MP4s.
 </p>
 
 <p align="center">
@@ -35,7 +35,11 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/05-player.png" width="840" alt="Trim editor with a video preview, a filmstrip timeline with start and end handles, and a Save trimmed clip button">
+  <a href="https://studio.ianlab.net.eu.org/demo/"><img src="assets/demo/tour.webp" width="960" alt="A tour of the app: starting a recording, watching four lives in Multiview, replaying a recording with its chat, and dragging the trim handles"></a>
+</p>
+
+<p align="center">
+  This is the app itself, with made-up streams. <a href="https://studio.ianlab.net.eu.org/demo/"><strong>Try it in your browser</strong></a>, no install needed.
 </p>
 
 Live Recorder Studio is a free, open-source **TikTok LIVE recorder** for Windows 10/11. It saves original-quality MP4s to your own disk, with no subscription, watermark or cloud uploads.
@@ -51,17 +55,14 @@ I built it to save streams without a paid service or handing my recordings to so
 
 ## Features
 
-- **New: chat replay.** Save a live's chat and gifts, then watch them play back in time with the video. [Set it up](#save-the-chat-too).
-- **Auto-record.** Pick the creators to record; their live status is checked about every 60 seconds.
-- **Multiview.** Preview up to 36 streams in one grid and switch quality as you watch.
-- **Several recordings at once.** Each creator gets a folder under `Videos\TikTokRecorder\`, and you choose the file name pattern.
-- **Reconnects.** Recording carries on through CDN reconnects, timestamp jumps and short network drops.
-- **Trim and repair.** Scrub frame by frame and save clips to the creator's folder. Trimming never changes the original.
-- **Stats.** Viewer charts and session history, stored on your PC.
-
-<p align="center">
-  <img src="assets/screenshots/03-recordings.png" width="840" alt="Recordings page listing MP4 files named by creator and date, with play and trim buttons">
-</p>
+- **Records while you're away.** Pick the creators to auto-record. Studio checks them about every 60 seconds and starts when they go live.
+- **Replays the chat.** Save a live's chat and gifts, then watch them play back in time with the video. [Set it up](#save-the-chat-too).
+- **Shows the chat live.** Messages and gifts scroll past in Studio while you record.
+- **Watches up to 36 lives at once.** Preview them in one grid and switch quality as you watch.
+- **Records several at once.** Nine by default, and you can change the limit. Each creator gets a folder under `Videos\TikTokRecorder\`, and you choose the file name pattern.
+- **Survives bad connections.** Recording carries on through CDN reconnects, timestamp jumps and short network drops.
+- **Trims and repairs.** Scrub frame by frame and save clips to the creator's folder. Trimming never changes the original.
+- **Keeps stats.** Viewer charts and session history, stored on your PC.
 
 ## Download
 
@@ -124,7 +125,7 @@ Install [FFmpeg](https://ffmpeg.org/download.html) and add its `bin` folder to `
 ### Save the chat too
 
 <p align="center">
-  <img src="assets/screenshots/06-chat.png" width="840" alt="A recording playing with its saved chat and gifts in a panel beside the video">
+  <img src="assets/demo/chat.webp" width="840" alt="A recording playing while its saved messages and gifts appear beside the video">
 </p>
 
 Chat replay uses [Euler Stream](https://www.eulerstream.com), a separate service with a free plan, and your own key.

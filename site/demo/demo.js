@@ -17,6 +17,17 @@
     slowweekend: ["Fishing off the dock", 418, ["outdoors"]],
     workbench: ["Throwing a vase", 873, ["craft"]],
   };
+  // Seconds into the 8-second clip, name, then a message or [gift, diamonds].
+  const chats = {
+    northlight: [[0.4, "Mika", "first time seeing this live"], [1.1, "jordan.w", "is that green real??"], [2, "Priya", "how cold is it out there"],
+      [2.8, "Theo", ["Galaxy", 1000]], [3.7, "sam", "no way!!"], [4.6, "Lena", "hello from Lisbon"], [5.6, "Mika", "it's moving so fast"], [6.6, "Noor", ["Rose", 1, 5]], [7.3, "jordan.w", "saving this one"]],
+    deskcam: [[0.5, "Priya", "he's typing again"], [1.6, "sam", "what's he working on"], [2.7, "Noor", "the keyboard is his now"], [3.9, "Lena", ["Rose", 1, 3]], [5.1, "Theo", "give him a raise"], [6.7, "Mika", "that tail"]],
+    nightmarket: [[0.3, "Theo", "what's in the big pot?"], [1.2, "Lena", "I can smell this from here"], [2.1, "jordan.w", ["Doughnut", 30]], [3, "Mika", "extra chili please"], [4, "Noor", "where is this market"], [5, "sam", ["Galaxy", 1000]], [5.9, "Priya", "best stream tonight"], [7, "Theo", "ok now I'm hungry"]],
+    slowweekend: [[0.6, "sam", "any bites yet?"], [2.2, "Noor", "so calm here"], [3.8, "Theo", "that sky"], [5.4, "Priya", ["Rose", 1, 10]], [6.9, "Lena", "staying till sunset"]],
+    workbench: [[0.5, "Lena", "love the glaze shelf"], [1.7, "Theo", "how do you keep it centered"], [3, "jordan.w", ["Doughnut", 30]], [4.4, "Mika", "so satisfying"], [6, "sam", "is this one for sale?"]],
+  };
+  const chatOf = (name) => (chats[name] || []).map(([t, user, x]) =>
+    Array.isArray(x) ? { t, user, type: "gift", gift: x[0], diamonds: x[1] * (x[2] || 1), count: x[2] || 1 } : { t, user, text: x });
   const account = (username, extra = {}) => {
     const [title = "", viewers = 0, tags = []] = creators[username] || [];
     return {
@@ -30,7 +41,8 @@
   let accounts = Object.keys(creators).map((n) => account(n));
   // One creator starts offline, so visitors see auto-record pick up a new live.
   Object.assign(find("workbench"), { live: false, viewers: 0, auto_record: true });
-  find("nightmarket").auto_record = true;
+  Object.assign(find("nightmarket"), { auto_record: true, save_chat: true });
+  find("northlight").save_chat = true;
 
   function find(name) {
     const key = String(name).replace(/^@/, "").toLowerCase();
@@ -82,7 +94,7 @@
     poll_interval: 90, preview_quality: "best", proxy: "", rate_saver: true, request_timeout_s: 15,
     respect_retry_after: true, resume_window_seconds: 120, retention_days: 0, scheduler_tick_s: 10,
     telemetry_enabled: true, telemetry_endpoint: "", theme: "dark", tls_version: "auto",
-    update_check_enabled: false, use_tikrec: true, webhook_url: "", euler_api_key: "", window_material: "flat",
+    update_check_enabled: false, use_tikrec: true, webhook_url: "", euler_api_key: "sample key", window_material: "flat",
   };
   let logs = [];
   const telemetry = { disabled_by_build: false, enabled_setting: true, endpoint: "", install_id: "browser-demo", queued: 0 };
@@ -137,6 +149,8 @@
         a.elapsed = Math.floor(now() - a.started);
         a.bytes = Math.round((now() - a.started) * 330000);
         setJob(a, "recording");
+        const lines = chatOf(a.username);
+        if (a.save_chat && ticks % 2 === 0 && lines.length) emit({ type: "chat", username: a.username, messages: [lines[(ticks / 2) % lines.length]] });
       }
       if (a.live && ticks % 4 === 0) {
         const base = creators[a.username][1];
@@ -221,6 +235,11 @@
     "GET recordings": () => ({ recordings }),
     "GET recordings/metadata": () => ({ duration: 8, fps: 24, frames: 192, width: 432, height: 768, start_time: 0 }),
     "GET recordings/filmstrip": (q) => realFetch(clip(`${creatorOf(q.get("path"))}-strip`, "jpg")),
+    "GET recordings/chat": (q) => ({ messages: chatOf(creatorOf(q.get("path"))) }),
+    "GET euler-usage": () => ({
+      rooms_day: { max: 25, remaining: 22, reset_at: new Date(new Date().setHours(24, 0, 0, 0)).toISOString() },
+      requests_day: { max: 1000, remaining: 988 }, requests_hour: { max: 250, remaining: 244 },
+    }),
     "POST recordings/scrub-proxy": () => ({ ready: false }),
     "POST recordings/delete": (q, b) => { recordings = recordings.filter((r) => r.path !== b.path); emit({ type: "recordings" }); return { ok: true }; },
     "GET cookie-profiles": () => ({ profiles: [{ index: 0, name: "Sample login", source: "Made up for the demo", key_count: 12, has_session: true, accounts: accounts.filter((a) => a.cookie_profile === 0).map((a) => a.username) }] }),
@@ -241,7 +260,7 @@
   for (const route of ["POST feedback", "POST backup", "POST open-folder", "POST pick-folder", "POST update/stage",
     "POST update/install", "POST recordings/reveal", "POST recordings/repair", "POST recordings/optimize",
     "POST recordings/optimize-all", "POST video/trim", "GET video/job", "GET heavy-job", "GET recordings/export",
-    "GET stats/export", "POST cookie-import/start", "POST cookie-import/finish", "POST cookie-profiles",
+    "GET stats/export", "POST euler-key", "POST cookie-import/start", "POST cookie-import/finish", "POST cookie-profiles",
     "PATCH cookie-profiles/*", "DELETE cookie-profiles/*", "POST cookie-profiles/*/reveal"]) routes[route] = appOnly;
 
   const match = (method, path) => {
