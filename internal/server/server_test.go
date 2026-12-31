@@ -9,6 +9,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -439,5 +441,27 @@ func TestSSEHelloFrame(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for SSE hello")
+	}
+}
+
+// A missing drawing shows as an empty gap, with no error anywhere.
+func TestIconsAgree(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("..", "..", "web", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html := read("index.html")
+	drawn, used := map[string]bool{}, map[string]bool{}
+	for _, m := range regexp.MustCompile(`<symbol id="i-([\w-]+)"`).FindAllStringSubmatch(html, -1) {
+		drawn[m[1]] = true
+	}
+	for _, m := range regexp.MustCompile(`href="#i-([\w-]+)"/>|icon\("([\w-]+)"\)`).FindAllStringSubmatch(html+read("app.js"), -1) {
+		used[m[1]+m[2]] = true
+	}
+	if len(used) == 0 || !reflect.DeepEqual(drawn, used) {
+		t.Fatalf("icons drawn and used differ:\ndrawn %v\nused  %v", drawn, used)
 	}
 }
