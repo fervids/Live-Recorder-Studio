@@ -484,7 +484,6 @@ type Account struct {
 	Added         float64
 	Live          bool
 	Viewers       int64
-	Likes         int64
 	Title         string
 	Nickname      string
 	Avatar        string
@@ -1164,7 +1163,6 @@ func (s *State) publicAccountLocked(a *Account, includeStreams bool) map[string]
 		"auto_record":       a.AutoRecord,
 		"live":              a.Live,
 		"viewers":           a.Viewers,
-		"likes":             a.Likes,
 		"title":             a.Title,
 		"nickname":          a.Nickname,
 		"avatar":            a.Avatar,

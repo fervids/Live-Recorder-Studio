@@ -795,7 +795,6 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	}
 	accNow.Live = effectiveLive
 	accNow.Viewers = info.Viewers
-	accNow.Likes = info.Likes
 	if !unknown && !info.Unchanged {
 		accNow.Title = info.Title
 		accNow.Nickname = info.Nickname
@@ -1494,10 +1493,10 @@ func (s *State) createRecordingSidecar(filePath string, stats recorder.Stats) {
 	// Account snapshot for sidecar fields.
 	s.mu.Lock()
 	var accTitle, accNickname, accRoom string
-	var accViewers, accLikes int64
+	var accViewers int64
 	if acc, ok := s.accounts[strings.ToLower(stats.Username)]; ok {
 		accTitle, accNickname, accRoom = acc.Title, acc.Nickname, acc.RoomID
-		accViewers, accLikes = acc.Viewers, acc.Likes
+		accViewers = acc.Viewers
 	}
 	s.mu.Unlock()
 	username := stats.Username
@@ -1520,7 +1519,6 @@ func (s *State) createRecordingSidecar(filePath string, stats recorder.Stats) {
 		Nickname:   accNickname,
 		RoomID:     accRoom,
 		Viewers:    float64(accViewers),
-		Likes:      float64(accLikes),
 		RecordedAt: recordedAt,
 		Duration:   duration,
 		Bytes:      sizeBytes,

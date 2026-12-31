@@ -396,7 +396,7 @@ func TestSidecarRoundTripAndPaths(t *testing.T) {
 	writeFile(t, rec, "x")
 
 	s := Sidecar{Username: "bob", Nickname: "Bob", Title: "T & T", RoomID: "123",
-		Viewers: 42, Likes: 7, RecordedAt: 1700000000, Duration: 2, Bytes: 99, File: "rec.mp4"}
+		Viewers: 42, RecordedAt: 1700000000, Duration: 2, Bytes: 99, File: "rec.mp4"}
 	if err := WriteSidecar(rec, s); err != nil {
 		t.Fatalf("WriteSidecar: %v", err)
 	}

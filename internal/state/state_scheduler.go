@@ -137,7 +137,6 @@ func (s *State) MarkOffline(name string) {
 	}
 	acc.Live = false
 	acc.Viewers = 0
-	acc.Likes = 0
 	acc.Streams = []tiktok.Stream{}
 	acc.LastChecked = time.Now().Unix()
 	acc.Error = ""
