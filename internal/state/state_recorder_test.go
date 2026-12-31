@@ -112,3 +112,12 @@ func TestLateDetectionIsCountedAsMissed(t *testing.T) {
 		t.Fatalf("detect_missed = %v, want 1", got)
 	}
 }
+
+func TestHandEnteredRoomCountsAsStale(t *testing.T) {
+	s := newTestState(t, nil)
+	s.AddAccount("alice")
+	s.accounts["alice"].RoomID = "7"
+	if ref, _ := s.Account("alice"); ref.RoomResolvedAt != 1 {
+		t.Fatalf("RoomResolvedAt = %v, want 1", ref.RoomResolvedAt)
+	}
+}

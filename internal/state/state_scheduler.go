@@ -44,6 +44,12 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 	if job, has := s.jobs[key]; has && capturing(job) {
 		recording = true
 	}
+	resolvedAt := acc.RoomResolvedAt
+	// A hand-entered room for a named creator goes stale with the next LIVE,
+	// so let the batch gate treat it as old.
+	if resolvedAt == 0 && acc.RoomID != "" && strings.Trim(acc.Username, "0123456789") != "" {
+		resolvedAt = 1
+	}
 	return scheduler.AccountRef{
 		Key:            key,
 		Username:       acc.Username,
@@ -52,7 +58,7 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		Recording:      recording,
 		RoomID:         acc.RoomID,
 		HasRoom:        acc.RoomID != "",
-		RoomResolvedAt: acc.RoomResolvedAt,
+		RoomResolvedAt: resolvedAt,
 		LastChecked:    float64(acc.LastChecked),
 		Priority:       int(acc.Priority),
 	}, true
