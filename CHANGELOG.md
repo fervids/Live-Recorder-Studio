@@ -1,13 +1,25 @@
 # Changelog
 
+## 9.6.0
+
+- **Thirteen new themes.** Catppuccin Mocha and Latte, Nord, Dracula, Gruvbox, Tokyo Night, Rosé Pine, Blackout, Midnight, Tungsten, Phosphor, Paper and Fog. Try them under Settings -> Appearance & updates.
+- **Real Mica and a new Liquid Glass.** On Windows 11 22H2 and later, Windows now draws Mica itself, title bar included. Liquid Glass is now used only for the menu, top bar, dialogs and messages, and bends what's behind them.
+- **Alerts when any creator goes live.** "Notify when an account goes live" did nothing unless "Check all accounts" was also on. Webhook messages still need "Check all accounts".
+- **New sounds.** They are louder and clearer, with new ones for a recording ending and an update being ready. The start sound no longer goes missing.
+- **Previews no longer freeze.** A live preview reconnects when you reopen the app from the tray, and when a stream drops.
+- **Gifts are counted in coins.** Chat replay now shows the same price as TikTok. Chats you already saved show coins too.
+- **A tidier app.** Questions such as removing an account open inside the app instead of a browser pop-up. Text, colors and messages are calmer.
+
+You may get more alerts than before: "Notify when an account goes live" is on by default and now covers every creator you track. Turn it off under Settings -> Notifications.
+
 ## 9.5.0
 
-- **Save live chat and replay it with the video.** You can now keep a live's chat and gifts with its recording and watch them play back beside the video, in time with it.
-- **Showcase chat replay after an update.** The "Welcome to vX" window now opens with a short animation of a recording playing with its chat, and a button that goes to setup (or to Accounts when a key is already verified).
-- **Stop reporting live creators as offline.** The rate saver's quick check read 19-digit room IDs as float64, so they came out rounded and matched no account. Live creators without Auto-record then showed as offline with a fresh "Last checked".
-- **Show Euler Stream usage in the sidebar.** Two small gauges above the engine bars show today's chat lives and requests once a key is verified. They refresh every 5 minutes, turn amber at 80% and red at the limit, and open the full details in Settings. A failed refresh keeps the last numbers.
-- **Show live chat in Studio while recording.** A panel under Tracked shows messages and gifts as they arrive for the creator on screen, or the first one being recorded with Chat on. It reuses the connection that saves the chat, so it costs no extra quota.
-- **Keep chat on HLS recordings and handle key changes.** - Set the start time on HLS captures; without it their chat was dropped. - Close the chat connection when a proxy is set during a recording. - End the plan limit pause when another key is verified. - Tell the window when Euler Stream rejects the saved key. - Keep a typed but unverified key when other settings are saved. - Log when chat is switched off during a recording.
+- **Chat replay.** Save a live's chat and gifts, then watch them play back in time with the recording. It uses your own free Euler Stream key, and you choose which creators to save. Set it up under Settings -> Integrations.
+- **Live chat in Studio.** See messages and gifts as they arrive while you record a creator with Chat on.
+- **Euler Stream usage in the sidebar.** See how much of today's allowance you have used. The app connects only while recording, and showing chat in Studio uses nothing extra.
+- **Live creators no longer show as offline.** Creators without Auto-record could be missed until you pressed Check. The app also notices new lives sooner.
+
+Chat replay is off until you add a key. Euler Stream then receives your key and the handles of creators you record with Chat on, and viewers' names are saved with the recording on your PC. Chat stays off while a proxy is set, and it can't be added to recordings you already have.
 
 ## 9.4.6
 
