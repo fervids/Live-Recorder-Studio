@@ -13,7 +13,7 @@
 | Retention | Off | Delete recordings older than N days |
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
 | Discord Rich Presence | Off | Optional "now playing" Discord status — see [Discord Rich Presence](Discord-Rich-Presence.md) |
-| Theme | Dark | Dark or light |
+| Theme | Dark | Dark, Blackout, Midnight, Tungsten, Phosphor, Light, Paper, Fog, Catppuccin Mocha, Catppuccin Latte, Nord, Dracula, Gruvbox, Tokyo Night or Rosé Pine |
 | Window material | Flat | Flat (default), Liquid Glass, or Mica |
 | Automatic update checks | On | Checks at startup and every 15 minutes while the app is running |
 | Room lookup through tikrec | On | Sends a creator's handle to `tikrec.com` when TikTok's own lookup doesn't return a room ID |
@@ -22,10 +22,10 @@
 ## Window material
 
 - **Flat** (default)
-- **Liquid Glass** (translucent blur with a pointer highlight)
-- **Mica** (calm Windows 11-style tinted material with flat layered surfaces)
+- **Liquid Glass**: the menu, top bar, dialogs and messages float on glass that bends what passes behind its edges. Lists and cards stay solid. It turns solid when Windows' "Transparency effects" is off.
+- **Mica**: on Windows 11 22H2 and later, Windows draws its own Mica behind the app, tinted by your wallpaper and neutral while the window is inactive. Elsewhere the app draws a similar look. A theme only changes the accent colour here.
 
-One material at a time; applies in the native window and the browser fallback alike. Liquid Glass respects reduced motion. Switching the setting back restores the flat theme right away.
+One material at a time. Click a theme or material to try it, then save to keep it. Switching the setting back restores the flat theme right away.
 
 ## Notifications
 

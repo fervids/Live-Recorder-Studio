@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -139,6 +140,42 @@ func TestSettingsPutRules(t *testing.T) {
 	settings, _ = out["settings"].(map[string]any)
 	if code != 200 || settings["window_material"] != "mica" || settings["liquid_glass"] != false {
 		t.Errorf("mica PUT = %d %v", code, settings)
+	}
+	// Every theme saves; an unknown one falls back to dark.
+	for theme := range state.Themes {
+		_, out, _ = call(t, ts, "PUT", "/api/settings", `{"theme":"`+theme+`"}`)
+		if settings, _ = out["settings"].(map[string]any); settings["theme"] != theme {
+			t.Errorf("theme %q saved as %v", theme, settings["theme"])
+		}
+	}
+	_, out, _ = call(t, ts, "PUT", "/api/settings", `{"theme":"neon"}`)
+	if settings, _ = out["settings"].(map[string]any); settings["theme"] != "dark" {
+		t.Errorf("unknown theme saved as %v", settings["theme"])
+	}
+}
+
+// The theme names live in Go, the picker, the light list and the stylesheet.
+func TestThemeNamesAgree(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile("../../web/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	html, css, js := read("index.html"), read("styles.css"), read("app.js")
+	_, lights, _ := strings.Cut(js, "LIGHT_THEMES = new Set([")
+	lights, _, _ = strings.Cut(lights, "]")
+	for theme, light := range state.Themes {
+		if !strings.Contains(html, `name="theme" value="`+theme+`"`) || !strings.Contains(css, `.theme-swatch[data-palette="`+theme+`"]`) {
+			t.Errorf("theme %q is missing from the picker or the stylesheet", theme)
+		}
+		if strings.Contains(lights, `"`+theme+`"`) != light {
+			t.Errorf("theme %q: app.js and Go disagree on light or dark", theme)
+		}
+	}
+	if n := strings.Count(html, `name="theme" value="`); n != len(state.Themes) {
+		t.Errorf("picker offers %d themes, Go knows %d", n, len(state.Themes))
 	}
 }
 

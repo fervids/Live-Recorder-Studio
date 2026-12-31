@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 var (
@@ -16,6 +18,10 @@ var (
 	procCloseHandle       = kernel32.NewProc("CloseHandle")
 	errAlreadyExistsMutex = syscall.Errno(183) // ERROR_ALREADY_EXISTS
 )
+
+// nativeMicaSupported reports whether Windows draws Mica behind windows
+// (Windows 11 22H2 and later).
+func nativeMicaSupported() bool { return windows.RtlGetVersion().BuildNumber >= 22621 }
 
 // acquireInstanceLock takes the named mutex unique to this data directory.
 // A second launch on the same data dir does not acquire it (acquired=false)

@@ -1222,6 +1222,7 @@ function go(page, discardSettings = false) {
     }).then((ok) => { if (ok) go(page, true); });
     return;
   }
+  if (state.page === "settings" && discardSettings) fillSettings();  // drop a theme being tried out
   if (state.page === "feedback" && page !== "feedback") {
     state.feedbackNewIds.clear();
     state.feedbackNotifiedMax = feedbackLastSeen();
@@ -6230,7 +6231,18 @@ function materialFromSettings(s) {
   return s && s.liquid_glass ? "liquid_glass" : "flat";
 }
 
+const LIGHT_THEMES = new Set(["light", "paper", "fog", "latte"]);
+
+function applyTheme(theme) {
+  document.body.dataset.theme = LIGHT_THEMES.has(theme) ? "light" : "dark";
+  document.body.dataset.palette = theme;
+}
+
 function applyWindowMaterial(material) {
+  // The window only shows Windows' own Mica once Mica is the saved choice;
+  // a preview, and anything before Windows 11 22H2, uses the drawn version.
+  document.body.dataset.micaNative =
+    state.nativeMica && material === "mica" && materialFromSettings(state.settings) === "mica" ? "on" : "off";
   document.body.dataset.glass = material === "liquid_glass" ? "on" : "off";
   document.body.dataset.mica = material === "mica" ? "on" : "off";
   let link = document.getElementById("windowMaterialCss");
@@ -6313,8 +6325,10 @@ function fillSettings() {
   $("#setHumanWindow").checked = !!s.human_window_enabled;
   $("#setUpdateCheck").checked = s.update_check_enabled !== false;
   $("#setTelemetry").checked = s.telemetry_enabled !== false;
-  $("#setTheme").value = s.theme || "dark";
-  document.body.dataset.theme = s.theme || "dark";
+  const theme = s.theme || "dark";
+  $("#setTheme").value = theme;
+  $$("#themeGrid input").forEach((el) => { el.checked = el.value === theme; });
+  applyTheme(theme);
   const windowMaterial = materialFromSettings(s);
   $("#setWindowMaterial").value = windowMaterial;
   applyWindowMaterial(windowMaterial);
@@ -6551,7 +6565,7 @@ async function saveSettings(savedMessage = "Settings saved") {
     update_check_enabled: $("#setUpdateCheck").checked,
     telemetry_enabled: $("#setTelemetry").checked,
     telemetry_endpoint: ((state.settings && state.settings.telemetry_endpoint) || ""),
-    theme: $("#setTheme").value === "light" ? "light" : "dark",
+    theme: $("#setTheme").value,
     window_material: $("#setWindowMaterial").value,
     liquid_glass: $("#setWindowMaterial").value === "liquid_glass",
   };
@@ -6579,7 +6593,6 @@ async function saveSettings(savedMessage = "Settings saved") {
     if (token !== saveSettingsSeq) return;
     state.settings = res.settings;
     refreshTelemetryStatus();
-    document.body.dataset.theme = state.settings.theme || "dark";
     fillSettings();  // show canonical (clamped) server-accepted values
     renderAccounts();
     $("#settingsDirty").textContent = "";
@@ -7172,6 +7185,7 @@ async function bootstrap() {
     $("#version").textContent = data.version || "9.5.0";
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
+    state.nativeMica = !!data.native_mica;
     state.discord = data.discord || {};
     if (data.telemetry) {
       const el = $("#telemetryStatus");
@@ -8064,6 +8078,8 @@ $("#resetSettings").addEventListener("click", async () => {
   $("#setWindowMaterial").value = "flat";
   await saveSettings("Settings reset to defaults");
 });
+$("#themeGrid").addEventListener("change", (e) => { $("#setTheme").value = e.target.value; applyTheme(e.target.value); });
+$("#setWindowMaterial").addEventListener("change", (e) => applyWindowMaterial(e.target.value));
 $("#checkUpdateBtn").addEventListener("click", checkForUpdates);
 $("#settingsNotesBtn").addEventListener("click", () => openReleaseNotes({ mode: "current" }));
 $("#updateNotesBtn").addEventListener("click", () => openReleaseNotes({ mode: "upcoming" }));

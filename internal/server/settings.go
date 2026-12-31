@@ -643,7 +643,8 @@ func (s *Server) doPut(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	if !themePresent {
 		themeVal = current["theme"]
 	}
-	if themeVal != "dark" && themeVal != "light" {
+	themeName, _ := themeVal.(string)
+	if _, known := state.Themes[themeName]; !known {
 		updates["theme"] = "dark"
 	}
 	_, hasWM := updates["window_material"]
