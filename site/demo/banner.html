@@ -1,0 +1,21 @@
+<style>
+/* The app is a desktop window; these make the demo fit a narrow one. */
+@media (max-width: 760px) {
+  #demoBanner { flex-wrap: wrap; }
+  #demoBanner .update-banner-copy { flex: 1 0 100%; }
+  .topbar { padding: 0 14px; }
+  .topbar .quick-add { flex: 1; min-width: 0; }
+  .topbar #addBtn, .topbar .quick-add kbd, .topbar #conn { display: none; }
+  .topbar-right { flex: 1; justify-content: flex-end; min-width: 0; }
+}
+</style>
+<div class="update-banner" id="demoBanner" role="status">
+  <div class="update-banner-copy">
+    <strong>Demo with made-up streams</strong>
+    <span>This is the app's real interface. Nothing is recorded, and no one here is a real creator.</span>
+  </div>
+  <div class="update-banner-actions">
+    <a class="btn btn-ghost btn-sm" href="/">Back to site</a>
+    <a class="btn btn-primary btn-sm" href="https://github.com/fervids/Live-Recorder-Studio/releases/latest" target="_blank" rel="noopener">Download for Windows</a>
+  </div>
+</div>

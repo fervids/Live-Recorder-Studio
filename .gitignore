@@ -60,3 +60,5 @@ scripts/stress-test-live.ps1
 .DS_Store
 Thumbs.db
 desktop.ini
+# Drawn loops for the website demo, not recordings
+!site/demo/clips/*.mp4
