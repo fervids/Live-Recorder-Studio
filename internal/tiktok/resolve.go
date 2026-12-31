@@ -24,6 +24,9 @@ type lookupError struct{}
 func (lookupError) Error() string { return "TikTok lookup failed (network or server error)" }
 func (lookupError) Unwrap() error { return httpclient.ErrTransientResponse }
 
+// errUserNotFound is TikTok's answer for an account that has never been live.
+var errUserNotFound = errors.New("user_not_found")
+
 // --- room-id resolution chain (mirror get_room_id_from_user) ---------------
 
 func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID string, ended bool, err error) {
@@ -60,7 +63,7 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID s
 	params.Set("sourceType", "54")
 
 	endpoints := []string{APIURL, WebcastURL + "/webcast/user/room/"}
-	answered, failed := false, false
+	answered, failed, notFound := false, false, false
 	for _, endpoint := range endpoints {
 		resp, err := a.getBrowser(ctx, endpoint, fingerprint.KindXHR, BaseURL+"/@"+user, params, true, true)
 		if err != nil {
@@ -78,6 +81,14 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID s
 		data, jerr := resp.JSONMap()
 		if jerr != nil || data == nil {
 			failed = true
+			continue
+		}
+		if code, _ := data["statusCode"].(float64); code != 0 {
+			if data["message"] == errUserNotFound.Error() {
+				notFound = true
+			} else {
+				failed = true
+			}
 			continue
 		}
 		answered = true
@@ -101,6 +112,9 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID s
 			// 4 is the room status for a finished LIVE.
 			return roomID, asMap(room["user"])["status"] == float64(4), nil
 		}
+	}
+	if notFound {
+		return "", false, errUserNotFound
 	}
 	if failed && !answered {
 		return "", false, lookupError{}
@@ -150,6 +164,8 @@ func (a *API) livePage(ctx context.Context, user string) (string, error) {
 		return "", lookupError{}
 	case resp.Status != 200:
 		return "", nil
+	case isChallengeResponse(resp.Status, fingerprint.KindNav, resp.Body):
+		return "", &RateLimitedError{Msg: "TikTok asked for a bot check on the live page.", Status: http.StatusForbidden}
 	}
 	return resp.Text(), nil
 }
@@ -302,28 +318,37 @@ func (a *API) roomIDFallback(ctx context.Context, user string, err error) (strin
 	if errors.As(err, &rl) {
 		return "", err
 	}
+	// The live page usually answers with a bot check, which pauses every
+	// creator's checks, so skip it once TikTok has said there is no room.
+	notFound := errors.Is(err, errUserNotFound)
+	legacy := func() (string, error) {
+		if notFound {
+			return "", &UserLiveError{Msg: MsgRoomIDError}
+		}
+		return a.legacyRoomID(ctx, user)
+	}
 	if a.useTikrec {
 		signedURL, err := a.tikrecSignedURL(ctx, user)
 		if err != nil {
 			if errors.As(err, &rl) {
 				return "", err
 			}
-			return a.legacyRoomID(ctx, user)
+			return legacy()
 		}
 		resp, gerr := a.getBrowser(ctx, signedURL, fingerprint.KindXHR, "", nil, true, true)
 		if gerr != nil {
 			if errors.As(gerr, &rl) {
 				return "", gerr
 			}
-			return a.legacyRoomID(ctx, user)
+			return legacy()
 		}
 		content := resp.Text()
 		if content == "" || strings.Contains(content, "Please wait") {
-			return a.legacyRoomID(ctx, user)
+			return legacy()
 		}
 		data, jerr := resp.JSONMap()
 		if jerr != nil {
-			return a.legacyRoomID(ctx, user)
+			return legacy()
 		}
 		var roomID string
 		if data != nil {
@@ -337,7 +362,7 @@ func (a *API) roomIDFallback(ctx context.Context, user string, err error) (strin
 			return roomID, nil
 		}
 	}
-	return a.legacyRoomID(ctx, user)
+	return legacy()
 }
 
 // GetUserFromRoomID mirrors get_user_from_room_id.
