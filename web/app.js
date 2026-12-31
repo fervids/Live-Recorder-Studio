@@ -192,6 +192,8 @@ const fmtRelative = (ts) => {
   return `${Math.floor(months / 12)}y ago`;
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// Drawings live in the sprite at the top of index.html.
+const icon = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const initial = (name) => (name || "?").replace(/^@/, "").slice(0, 1).toUpperCase();
 // The server keys accounts by lowercase username; keep grid bookkeeping in
 // the same form so a pasted "@Name" and a returned "name" are the same tile.
@@ -1663,7 +1665,7 @@ function renderHeroEmpty() {
       const hasCookies = (state.cookieProfiles || []).length > 0;
       actions.innerHTML =
         '<button class="btn btn-primary btn-sm" data-hero-action="add">Add your first account</button>' +
-        (hasCookies ? "" : '<button class="btn btn-ghost btn-sm" data-hero-action="cookies">Set up cookies →</button>');
+        (hasCookies ? "" : `<button class="btn btn-ghost btn-sm" data-hero-action="cookies">Set up cookies ${icon("arrow-right")}</button>`);
     } else {
       const names = state.accounts.slice(0, 3).map((a) => `@${a.username}`).join(", ");
       const more = state.accounts.length > 3 ? ` and ${state.accounts.length - 3} more` : "";
@@ -1675,7 +1677,7 @@ function renderHeroEmpty() {
       actions.innerHTML = anyLive
         ? '<button class="btn btn-primary btn-sm" data-hero-action="accounts">Open live accounts</button>'
         : '<button class="btn btn-primary btn-sm" data-hero-action="checkall">Check all now</button>' +
-          '<button class="btn btn-ghost btn-sm" data-hero-action="accounts">Manage accounts →</button>';
+          `<button class="btn btn-ghost btn-sm" data-hero-action="accounts">Manage accounts ${icon("arrow-right")}</button>`;
     }
     return;
   }
@@ -1691,7 +1693,7 @@ function renderHeroEmpty() {
     textEl.textContent = `Last checked ${when}. We'll start the preview when they go live.`;
     actions.innerHTML =
       '<button class="btn btn-primary btn-sm" data-hero-action="check">Check now</button>' +
-      '<button class="btn btn-ghost btn-sm" data-hero-action="tiktok">Open on TikTok ↗</button>';
+      `<button class="btn btn-ghost btn-sm" data-hero-action="tiktok">Open on TikTok ${icon("external")}</button>`;
     return;
   }
   titleEl.textContent = `Connecting to @${acc.username}…`;
@@ -1977,7 +1979,7 @@ function renderStrip() {
       </button>`;
     }).join("");
     strip.innerHTML = `<div class="offline-chips">${chips}
-      <button class="offline-chip manage" data-manage-all><span class="offline-name">Manage all (${state.accounts.length}) →</span></button>
+      <button class="offline-chip manage" data-manage-all><span class="offline-name">Manage all (${state.accounts.length})</span> ${icon("arrow-right")}</button>
     </div>`;
     strip.querySelectorAll("[data-user], [data-manage-all]").forEach((el) =>
       el.addEventListener("click", () => go("accounts"))
@@ -2092,7 +2094,7 @@ function buildPausedTile(acc) {
     <div class="tile-shade"></div>
     <div class="tile-badge${isRecording(acc) ? " rec" : ""}"><i></i>${isRecording(acc) ? "REC" : "LIVE"}</div>
     <div class="tile-actions">
-      <button data-play title="Play this live feed (pauses the weakest tile)">▶</button>
+      <button data-play title="Play this live feed (pauses the weakest tile)" aria-label="Play this live feed">${icon("play")}</button>
     </div>
     <div class="expand-hint" data-expand title="Open in hero player"></div>
     <div class="tile-body">
@@ -2328,7 +2330,7 @@ function renderGrid(live) {
       <div class="tile-shade"></div>
       <div class="tile-badge${isRecording(acc) ? " rec" : ""}"><i></i>${isRecording(acc) ? "REC" : "LIVE"}</div>
       <div class="tile-actions">
-        <button data-pause title="Pause this feed">❚ ❚</button>
+        <button data-pause title="Pause this feed" aria-label="Pause this feed">${icon("pause")}</button>
         <button data-rec class="${isRecording(acc) ? "rec" : ""}" ${recButtonDisabled(acc) ? "disabled" : ""}>${recButtonText(acc)}</button>
         <button data-expand>Expand</button>
       </div>
@@ -2934,7 +2936,7 @@ function buildAccountRow(acc, idx) {
         <input type="checkbox" data-acc-select ${selected ? "checked" : ""} ${bulkBusy ? "disabled" : ""} aria-label="Select @${esc(acc.username)}" />
       </label>
       <div class="acc-grip" title="Drag to reorder">
-        <svg viewBox="0 0 16 16"><path d="M6 4h.01M6 8h.01M6 12h.01M10 4h.01M10 8h.01M10 12h.01" stroke-width="2"/></svg>
+        ${icon("grip")}
       </div>
       <div class="acc-id">
         <div class="avatar">${avatarHtml(acc)}</div>
@@ -2974,11 +2976,11 @@ function buildAccountRow(acc, idx) {
           ${recButtonText(acc)}
         </button>
         <div class="menu-wrap">
-          <button class="icon-btn menu-trigger" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" title="More actions for @${esc(acc.username)}" aria-label="More actions for @${esc(acc.username)}">⋯</button>
+          <button class="icon-btn menu-trigger" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" title="More actions for @${esc(acc.username)}" aria-label="More actions for @${esc(acc.username)}">${icon("more")}</button>
           <div class="menu" role="menu" hidden>
-            <button class="menu-item" type="button" data-act="open-tiktok" role="menuitem">Open on TikTok ↗</button>
+            <button class="menu-item" type="button" data-act="open-tiktok" role="menuitem">${icon("external")}Open on TikTok</button>
             <div class="menu-sep" role="separator"></div>
-            <button class="menu-item danger" type="button" data-act="remove" role="menuitem">Remove account</button>
+            <button class="menu-item danger" type="button" data-act="remove" role="menuitem">${icon("trash")}Remove account</button>
           </div>
         </div>
       </div>`;
@@ -3482,7 +3484,7 @@ function renderCookieProfiles(profiles) {
         <div class="cookie-name">${esc(p.name)}</div>
         <div class="cookie-meta">${esc(p.source)}</div>
       </div>
-      <div class="cookie-meta">${keyCount != null ? `${keyCount} keys · ` : ""}${p.has_session ? "session ✓" : '<b class="warn-text">no session</b>'}</div>
+      <div class="cookie-meta">${keyCount != null ? `${keyCount} keys · ` : ""}${p.has_session ? `session ${icon("check")}` : '<b class="warn-text">no session</b>'}</div>
       <div class="cookie-meta">${accounts.length ? esc(accounts.join(", ")) : "unassigned"}</div>
       <div class="row gap-8">
         <button class="mini-btn" data-edit>Edit</button>
@@ -3803,7 +3805,7 @@ function renderRecordings() {
   if (!list.length) {
     if (q) {
       table.innerHTML = `<div class="state-block is-compact">
-        <div class="state-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></svg></div>
+        <div class="state-icon" aria-hidden="true">${icon("search")}</div>
         <strong>No recordings match “${esc($("#recSearch").value)}”</strong>
         <span>Search by filename, creator, or title.</span>
         <div class="state-actions"><button class="btn btn-ghost btn-sm" id="recClearSearch">Clear search</button></div>
@@ -3814,7 +3816,7 @@ function renderRecordings() {
       });
     } else {
       table.innerHTML = `<div class="state-block">
-        <div class="state-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M2 9h20M7 4v16M17 4v16"/></svg></div>
+        <div class="state-icon" aria-hidden="true">${icon("film")}</div>
         <strong>No recordings yet</strong>
         <span>Finished MP4s appear here. Start a recording in Studio.</span>
         <div class="state-actions">
@@ -3845,7 +3847,7 @@ function renderRecordings() {
       || `/api/recordings/thumb?path=${encodeURIComponent(rec.path)}`;
     const thumbInner = thumbnail
       ? `<img src="${esc(thumbnail)}" alt="" width="80" height="46" loading="lazy" />`
-      : '<span aria-hidden="true">▶</span>';
+      : icon("play");
     const meta = rec.metadata || {};
     const metaLine = [meta.nickname ? `@${meta.nickname}` : "", meta.title || ""]
       .filter(Boolean)
@@ -3882,17 +3884,17 @@ function renderRecordings() {
       <div class="num rec-size">${fmtBytes(rec.size)}</div>
       <div class="rec-actions">
         <button class="icon-btn rec-open" type="button" data-play title="Open player" aria-label="Open ${esc(rec.name)} in player">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 3.4 16.4 10 6 16.6z"/></svg>
+          ${icon("play")}
         </button>
         <button class="mini-btn rec-trim" type="button" data-edit title="Trim and save a new clip">Trim</button>
         <div class="menu-wrap">
-          <button class="icon-btn menu-trigger" type="button" data-menu="recording" aria-haspopup="menu" aria-expanded="false" title="More actions" aria-label="More actions for ${esc(rec.name)}">⋯</button>
+          <button class="icon-btn menu-trigger" type="button" data-menu="recording" aria-haspopup="menu" aria-expanded="false" title="More actions" aria-label="More actions for ${esc(rec.name)}">${icon("more")}</button>
           <div class="menu" role="menu" hidden>
-            <button class="menu-item" type="button" data-repair role="menuitem">Repair<small>Re-encode frozen frames</small></button>
-            ${rec.faststart === false ? '<button class="menu-item" type="button" data-optimize-menu role="menuitem">Optimize for seeking</button>' : ""}
-            <button class="menu-item" type="button" data-reveal role="menuitem">Reveal in folder</button>
+            <button class="menu-item" type="button" data-repair role="menuitem">${icon("wrench")}Repair<small>Re-encode frozen frames</small></button>
+            ${rec.faststart === false ? `<button class="menu-item" type="button" data-optimize-menu role="menuitem">${icon("bolt")}Optimize for seeking</button>` : ""}
+            <button class="menu-item" type="button" data-reveal role="menuitem">${icon("folder")}Reveal in folder</button>
             <div class="menu-sep" role="separator"></div>
-            <button class="menu-item danger" type="button" data-del role="menuitem">Delete</button>
+            <button class="menu-item danger" type="button" data-del role="menuitem">${icon("trash")}Delete</button>
           </div>
         </div>
       </div>`;
@@ -6395,7 +6397,7 @@ function renderEulerKey(error = "") {
   $("#page-accounts").classList.toggle("chat-on", chatReady());
   status.className = `setting-status ${error ? "is-error" : chatReady() ? "is-ok" : "is-warn"}`;
   status.textContent = error || (!saved ? ""
-    : chatReady() ? "✓ Key verified"
+    : chatReady() ? "Key verified"
       : "Key verified, but chat is off while a proxy is set.");
   loadEulerUsage();
 }
