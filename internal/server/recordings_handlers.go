@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/fervids/Live-Recorder-Studio/internal/rangefile"
 	"github.com/fervids/Live-Recorder-Studio/internal/eulerchat"
+	"github.com/fervids/Live-Recorder-Studio/internal/rangefile"
 	"github.com/fervids/Live-Recorder-Studio/internal/recordings"
 )
 

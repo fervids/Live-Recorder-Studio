@@ -1,6 +1,7 @@
 package state
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -100,5 +101,45 @@ func TestChatPerCreator(t *testing.T) {
 	s.syncChat("alice", next, "recording")
 	if s.chats[next] != nil {
 		t.Error("chat connected during the limit pause")
+	}
+
+	// A key verified afterwards may belong to a bigger plan.
+	s.ApplySettings(map[string]any{"euler_api_key": "k2"})
+	after := recorder.NewJob(&recorder.Job{Username: "alice"})
+	s.syncChat("alice", after, "recording")
+	if s.chats[after] == nil {
+		t.Fatal("chat still paused after a new key")
+	}
+	defer s.chats[after].Close()
+
+	// A proxy set while recording must end the direct connection.
+	for connections.Load() < 2 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	s.ApplySettings(map[string]any{"proxy": "http://127.0.0.1:9"})
+	s.syncChat("alice", after, "recording")
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("chat stayed connected without the proxy")
+	}
+}
+
+func TestDeadChatKeyTellsTheWindow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusUnauthorized) }))
+	defer srv.Close()
+	old := eulerchat.APIBase
+	eulerchat.APIBase = srv.URL
+	defer func() { eulerchat.APIBase = old }()
+	s := newTestState(t, nil)
+	s.ApplySettings(map[string]any{"euler_api_key": "k"})
+	events := s.Subscribe()
+	defer s.Unsubscribe(events)
+	s.chatEnded("alice", "k", eulerchat.CodeBadKey)
+	if got := s.SettingString("euler_api_key"); got != "" {
+		t.Errorf("key = %q, want it removed", got)
+	}
+	if ev := <-events; ev["type"] != "euler_key_removed" {
+		t.Errorf("first event = %v, want euler_key_removed", ev["type"])
 	}
 }

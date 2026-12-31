@@ -1056,6 +1056,9 @@ func (s *State) ApplySettings(updates map[string]any) map[string]any {
 	for k, v := range updates {
 		s.Settings[k] = v
 	}
+	if _, ok := updates["euler_api_key"]; ok {
+		s.chatPausedUntil = time.Time{} // the pause was for the old key's plan
+	}
 	out := make(map[string]any, len(s.Settings))
 	for k, v := range s.Settings {
 		out[k] = v

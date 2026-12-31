@@ -6158,7 +6158,9 @@ function fillSettings() {
   $("#setUseTikrec").checked = s.use_tikrec !== false;
   $("#setProxy").value = s.proxy || "";
   $("#setWebhook").value = s.webhook_url || "";
-  $("#setEulerKey").value = s.euler_api_key || "";
+  // Keep a key that is typed but not verified yet; read-only means it was saved.
+  const eulerKey = $("#setEulerKey");
+  if (s.euler_api_key || eulerKey.readOnly) eulerKey.value = s.euler_api_key || "";
   renderEulerKey();
   $("#setDiscordPresence").checked = !!s.discord_presence;
   $("#setDiscordClientId").value = s.discord_client_id || "";
@@ -6685,6 +6687,12 @@ function handleEvent(msg) {
   switch (msg.type) {
     case "chat":
       addLiveChat(msg);
+      break;
+    case "euler_key_removed":
+      state.settings.euler_api_key = "";
+      $("#setEulerKey").value = "";
+      renderEulerKey("Euler Stream no longer accepts this key. Add a new one.");
+      renderAccounts();
       break;
     case "live_notification": {
       const title = msg.title || "TikTok LIVE";

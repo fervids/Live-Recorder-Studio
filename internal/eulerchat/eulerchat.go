@@ -305,14 +305,16 @@ func (c *Capture) Save(dest string, startedAt float64) (int, error) {
 	return len(messages), nil
 }
 
-// Stop disconnects but keeps what was captured for Save.
-func (c *Capture) Stop() {
-	c.once.Do(func() { close(c.stop) })
+// Stop disconnects but keeps what was captured for Save. It reports whether
+// this was the first call.
+func (c *Capture) Stop() (first bool) {
+	c.once.Do(func() { close(c.stop); first = true })
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.conn != nil {
 		_ = c.conn.Close()
 	}
+	return first
 }
 
 // Close disconnects and discards anything not saved.

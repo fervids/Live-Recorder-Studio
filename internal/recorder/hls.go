@@ -89,6 +89,7 @@ func (j *Job) recordHLS(ctx context.Context, api API, user, roomID string, liveU
 	attemptOut := output + ".hls-part.flv"
 	defer os.Remove(attemptOut)
 	sessionStart := session.started
+	j.setStats(func(s *Stats) { s.StartedAt = float64(sessionStart.UnixMilli()) / 1000 })
 	var totalBytes int64
 	endedChecks := 0
 

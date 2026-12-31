@@ -18,16 +18,18 @@ const chatLimitPause = time.Hour
 
 // syncChat keeps job's chat connection open only while video is being recorded
 // and the creator has chat switched on. Each job connects at most once.
+// shortcut: turning chat off and on again mid-recording does not reconnect;
+// give Capture a restart if users ask for it.
 func (s *State) syncChat(key string, job *recorder.Job, status string) {
-	apiKey := s.SettingString("euler_api_key")
+	apiKey, proxied := s.SettingString("euler_api_key"), s.SettingString("proxy") != ""
 	s.mu.Lock()
 	acc := s.accounts[key]
 	want := status == "recording" && apiKey != "" && acc != nil && acc.SaveChat
 	chat, tried := s.chats[job]
 	if !want || tried {
 		s.mu.Unlock()
-		if !want && chat != nil {
-			chat.Stop()
+		if chat != nil && (!want || proxied) && chat.Stop() && status == "recording" {
+			s.Log("info", fmt.Sprintf("@%s: chat stopped. It can start again with the next recording.", key))
 		}
 		return
 	}
@@ -51,7 +53,7 @@ func (s *State) syncChat(key string, job *recorder.Job, status string) {
 	}
 	// shortcut: the chat socket cannot use a proxy, so it stays off rather than
 	// expose the user's address; add proxy dialing if users ask for both.
-	if s.SettingString("proxy") != "" {
+	if proxied {
 		s.Log("warn", "Chat is not saved while a proxy is set.")
 		return
 	}
@@ -90,6 +92,7 @@ func (s *State) chatEnded(username, apiKey string, code int) {
 		// The code also covers plan limits, so ask before dropping the key.
 		if errors.Is(eulerchat.CheckKey(context.Background(), apiKey), eulerchat.ErrRejected) && s.SettingString("euler_api_key") == apiKey {
 			s.ApplySettings(map[string]any{"euler_api_key": ""})
+			s.Broadcast("euler_key_removed", nil)
 			reason = "your Euler Stream key is no longer valid. Add a new one in Settings"
 		}
 	}
