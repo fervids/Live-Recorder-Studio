@@ -729,36 +729,29 @@ async function openReleaseNotes(opts = {}) {
   $("#notesCloseBtn")?.focus();
 }
 
-// Presents chat replay once after an update, and again whenever the notes are
-// opened from Settings. For the next big feature, change the content and key.
+// Presents what a big release brings, once after the update and again whenever
+// the notes are opened from Settings. For the next one, change content and key.
 const SHOWCASE_KEY = "tk.showcase_seen";
-const SHOWCASE_CHAT = [
-  { t: 2, user: "Mika", text: "first time here, hiii" },
-  { t: 5, user: "jordan.w", text: "what song is this??" },
-  { t: 9, user: "Priya", text: "okay this part is so good" },
-  { t: 12, user: "Theo", type: "gift", gift: "Galaxy", diamonds: 1000 },
-];
+const SHOWCASE_ID = "9.6";
+const SHOWCASE_THEMES = ["midnight", "mocha", "tungsten", "phosphor", "paper"];
 
 function renderShowcase(mode) {
-  const show = mode === "current" || (mode === "post" && lsGet(SHOWCASE_KEY) !== "chat");
-  if (mode === "post") lsSet(SHOWCASE_KEY, "chat");
+  const show = mode === "current" || (mode === "post" && lsGet(SHOWCASE_KEY) !== SHOWCASE_ID);
+  if (mode === "post") lsSet(SHOWCASE_KEY, SHOWCASE_ID);
   $("#showcase").hidden = !show;
   if (!show) return;
-  $("#showcaseSetup").textContent = chatReady() ? "Choose creators" : "Set up chat replay";
-  $("#showcaseChat").replaceChildren(...SHOWCASE_CHAT.map(chatLine));
-  const gift = $("#showcaseChat .gift");
-  for (let i = 0; i < 12; i++) {
-    const spark = document.createElement("i");
-    spark.className = "sc-spark";
-    spark.style.setProperty("--turn", `${i * 30}deg`);
-    gift.append(spark);
-  }
+  // The same small window once per theme; the stylesheet slices them together.
+  $("#showcaseWindow").innerHTML = SHOWCASE_THEMES.map((theme, i) => `
+    <div class="theme-swatch sc-pane" data-palette="${theme}" style="--n:${i}">
+      <div class="sc-side"><u></u><i></i><i></i><i></i><i></i></div>
+      <div class="sc-main"><div class="sc-top"><b></b><em></em></div><div class="sc-stage"></div><div class="sc-row"><b></b><s></s><em></em></div><div class="sc-row"><b></b><s></s><em></em></div></div>
+    </div>`).join("");
 }
 
 function openShowcaseSetup() {
   closeReleaseNotes();
-  if (chatReady()) { go("accounts"); return; }
-  openChatSettings();
+  go("settings");
+  showSettingsSection("appearance");
 }
 
 function openChatSettings() {
