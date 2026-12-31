@@ -1,0 +1,52 @@
+name: Publish website
+
+# Publishes studio.ianlab.net.eu.org when its files change on main.
+# mygo.json is listed so a new release refreshes the browser demo.
+# Needs the CLOUDFLARE_API_TOKEN secret ("Edit Cloudflare Workers" template).
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - index.html
+      - assets/**
+      - site/**
+      - mygo.json
+      - .github/workflows/site.yml
+
+# Never two at once; a publish already running is left to finish.
+concurrency:
+  group: publish-website
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publish website
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - name: Install Wrangler
+        working-directory: admin
+        run: npm ci
+
+      - name: Build and publish
+        shell: powershell
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: site\deploy.ps1
