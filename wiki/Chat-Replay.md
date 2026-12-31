@@ -17,7 +17,7 @@ Now record as usual, by hand or with auto-record.
 
 ## Watch it
 
-While a creator with **Chat** on is being recorded, new messages also appear in **Live chat** on the **Studio** page. This uses no extra Euler Stream quota.
+When a creator with **Chat** on is live, new messages appear in **Live chat** on the **Studio** page while you watch or record them, with a total of the coins gifted since chat connected. Watching without recording saves nothing, but it does use your Euler Stream quota.
 
 Play the recording from **Recordings**. If chat was saved, it appears beside the video and follows along when you skip forwards or back. There is no panel if nothing was saved.
 
@@ -27,7 +27,7 @@ Above the timeline, a graph shows how many people were watching. Click it to jum
 
 Euler Stream limits how much each key can use. Once your key is verified, the sidebar shows what you have used today, just above the coloured bars. Click it for details.
 
-- The app connects only while it is recording a creator with **Chat** on.
+- The app connects only while it is recording a creator with **Chat** on, or while you are watching one on the **Studio** page.
 - Recording the same live again on the same day doesn't use another live room.
 - If you reach a limit, the video keeps recording. Chat pauses for an hour before the app tries again.
 
@@ -38,7 +38,7 @@ Euler Stream limits how much each key can use. Once your key is verified, the si
 - **It doesn't work with a proxy.** Chat stays off while a proxy is set.
 - **It is saved on your PC**, including viewers' names and picture links, in the hidden data folder beside the recording. Deleting the recording in the app deletes its chat too.
 - **Profile pictures load from TikTok** as chat is shown. TikTok's links expire, so older replays show initials instead. Pictures are not loaded while a proxy is set.
-- **Euler Stream receives** your key and the handles of creators you record with **Chat** on. See [Privacy and telemetry](Privacy-and-Telemetry.md).
+- **Euler Stream receives** your key and the handles of creators you watch or record with **Chat** on. See [Privacy and telemetry](Privacy-and-Telemetry.md).
 
 ## No chat on a recording?
 

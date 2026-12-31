@@ -157,3 +157,13 @@ func TestSetChatViewers(t *testing.T) {
 		t.Errorf("offline viewers = %d, want 9", got)
 	}
 }
+
+func TestWatchChatNeedsLiveChatAccount(t *testing.T) {
+	s := newTestState(t, nil)
+	s.accounts["a"] = &Account{Username: "a", Live: true}
+	s.WatchChat("a") // chat off, no key
+	s.WatchChat("nobody")
+	if s.watch != nil {
+		t.Error("watching a creator that did not ask for chat")
+	}
+}

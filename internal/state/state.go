@@ -650,6 +650,7 @@ type State struct {
 	chats       map[*recorder.Job]*eulerchat.Capture // nil once tried but not running
 
 	chatPausedUntil time.Time
+	watch           *chatWatch // chat of the creator on screen
 	shutdownCh      chan struct{}
 	shutdownOnce    sync.Once
 }
