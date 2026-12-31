@@ -45,6 +45,8 @@ func TestChatPerCreator(t *testing.T) {
 	if len(s.chats) != 0 {
 		t.Fatal("chat started before video was recording")
 	}
+	events := s.Subscribe()
+	defer s.Unsubscribe(events)
 	s.syncChat("alice", job, "recording")
 	s.syncChat("alice", job, "recording")
 	chat := s.chats[job]
@@ -63,6 +65,21 @@ func TestChatPerCreator(t *testing.T) {
 		}
 		if time.Now().After(deadline) {
 			t.Fatal("chat was not saved beside the recording")
+		}
+	}
+
+	for sent := false; !sent; {
+		select {
+		case ev := <-events:
+			if ev["type"] == "chat" {
+				got := ev["messages"].([]eulerchat.Message)
+				if ev["username"] != "alice" || len(got) != 1 || got[0].Text != "hi" {
+					t.Errorf("chat event = %v", ev)
+				}
+				sent = true
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("chat was not sent to the window")
 		}
 	}
 

@@ -38,7 +38,7 @@ func TestCaptureAndSave(t *testing.T) {
 
 	dir := t.TempDir()
 	spool, dest := filepath.Join(dir, "spool"), filepath.Join(dir, "a.chat.jsonl")
-	c := Start("k", "alice", spool, func(int) {})
+	c := Start("k", "alice", spool, func([]Message) {}, func(int) {})
 	defer c.Close()
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		if got, _ := Read(spool); len(got) == 2 {
@@ -79,7 +79,7 @@ func TestStopsReconnecting(t *testing.T) {
 		oldEndpoint, oldDelay := Endpoint, retryDelay
 		Endpoint, retryDelay = "ws"+strings.TrimPrefix(srv.URL, "http"), time.Millisecond
 		ended := make(chan int, 1)
-		c := Start("k", "alice", filepath.Join(t.TempDir(), "spool"), func(code int) { ended <- code })
+		c := Start("k", "alice", filepath.Join(t.TempDir(), "spool"), func([]Message) {}, func(code int) { ended <- code })
 		select {
 		case code := <-ended:
 			if code != tc.close || int(connections.Load()) != tc.connections {

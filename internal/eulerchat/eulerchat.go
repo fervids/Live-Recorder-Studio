@@ -133,20 +133,22 @@ type Message struct {
 
 // Capture is one creator's running chat connection.
 type Capture struct {
-	spool string
-	stop  chan struct{}
-	done  chan struct{}
-	once  sync.Once
+	spool      string
+	onMessages func([]Message)
+	stop       chan struct{}
+	done       chan struct{}
+	once       sync.Once
 
 	mu   sync.Mutex
 	conn *websocket.Conn
 	file *os.File
 }
 
-// Start connects in the background and appends messages to spool. onEnd runs
-// if Euler ends the capture for good, with the close code (0 when unknown).
-func Start(apiKey, username, spool string, onEnd func(code int)) *Capture {
-	c := &Capture{spool: spool, stop: make(chan struct{}), done: make(chan struct{})}
+// Start connects in the background and appends messages to spool, passing each
+// batch to onMessages as it arrives. onEnd runs if Euler ends the capture for
+// good, with the close code (0 when unknown).
+func Start(apiKey, username, spool string, onMessages func([]Message), onEnd func(code int)) *Capture {
+	c := &Capture{spool: spool, onMessages: onMessages, stop: make(chan struct{}), done: make(chan struct{})}
 	target := Endpoint + "?" + url.Values{"uniqueId": {username}, "apiKey": {apiKey}}.Encode()
 	go c.run(target, onEnd)
 	return c
@@ -213,7 +215,10 @@ func (c *Capture) session(target string) (received bool, code int) {
 		}
 		if frame != nil {
 			received = true
-			c.write(Parse(frame))
+			if messages := Parse(frame); len(messages) > 0 {
+				c.write(messages)
+				c.onMessages(messages)
+			}
 		}
 	}
 }
@@ -248,9 +253,6 @@ func readFrame(conn *websocket.Conn) (data []byte, code int, err error) {
 }
 
 func (c *Capture) write(messages []Message) {
-	if len(messages) == 0 {
-		return
-	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.file == nil {

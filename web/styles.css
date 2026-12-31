@@ -2136,7 +2136,12 @@ select.input { cursor: pointer; }
 
 /* studio rail */
 .studio-rail { gap: 14px; top: 0; }
-.sessions .card-head, .watch-card .card-head { padding: 11px 14px; min-height: 44px; }
+/* Live chat fills the rail down to the window's edge: 64px top bar, 28px page padding. */
+.studio-rail:has(.live-chat:not([hidden])) { min-height: calc(100vh - 92px); }
+.live-chat { flex: 1 0 280px; contain: size; display: flex; flex-direction: column; overflow: hidden; font-size: 13px; line-height: 1.4; }
+.live-chat[hidden] { display: none; }
+.live-chat-user { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12px; }
+.sessions .card-head, .live-chat .card-head, .watch-card .card-head { padding: 11px 14px; min-height: 44px; }
 .sessions-list .session {
   display: grid; grid-template: "name name act" auto "state meta act" auto "bar bar bar" auto / auto 1fr auto;
   gap: 2px 10px; padding: 12px 14px; border-bottom-color: var(--border-soft);

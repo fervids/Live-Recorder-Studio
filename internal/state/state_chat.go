@@ -61,7 +61,11 @@ func (s *State) syncChat(key string, job *recorder.Job, status string) {
 		return
 	}
 	spool := recordings.CompanionPath(anchor, fmt.Sprintf("-%s-%d%s", username, time.Now().UnixNano(), recordings.ChatSpoolSuffix))
-	chat = eulerchat.Start(apiKey, username, spool, func(code int) { s.chatEnded(username, apiKey, code) })
+	chat = eulerchat.Start(apiKey, username, spool,
+		func(messages []eulerchat.Message) {
+			s.Broadcast("chat", map[string]any{"username": username, "messages": messages})
+		},
+		func(code int) { s.chatEnded(username, apiKey, code) })
 	s.mu.Lock()
 	s.chats[job] = chat
 	s.mu.Unlock()

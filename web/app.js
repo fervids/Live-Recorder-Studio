@@ -5109,6 +5109,52 @@ function renderPlayerChat() {
   box.scrollTop = box.scrollHeight;
 }
 
+// Live chat by creator: the last messages of the chat being recorded now.
+const LIVE_CHAT_MAX = 100;
+const liveChats = new Map();
+let liveChatShown = "";
+
+function addLiveChat({ username, messages }) {
+  const key = userKey(username);
+  const t = state.jobs[key]?.elapsed;
+  const added = messages.map((m) => ({ ...m, t }));
+  liveChats.set(key, [...(liveChats.get(key) || []), ...added].slice(-LIVE_CHAT_MAX));
+  if (key !== liveChatShown) return;
+  const box = $("#liveChatList");
+  if (!box.clientHeight) { liveChatShown = ""; return; }  // off screen: redraw on return
+  // Follow new messages unless the user has scrolled up to read.
+  const follow = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  box.querySelector(".chat-empty")?.remove();
+  box.append(...added.slice(-LIVE_CHAT_MAX).map(chatLine));
+  while (box.childElementCount > LIVE_CHAT_MAX) box.firstElementChild.remove();
+  if (follow) box.scrollTop = box.scrollHeight;
+}
+
+// Shows the chat of the creator on screen if it is being recorded, or else of
+// the first one that is.
+function renderLiveChat() {
+  const active = chatReady() ? state.accounts.filter((a) => a.save_chat && isRecording(a)) : [];
+  for (const key of liveChats.keys()) {
+    if (!active.some((a) => userKey(a.username) === key)) liveChats.delete(key);
+  }
+  const acc = active.find((a) => a.username === state.hero?.username) || active[0];
+  const key = acc ? userKey(acc.username) : "";
+  $("#liveChat").hidden = !acc;
+  const box = $("#liveChatList");
+  if (key === liveChatShown || (acc && !box.clientHeight)) return;
+  liveChatShown = key;
+  $("#liveChatUser").textContent = acc ? `@${acc.username}` : "";
+  const lines = (liveChats.get(key) || []).map(chatLine);
+  if (!lines.length) {
+    const empty = document.createElement("p");
+    empty.className = "chat-empty";
+    empty.textContent = "New messages appear here. If none do, check Activity.";
+    lines.push(empty);
+  }
+  box.replaceChildren(...lines);
+  box.scrollTop = box.scrollHeight;
+}
+
 function closeRecordingPlayer() {
   state.playerRec = null;
   resetPlayerChat();
@@ -6631,11 +6677,15 @@ function renderStudioLive() {
   renderStrip();
   renderWatchlist();
   renderSessions();
+  renderLiveChat();
   renderHero();
 }
 
 function handleEvent(msg) {
   switch (msg.type) {
+    case "chat":
+      addLiveChat(msg);
+      break;
     case "live_notification": {
       const title = msg.title || "TikTok LIVE";
       const body = msg.message || `@${msg.username || "creator"} is live.`;
@@ -6695,7 +6745,11 @@ function handleEvent(msg) {
         acc.bytes = msg.job.bytes_written;
         acc.recording = ["starting", "recording"].includes(nextStatus);
         if (nextStatus !== prevStatus) {
-          if (["starting", "recording"].includes(nextStatus) && !["starting", "recording"].includes(prevStatus)) playCue("record");
+          if (["starting", "recording"].includes(nextStatus) && !["starting", "recording"].includes(prevStatus)) {
+            playCue("record");
+            liveChats.delete(name);  // the last recording's chat
+            if (liveChatShown === name) liveChatShown = "";
+          }
           else if (nextStatus === "done") playCue("saved");
           else if (nextStatus === "error") playCue("error");
         }

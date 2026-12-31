@@ -17,6 +17,8 @@ Now record as usual, by hand or with auto-record.
 
 ## Watch it
 
+While a creator with **Chat** on is being recorded, new messages also appear in **Live chat** on the **Studio** page. This uses no extra Euler Stream quota.
+
 Play the recording from **Recordings**. If chat was saved, it appears beside the video and follows along when you skip forwards or back. There is no panel if nothing was saved.
 
 ## Stay within your plan
