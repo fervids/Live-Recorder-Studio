@@ -1116,10 +1116,31 @@ function syncShell() {
   document.body.classList.toggle("mv", state.page === "studio" && state.view === "grid");
 }
 
-function go(page) {
+// Asks a yes/no question in the app's own dialog. Resolves to true on yes.
+function askConfirm({ title, text, yes, no = "Cancel" }) {
+  const dialog = $("#askDialog");
+  if (dialog.open) return Promise.resolve(false);
+  $("#askTitle").textContent = title;
+  $("#askText").textContent = text;
+  $("#askYes").textContent = yes;
+  $("#askCancel").textContent = no;
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue === "yes"), { once: true });
+  });
+}
+
+function go(page, discardSettings = false) {
   if (state.page === "settings" && page !== "settings"
-      && $("#settingsDirty")?.textContent
-      && !confirm("Settings have unsaved changes. Leave without saving?")) return;
+      && $("#settingsDirty")?.textContent && !discardSettings) {
+    askConfirm({
+      title: "Leave without saving?",
+      text: "You changed some settings and haven't saved them.",
+      yes: "Leave without saving", no: "Keep editing",
+    }).then((ok) => { if (ok) go(page, true); });
+    return;
+  }
   if (state.page === "feedback" && page !== "feedback") {
     state.feedbackNewIds.clear();
     state.feedbackNotifiedMax = feedbackLastSeen();
@@ -1204,9 +1225,13 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     // Long sessions / app sleep: stop every Multiview decoder rather than
     // keeping 16–36 background streams open, and cancel scheduled hero/grid
-    // retries so a hidden window never generates reconnect traffic. The hero
-    // player itself stays attached so its audio is not cut off unexpectedly.
-    clearHeroTimers();
+    // retries so a hidden window never generates reconnect traffic. A hero
+    // with audio on keeps playing. A muted one is paused by the browser while
+    // hidden and would come back stale or frozen, so it reconnects on return.
+    if (state.hero && (!state.audioEnabled || state.heroRetryTimer)) {
+      destroyPlayer();
+      state.heroNeedsResume = true;
+    }
     destroyGridPlayers();
     $$("#strip .tile.video video").forEach((v) => {
       try { v.pause(); v.removeAttribute("src"); v.load(); } catch (_) {}
@@ -1305,6 +1330,7 @@ function scheduleHeroRetry(gen, retries, hint) {
   if (gen !== state.heroToken) return;
   const acc = currentHero();
   if (!acc || !acc.live || !studioVisible() || state.view !== "hero") {
+    if (acc?.live) state.heroNeedsResume = true;  // the player is dead; reconnect on return
     $("#heroSpinner").classList.remove("on");
     $("#heroStage").classList.remove("connecting", "retry-pending");
     $("#heroHint").removeAttribute("title");
@@ -1522,6 +1548,11 @@ $("#heroStage").addEventListener("click", () => {
   if (acc && acc.live) playHero(acc, state.quality, true, 0);
 });
 $("#hero").addEventListener("waiting", () => $("#heroSpinner").classList.add("on"));
+// A live stream that ends or drops cleanly raises no player error; without
+// this the last frame stays on screen forever.
+$("#hero").addEventListener("ended", () => {
+  if ($("#hero").ended) scheduleHeroRetry(state.heroToken, state.heroRetries, "Stream ended · reconnecting…");
+});
 $("#hero").addEventListener("error", () => $("#heroSpinner").classList.remove("on"));
 
 /* ------------------------------------------------------------------- hero */
@@ -2373,6 +2404,7 @@ async function startTilePlayer(acc, video, tile, retries = 0) {
       tile.classList.toggle("portrait", video.videoHeight > video.videoWidth * 1.05);
     }
   });
+  on("ended", () => { if (current() && video.ended) scheduleRetry(false); });
   on("playing", () => {
     if (!current()) return;
     if (state.tileStableTimers[key]) clearTimeout(state.tileStableTimers[key]);
@@ -2623,9 +2655,8 @@ function removeAccountsLocally(keys) {
   if (accountSelectAnchorKey && removed.has(accountSelectAnchorKey)) accountSelectAnchorKey = "";
 }
 
-function openAccountsDeleteModal() {
+function openAccountsDeleteModal(accounts = selectedAccountObjects()) {
   if (state.accountBulkBusy) return;
-  const accounts = selectedAccountObjects();
   if (!accounts.length) return;
   pendingAccountDeleteKeys = accounts.map((a) => userKey(a.username));
   const count = accounts.length;
@@ -2657,7 +2688,9 @@ function openAccountsDeleteModal() {
       return `<span role="listitem"${recording ? ' class="is-recording"' : ""}>@${esc(a.username)}${recording ? '<em class="rec-flag">REC</em>' : ""}</span>`;
     }).join("");
     list.scrollTop = 0;
+    list.hidden = count === 1;  // the title already names it
   }
+  $("#accDeleteCancel").textContent = count === 1 ? "Keep account" : "Keep accounts";
   const confirmBtn = $("#accDeleteConfirm");
   if (confirmBtn) {
     confirmBtn.disabled = false;
@@ -2952,17 +2985,10 @@ function buildAccountRow(acc, idx) {
         e.target.checked = !e.target.checked;  // keep the toggle in sync
       }
     });
-    row.querySelector('[data-act="remove"]').addEventListener("click", async () => {
+    row.querySelector('[data-act="remove"]').addEventListener("click", () => {
       closeRowMenus();
-      if (!confirm(`Remove @${acc.username} from tracking? This cannot be undone.`)) return;
-      try {
-        await api(`/api/accounts/${encodeURIComponent(acc.username)}`, { method: "DELETE" });
-      } catch (e) { toast(e.message, "error"); return; }
-      state.selectedAccounts.delete(userKey(acc.username));
-      if (accountSelectAnchorKey === userKey(acc.username)) accountSelectAnchorKey = "";
-      updateAccountsSelectionUI();
-      if (state.hero?.username === acc.username) { destroyPlayer(); state.hero = null; renderHero(); }
-      toast(`Removed @${acc.username}`);
+      row.querySelector(".menu-trigger").focus();  // focus returns here on cancel
+      openAccountsDeleteModal([acc]);
     });
     row.querySelector("[data-auto]").addEventListener("change", async (e) => {
       try {
@@ -3415,7 +3441,11 @@ function renderCookieProfiles(profiles) {
       $("#cookieJson").focus();
     });
     row.querySelector("[data-del]").addEventListener("click", async () => {
-      if (!confirm(`Delete cookie profile "${p.name}"? Accounts using it will move to profile 0.`)) return;
+      if (!await askConfirm({
+        title: `Delete "${p.name}"?`,
+        text: "This removes the saved login from this PC. Accounts using it will switch to profile 0. This cannot be undone.",
+        yes: "Delete profile",
+      })) return;
       try {
         const res = await api(`/api/cookie-profiles/${p.index}`, { method: "DELETE" });
         state.cookieProfiles = res.profiles || [];
@@ -7129,7 +7159,7 @@ $("#accClearSelection")?.addEventListener("click", () => {
 });
 $("#accBulkAutoOn")?.addEventListener("click", () => bulkSetAutoRecord(true));
 $("#accBulkAutoOff")?.addEventListener("click", () => bulkSetAutoRecord(false));
-$("#accBulkDelete")?.addEventListener("click", openAccountsDeleteModal);
+$("#accBulkDelete")?.addEventListener("click", () => openAccountsDeleteModal());
 $("#accDeleteCancel")?.addEventListener("click", () => closeAccountsDeleteModal());
 $$("[data-close-accdelete]").forEach((el) => el.addEventListener("click", () => closeAccountsDeleteModal()));
 $("#accDeleteConfirm")?.addEventListener("click", confirmAccountsDelete);
@@ -7882,7 +7912,11 @@ $("#clearLogs").addEventListener("click", async () => {
   catch (e) { state.logs = previous; renderLogs(); toast(e.message, "error"); }
 });
 $("#resetSettings").addEventListener("click", async () => {
-  if (!confirm("Reset all settings to defaults? This overwrites and saves your current configuration immediately.")) return;
+  if (!await askConfirm({
+    title: "Reset all settings?",
+    text: "Every setting goes back to its default and is saved right away. Your accounts, recordings and cookies are kept.",
+    yes: "Reset settings",
+  })) return;
   $("#setOutput").value = "";
   $("#setFilename").value = DEFAULT_FILENAME_TEMPLATE;
   renderFilenamePreview();
@@ -7945,6 +7979,7 @@ $("#notesCloseBtn").addEventListener("click", closeReleaseNotes);
 $("#showcaseSetup").addEventListener("click", openShowcaseSetup);
 $("#engineQuota").addEventListener("click", openChatSettings);
 $$("[data-close-notes]").forEach((el) => el.addEventListener("click", closeReleaseNotes));
+$("#askDialog").addEventListener("click", (e) => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 $("#recUpdateWait").addEventListener("click", closeRecordingsWarning);
 $$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeRecordingsWarning));
 $("#recUpdateAnyway").addEventListener("click", () => installUpdate(true));
@@ -7957,7 +7992,7 @@ document.addEventListener("keydown", (e) => {
     const modal = $(id);
     if (!modal?.classList.contains("open")) continue;
     if (e.key === "Tab") { trapModalFocus(e, modal); return; }
-    if (e.key === "Escape") { close(); return; }
+    if (e.key === "Escape") { e.stopImmediatePropagation(); close(); return; }  // keep the returned focus
   }
   if (e.key !== "Escape") return;
   if ($("#updateRecordingsModal").classList.contains("open")) closeRecordingsWarning();
@@ -8044,7 +8079,7 @@ document.addEventListener("keydown", (e) => {
     document.activeElement?.blur();
   }
   if (e.altKey && e.key >= "1" && e.key <= "8") {
-    if ($("#cookieGate")?.classList.contains("open") || $("#cookieHelper")?.classList.contains("open")) return;
+    if ($("#cookieGate")?.classList.contains("open") || $("#cookieHelper")?.classList.contains("open") || $("#askDialog").open) return;
     const btn = document.querySelector(`.nav-item[data-hotkey="${Number(e.key)}"]`);
     if (btn) go(btn.dataset.page);
   }
