@@ -735,27 +735,16 @@ async function openReleaseNotes(opts = {}) {
 // the notes are opened from Settings. For the next one, change content and key.
 const SHOWCASE_KEY = "tk.showcase_seen";
 const SHOWCASE_ID = "9.7";
-const SHOWCASE_CHAT = [
-  { t: 12, user: "Mika", text: "first time here, hiii" },
-  { t: 48, user: "jordan.w", text: "this part is so good" },
-  { t: 63, user: "Priya", type: "gift", gift: "Galaxy", diamonds: 1000 },
-];
 
 function renderShowcase(mode) {
   const show = mode === "current" || (mode === "post" && lsGet(SHOWCASE_KEY) !== SHOWCASE_ID);
   if (mode === "post") lsSet(SHOWCASE_KEY, SHOWCASE_ID);
   $("#showcase").hidden = !show;
-  if (!show) return;
-  $("#showcaseSetup").textContent = chatReady() ? "Open recordings" : "Set up chat replay";
-  // Drawn stand-ins for viewers' pictures, one color each.
-  $("#showcaseChat").replaceChildren(...SHOWCASE_CHAT.map((m, i) => chatLine({ ...m, avatar: "data:image/svg+xml," + encodeURIComponent(
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><rect width="26" height="26" fill="hsl(${[190, 320, 40][i]} 60% 55%)"/><circle cx="13" cy="10" r="5" fill="#fff"/><path d="M4 26c0-12 18-12 18 0" fill="#fff"/></svg>`) })));
 }
 
 function openShowcaseSetup() {
   closeReleaseNotes();
-  if (chatReady()) { go("recordings"); return; }
-  openChatSettings();
+  go("accounts");
 }
 
 function openChatSettings() {
