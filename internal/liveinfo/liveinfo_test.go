@@ -8,8 +8,10 @@ package liveinfo
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -84,6 +86,13 @@ func TestStaleRoomSameRoomNoSecondResolve(t *testing.T) {
 	}
 }
 
+func TestStaleRoomReresolveUnansweredIsUnknown(t *testing.T) {
+	api := &fakeAPI{freshErr: &tiktok.RateLimitedError{Msg: "HTTP 429"}}
+	if info := fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", oldRoom); !info.IsUnknown {
+		t.Fatalf("info = %+v, want unknown", info)
+	}
+}
+
 // test_reresolve_failure_keeps_affirmative_offline
 func TestStaleRoomReresolveFailureKeepsOffline(t *testing.T) {
 	api := &fakeAPI{freshRoom: newRoom, freshErr: errors.New("Error extracting RoomID")}
@@ -108,6 +117,7 @@ func TestLookupFirst(t *testing.T) {
 		{"new room, already ended", fakeAPI{freshRoom: "5", freshEnded: true}, false, false, false, 1},
 		{"same room, not known to have ended", fakeAPI{freshRoom: oldRoom}, false, false, false, 1},
 		{"lookup failed: cached room", fakeAPI{freshErr: errors.New("Error extracting RoomID")}, false, false, false, 1},
+		{"lookup unanswered: unknown, not offline", fakeAPI{freshErr: fmt.Errorf("x: %w", httpclient.ErrTransientResponse)}, false, true, false, 1},
 		{"refused: unknown, not offline", fakeAPI{freshErr: &tiktok.RateLimitedError{Msg: "HTTP 403"}}, false, true, false, 0},
 	}
 	for _, c := range cases {

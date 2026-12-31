@@ -384,7 +384,10 @@ func (a *API) ResolveStream(ctx context.Context, roomID, user string) (bool, map
 			if pageUser == "" {
 				return false, payload, nil, nil
 			}
-			fallback := a.getStreamURLFromPage(ctx, pageUser)
+			fallback, ferr := a.getStreamURLFromPage(ctx, pageUser)
+			if ferr != nil {
+				return false, nil, nil, ferr
+			}
 			if fallback == "" {
 				return false, payload, nil, nil
 			}
@@ -396,7 +399,11 @@ func (a *API) ResolveStream(ctx context.Context, roomID, user string) (bool, map
 		}
 		pageRoomID := ""
 		if pageUser != "" {
-			pageRoomID = a.getRoomIDFromLivePage(ctx, pageUser)
+			found, perr := a.getRoomIDFromLivePage(ctx, pageUser)
+			if perr != nil {
+				return false, nil, nil, perr
+			}
+			pageRoomID = found
 		}
 		return pageRoomID != "" && pageRoomID == roomID, payload, streams, nil
 	}
@@ -605,7 +612,7 @@ func (a *API) GetLiveURLs(ctx context.Context, roomID, user string) ([]string, e
 	}
 	if statusCode == 4003110 {
 		if user != "" {
-			fallback := a.getStreamURLFromPage(ctx, user)
+			fallback, _ := a.getStreamURLFromPage(ctx, user)
 			if fallback != "" {
 				return []string{fallback}, nil
 			}

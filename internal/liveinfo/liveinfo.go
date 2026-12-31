@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -211,6 +212,17 @@ type Fetcher struct {
 	LookupFirst bool
 }
 
+// roomNotFound reports a lookup that was answered: there is no room.
+func roomNotFound(err error) bool {
+	if errors.Is(err, httpclient.ErrTransientResponse) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "error extracting roomid") ||
+		(strings.Contains(msg, "room id") && strings.Contains(msg, "error")) ||
+		strings.Contains(msg, "never") || strings.Contains(msg, "not found")
+}
+
 // Fetch mirrors fetch() (never panics; errors fold into Info).
 func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) Info {
 	var api API
@@ -246,6 +258,9 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			resolvedUser = username
 		}
 	}
+	// lookErr is a room lookup that got no answer: a cached room that has ended
+	// then proves nothing.
+	var lookErr error
 	lookedUp := f.LookupFirst && roomID != "" && username != ""
 	if lookedUp {
 		room, ended, err := api.LookupRoom(ctx, username)
@@ -255,6 +270,9 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 		}
 		if ended && room == roomID {
 			return Info{Username: username, RoomID: roomID, Unchanged: true}
+		}
+		if err != nil && !roomNotFound(err) {
+			lookErr = err
 		}
 		if err == nil && room != "" {
 			resolvedRoom = room
@@ -267,10 +285,7 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			if err != nil {
 				msg = err.Error()
 			}
-			roomLookupOffline := strings.Contains(msg, "Error extracting RoomID") ||
-				(strings.Contains(strings.ToLower(msg), "room id") && strings.Contains(strings.ToLower(msg), "error")) ||
-				strings.Contains(strings.ToLower(msg), "never") ||
-				strings.Contains(strings.ToLower(msg), "not found")
+			roomLookupOffline := err != nil && roomNotFound(err)
 			info.Username = resolvedUser
 			info.IsUnknown = !roomLookupOffline
 			if !roomLookupOffline {
@@ -295,7 +310,11 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 
 	// Stale caller-supplied room re-resolution branch.
 	if !alive && !lookedUp && roomID != "" && resolvedUser != "" {
-		if freshRoom, _, ferr := api.LookupRoom(ctx, resolvedUser); ferr == nil && freshRoom != "" && freshRoom != resolvedRoom {
+		freshRoom, _, ferr := api.LookupRoom(ctx, resolvedUser)
+		if ferr != nil && !roomNotFound(ferr) {
+			lookErr = ferr
+		}
+		if ferr == nil && freshRoom != "" && freshRoom != resolvedRoom {
 			resolvedRoom = freshRoom
 			alive2, payload2, streams2, err2 := api.ResolveStream(ctx, resolvedRoom, resolvedUser)
 			if err2 != nil {
@@ -305,6 +324,10 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			}
 			alive, payload, streams = alive2, payload2, streams2
 		}
+	}
+
+	if !alive && lookErr != nil {
+		return Info{Username: resolvedUser, IsUnknown: true, Error: lookErr.Error()}
 	}
 
 	info.IsLive = alive
