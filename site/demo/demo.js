@@ -20,7 +20,7 @@
   const account = (username, extra = {}) => {
     const [title = "", viewers = 0, tags = []] = creators[username] || [];
     return {
-      username, platform: "tiktok", auto_record: false, live: !!title, viewers, likes: viewers * 41, title,
+      username, platform: "tiktok", auto_record: false, live: !!title, viewers, title,
       nickname: username, avatar: title ? clip(username, "jpg") : "", cover: "", avatar_cached: null,
       room_id: title ? "demo" : "", streams: [], last_checked: Math.floor(now()), error: "", recording: false,
       elapsed: 0, bytes: 0, job_status: "idle", cookie_profile: 0, tags, notes: "", priority: 0,

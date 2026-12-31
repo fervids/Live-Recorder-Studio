@@ -20,7 +20,6 @@ type Info struct {
 	Nickname  string
 	Title     string
 	Viewers   int64
-	Likes     int64
 	Shares    int64
 	CoverURL  string
 	AvatarURL string
@@ -159,7 +158,6 @@ func ParseRoomPayload(data map[string]any, roomID string) Info {
 	info.Nickname = pickStr(owner["nickname"], owner["display_id"])
 	info.Title = pickStr(room["title"], room["live_title"], room["desc"])
 	info.Viewers = parseInt(pickNum(stats["user_count"], stats["viewer_count"], room["user_count"], room["viewer_count"], room["audience_count"]))
-	info.Likes = parseInt(pickNum(stats["like_count"], room["like_count"]))
 	info.AvatarURL = pickStr(
 		avatarURL(owner["avatar_large"]),
 		avatarURL(owner["avatar_medium"]),
@@ -330,7 +328,6 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 		}
 		info.Title = parsed.Title
 		info.Viewers = parsed.Viewers
-		info.Likes = parsed.Likes
 		info.CoverURL = parsed.CoverURL
 		info.AvatarURL = parsed.AvatarURL
 		info.RawStatus = parsed.RawStatus

@@ -1579,7 +1579,6 @@ function renderHero() {
     $("#heroTiktok").title = "";
     $("#heroHint").textContent = "Muted preview · click the speaker to listen";
     $("#ovViewers").textContent = "0";
-    $("#ovLikes").textContent = "0";
     $("#ovQuality").textContent = "—";
     stage.classList.remove("connecting");
     $("#heroSpinner").classList.remove("on");
@@ -1592,7 +1591,6 @@ function renderHero() {
   $("#heroName").textContent = `@${acc.username}`;
   $("#heroSub").textContent = acc.title || (acc.live ? "Live now" : acc.error || "Not live right now");
   $("#ovViewers").textContent = fmtNum(acc.viewers);
-  $("#ovLikes").textContent = fmtNum(acc.likes);
   $("#ovQuality").textContent = $("#quality").selectedOptions[0]?.textContent?.split(" · ")[0] || "—";
 
   const btn = $("#heroRecord");

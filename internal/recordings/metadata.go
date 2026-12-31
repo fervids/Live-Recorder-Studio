@@ -176,7 +176,6 @@ type Sidecar struct {
 	Nickname   string  `json:"nickname"`
 	RoomID     string  `json:"room_id"`
 	Viewers    float64 `json:"viewers"`
-	Likes      float64 `json:"likes"`
 	RecordedAt float64 `json:"recorded_at"` // state.py:3559 stats.started_at
 	Duration   float64 `json:"duration"`
 	Bytes      int64   `json:"bytes"`
