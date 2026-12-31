@@ -128,7 +128,7 @@ type Message struct {
 	Text     string  `json:"text,omitempty"`
 	Gift     string  `json:"gift,omitempty"`
 	Count    int64   `json:"count,omitempty"`
-	Diamonds int64   `json:"diamonds,omitempty"`
+	Diamonds int64   `json:"diamonds,omitempty"` // the price in coins; TikTok calls it diamondCount
 }
 
 // Capture is one creator's running chat connection.

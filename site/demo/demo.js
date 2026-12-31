@@ -17,7 +17,7 @@
     slowweekend: ["Fishing off the dock", 418, ["outdoors"]],
     workbench: ["Throwing a vase", 873, ["craft"]],
   };
-  // Seconds into the 8-second clip, name, then a message or [gift, diamonds].
+  // Seconds into the 8-second clip, name, then a message or [gift, coins].
   const chats = {
     northlight: [[0.4, "Mika", "first time seeing this live"], [1.1, "jordan.w", "is that green real??"], [2, "Priya", "how cold is it out there"],
       [2.8, "Theo", ["Galaxy", 1000]], [3.7, "sam", "no way!!"], [4.6, "Lena", "hello from Lisbon"], [5.6, "Mika", "it's moving so fast"], [6.6, "Noor", ["Rose", 1, 5]], [7.3, "jordan.w", "saving this one"]],
