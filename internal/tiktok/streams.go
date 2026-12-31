@@ -548,7 +548,7 @@ func (a *API) CheckAliveBatch(ctx context.Context, roomIDs []string, chunkSize i
 		}
 		entries, _ := data["data"].([]any)
 		if entries == nil {
-			continue
+			return alive, errors.New("the live check returned no rooms")
 		}
 		for idx, ev := range entries {
 			entry := asMap(ev)
@@ -559,12 +559,9 @@ func (a *API) CheckAliveBatch(ctx context.Context, roomIDs []string, chunkSize i
 			if !aliveFlag {
 				continue
 			}
-			roomID := firstNonEmpty(asString(entry["room_id"]), asString(entry["roomId"]), asString(entry["id"]))
-			if roomID == "" {
-				if f, ok := entry["room_id"].(float64); ok {
-					roomID = strconv.FormatInt(int64(f), 10)
-				}
-			}
+			// A numeric room_id is useless here: 19 digits don't fit a float64,
+			// so it comes out rounded and matches no account.
+			roomID := firstNonEmpty(asString(entry["room_id_str"]), asString(entry["room_id"]), asString(entry["roomId"]), asString(entry["id"]))
 			if roomID == "" && len(entries) == len(chunk) && idx < len(chunk) {
 				roomID = chunk[idx]
 			}

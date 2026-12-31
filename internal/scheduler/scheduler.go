@@ -37,7 +37,7 @@ const (
 	fullSweepEveryCycles = 10
 	// The gate only knows the cached room, and a new LIVE gets a new room ID.
 	// Past this age an offline account gets a real check instead.
-	roomRecheckS = 900.0
+	roomRecheckS = 300.0
 )
 
 // AccountRef is the scheduler's read snapshot of one account. It mirrors
