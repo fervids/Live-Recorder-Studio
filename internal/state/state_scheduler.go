@@ -53,6 +53,7 @@ func (s *State) Account(key string) (scheduler.AccountRef, bool) {
 		RoomID:         acc.RoomID,
 		HasRoom:        acc.RoomID != "",
 		RoomResolvedAt: acc.RoomResolvedAt,
+		LastChecked:    float64(acc.LastChecked),
 	}, true
 }
 

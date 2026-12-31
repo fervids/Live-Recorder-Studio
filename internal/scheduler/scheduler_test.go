@@ -1107,3 +1107,18 @@ func TestFullSweepSkipsAccountsNotDue(t *testing.T) {
 		t.Fatalf("checked = %v, want none", got)
 	}
 }
+
+func TestReconcileWaitsForACheckAfterTheRecordingEnded(t *testing.T) {
+	h := newFakeHost()
+	h.setAutoRecord(true)
+	h.add(AccountRef{Key: "a", Live: true, AutoRecord: true, LastChecked: t0 - 200}, 0, 0)
+	h.lastEnd["a"] = t0 - 120
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	if n := s.reconcileAutoRecordings(); n != 0 {
+		t.Fatalf("started %d on a stale live flag, want 0", n)
+	}
+	h.add(AccountRef{Key: "a", Live: true, AutoRecord: true, LastChecked: t0 - 100}, 0, 0)
+	if n := s.reconcileAutoRecordings(); n != 1 {
+		t.Fatalf("started %d after a fresh check, want 1", n)
+	}
+}

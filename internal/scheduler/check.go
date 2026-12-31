@@ -357,7 +357,12 @@ func (s *Scheduler) reconcileAutoRecordings() int {
 		if s.Host.IsStarting(key) {
 			continue
 		}
-		if now-s.Host.LastJobEnd(key) < autoDetectIntervalS {
+		lastEnd := s.Host.LastJobEnd(key)
+		if now-lastEnd < autoDetectIntervalS {
+			continue
+		}
+		// The live flag predates the end of the last recording: wait for a check.
+		if acc.LastChecked > 0 && acc.LastChecked <= lastEnd {
 			continue
 		}
 		if s.Host.StartRecording(key, true) != nil {

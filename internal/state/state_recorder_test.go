@@ -86,3 +86,13 @@ func TestQuickAddInvalid(t *testing.T) {
 		t.Errorf("quick-add invalid = %v %v %q", acc, added, errStr)
 	}
 }
+
+func TestRecordingEndSchedulesACheck(t *testing.T) {
+	s := newTestState(t, nil)
+	s.AddAccount("alice")
+	s.nextCheck["alice"] = epochNow() + 600
+	s.onJobEvent("alice", "job_ended", nil, nil)
+	if d := s.nextCheck["alice"] - epochNow(); d > 10 {
+		t.Fatalf("next check in %.0fs, want within 10s", d)
+	}
+}

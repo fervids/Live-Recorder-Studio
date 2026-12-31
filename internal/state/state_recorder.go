@@ -1403,6 +1403,7 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		if accRef, ok := s.accounts[key]; ok {
 			if !superseded {
 				s.lastJobEnd[key] = float64(time.Now().Unix())
+				s.recheckSoonLocked(key)
 				delete(s.jobProgress, key)
 			}
 			// A superseded job still made a recording: count it, but leave
@@ -1493,12 +1494,21 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		s.mu.Lock()
 		if !superseded {
 			s.lastJobEnd[key] = float64(time.Now().Unix())
+			s.recheckSoonLocked(key)
 			delete(s.jobProgress, key)
 		}
 		s.mu.Unlock()
 		s.Save()
 		s.broadcastAccounts()
 		s.Broadcast("stats", map[string]any{"stats": s.StatsPublic()})
+	}
+}
+
+// recheckSoonLocked brings the next check forward after a recording ends, to
+// learn whether the LIVE is really over. Caller holds s.mu.
+func (s *State) recheckSoonLocked(key string) {
+	if soon := epochNow() + 10; !s.manualStop[key] && s.nextCheck[key] > soon {
+		s.nextCheck[key] = soon
 	}
 }
 
