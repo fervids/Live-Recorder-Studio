@@ -88,7 +88,7 @@ func TestStaleRoomSameRoomNoSecondResolve(t *testing.T) {
 
 func TestStaleRoomReresolveUnansweredIsUnknown(t *testing.T) {
 	api := &fakeAPI{freshErr: &tiktok.RateLimitedError{Msg: "HTTP 429"}}
-	if info := fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", oldRoom); !info.IsUnknown {
+	if info := fetcher(api).Fetch(context.Background(), "itx.saneeeee_", "", oldRoom); !info.IsUnknown || !info.RoomEnded {
 		t.Fatalf("info = %+v, want unknown", info)
 	}
 }

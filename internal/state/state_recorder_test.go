@@ -6,6 +6,7 @@ import (
 
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
+	"github.com/fervids/Live-Recorder-Studio/internal/recorder"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -89,12 +90,46 @@ func TestQuickAddInvalid(t *testing.T) {
 }
 
 func TestRecordingEndSchedulesACheck(t *testing.T) {
+	for _, c := range []struct {
+		status, msg string
+		soon        bool
+	}{
+		{"done", "", true},
+		{"error", "@alice is not live right now.", true},
+		{"error", "open C:/rec/a.flv: Access is denied.", false},
+	} {
+		s := newTestState(t, nil)
+		s.AddAccount("alice")
+		s.nextCheck["alice"] = epochNow() + 600
+		s.onJobEvent("alice", "finished", map[string]any{"stats": recorder.Stats{Status: c.status, Message: c.msg}}, nil)
+		if soon := s.nextCheck["alice"]-epochNow() <= 10; soon != c.soon {
+			t.Errorf("%s %q: rechecked soon = %v, want %v", c.status, c.msg, soon, c.soon)
+		}
+	}
+}
+
+func TestEndedRoomIsNotKeptLiveByAFailedLookup(t *testing.T) {
 	s := newTestState(t, nil)
 	s.AddAccount("alice")
-	s.nextCheck["alice"] = epochNow() + 600
-	s.onJobEvent("alice", "job_ended", nil, nil)
-	if d := s.nextCheck["alice"] - epochNow(); d > 10 {
-		t.Fatalf("next check in %.0fs, want within 10s", d)
+	s.accounts["alice"].Live = true
+	s.fetchOverride = func(string, string, string) liveinfo.Info {
+		return liveinfo.Info{IsUnknown: true, RoomEnded: true, Error: "boom"}
+	}
+	if pub := checkWithTimeout(t, s, "alice"); pub["live"] != false || pub["error"] != "boom" {
+		t.Fatalf("live = %v error = %v, want false and boom", pub["live"], pub["error"])
+	}
+}
+
+func TestLiveAlreadyRunningWhenAddedIsNotALateDetection(t *testing.T) {
+	s := newTestState(t, nil)
+	s.AddAccount("alice")
+	s.fetchOverride = func(string, string, string) liveinfo.Info {
+		return liveinfo.Info{IsLive: true, Username: "alice", RoomID: "9", StartedAt: time.Now().Unix() - 7200}
+	}
+	metrics.Reset()
+	checkWithTimeout(t, s, "alice")
+	if got := metrics.Snapshot()["detect_count"]; got != nil {
+		t.Fatalf("detect_count = %v, want none", got)
 	}
 }
 

@@ -782,14 +782,14 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	renamed := false
 	wasLive := accNow.Live
 	unknown := info.IsUnknown
-	effectiveLive := info.IsLive || (unknown && wasLive)
+	effectiveLive := info.IsLive || (unknown && wasLive && !info.RoomEnded)
 	streams := []tiktok.Stream{}
 	if info.IsLive {
 		streams = info.Streams
 		if streams == nil {
 			streams = []tiktok.Stream{}
 		}
-	} else if unknown && wasLive && len(accNow.Streams) > 0 {
+	} else if effectiveLive && len(accNow.Streams) > 0 {
 		// Transient failure: keep cached stream URLs so preview stays usable
 		// until the next check resolves the stream.
 		streams = accNow.Streams
@@ -807,9 +807,10 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	}
 	accNow.Streams = streams
 	// How late we saw this LIVE. It was missed if an earlier check that did
-	// answer came after it started. Local counters only.
+	// answer came after it started. Without a recent check the app was closed or
+	// the creator is new, which says nothing about detection. Local counters only.
 	lateBy, missed := int64(0), false
-	if info.IsLive && !wasLive && info.StartedAt > 0 {
+	if info.IsLive && !wasLive && info.StartedAt > 0 && time.Now().Unix()-accNow.LastChecked < 1800 {
 		lateBy = max(time.Now().Unix()-info.StartedAt, 1)
 		missed = accNow.Error == "" && accNow.LastChecked > info.StartedAt
 	}
@@ -1420,12 +1421,12 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		if accRef, ok := s.accounts[key]; ok {
 			if !superseded {
 				s.lastJobEnd[key] = float64(time.Now().Unix())
-				s.recheckSoonLocked(key)
 				delete(s.jobProgress, key)
 			}
 			// A superseded job still made a recording: count it, but leave
 			// the retry state to the job that replaced it.
 			accepts = true
+			recheck := !superseded
 			if !superseded && stats.Status == "error" {
 				kind, _, _ := telemetry.ClassifyError(cleanMessage, "recording")
 				accRef.LastFailureKind = kind
@@ -1442,6 +1443,8 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 						s.resumePending[key] = true
 						s.offlineSince[key] = float64(time.Now().Unix())
 					}
+				} else {
+					recheck = false // a bad folder or full disk would just fail again
 				}
 			} else if !superseded && stats.Status == "done" {
 				accRef.LastFailureKind = ""
@@ -1449,6 +1452,9 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 				delete(s.deadRetryAt, key)
 				delete(s.resumePending, key)
 				delete(s.offlineSince, key)
+			}
+			if recheck {
+				s.recheckSoonLocked(key)
 			}
 			st, ok := s.stats[key]
 			if !ok {
@@ -1511,7 +1517,6 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		s.mu.Lock()
 		if !superseded {
 			s.lastJobEnd[key] = float64(time.Now().Unix())
-			s.recheckSoonLocked(key)
 			delete(s.jobProgress, key)
 		}
 		s.mu.Unlock()

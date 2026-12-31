@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
+	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 )
 
 // Bodies keep the shape api-live/user/room returned on 2026-12-30.
@@ -30,6 +31,26 @@ func TestLookupRoomEnded(t *testing.T) {
 		if err != nil || room != "7" || ended != want {
 			t.Errorf("%s: room=%q ended=%v err=%v, want 7 %v", body, room, ended, err, want)
 		}
+	}
+}
+
+func TestLookupRoomUserNotFoundSkipsTheLivePage(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"statusCode":19881007,"message":"user_not_found","data":{}}`)
+	}))
+	defer srv.Close()
+	api, web := APIURL, WebcastURL
+	APIURL, WebcastURL = srv.URL, srv.URL
+	defer func() { APIURL, WebcastURL = api, web }()
+	a := parityTestAPI(t)
+	a.useTikrec = false
+	metrics.Reset()
+	_, _, err := a.LookupRoom(context.Background(), "alice")
+	if err == nil || err.Error() != MsgRoomIDError {
+		t.Fatalf("err = %v, want %q", err, MsgRoomIDError)
+	}
+	if n := metrics.Snapshot()["room_lookup_page"]; n != nil {
+		t.Fatalf("live page lookups = %v, want none", n)
 	}
 }
 

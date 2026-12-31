@@ -34,6 +34,9 @@ type Info struct {
 	Unchanged bool
 	// StartedAt is when the room was created (epoch seconds), 0 if not given.
 	StartedAt int64
+	// RoomEnded comes with IsUnknown: the known room is over, but looking up a
+	// newer one failed.
+	RoomEnded bool
 }
 
 func pickStr(vals ...any) string {
@@ -340,7 +343,7 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 	}
 
 	if !alive && lookErr != nil {
-		return Info{Username: resolvedUser, IsUnknown: true, Error: lookErr.Error()}
+		return Info{Username: resolvedUser, IsUnknown: true, RoomEnded: true, Error: lookErr.Error()}
 	}
 
 	info.IsLive = alive
