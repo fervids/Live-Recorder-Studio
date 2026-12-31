@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
@@ -31,6 +32,8 @@ type Info struct {
 	// Unchanged means the cached room is still the latest one and has ended;
 	// the profile fields are not filled in.
 	Unchanged bool
+	// StartedAt is when the room was created (epoch seconds), 0 if not given.
+	StartedAt int64
 }
 
 func pickStr(vals ...any) string {
@@ -187,6 +190,9 @@ func ParseRoomPayload(data map[string]any, roomID string) Info {
 			}
 		}
 	}
+	if v, ok := room["create_time"].(float64); ok {
+		info.StartedAt = int64(v)
+	}
 	if room["status"] != nil {
 		info.RawStatus = fmt.Sprint(room["status"])
 	}
@@ -209,6 +215,25 @@ type Fetcher struct {
 	// LookupFirst suits accounts last seen offline: one username lookup is
 	// enough when the cached room is still the latest one and has ended.
 	LookupFirst bool
+}
+
+func restricted(payload map[string]any) bool {
+	if code, _ := payload["status_code"].(float64); code == 4003110 {
+		return true
+	}
+	data := asMap(payload["data"])
+	return data != nil && data["status"] != nil && fmt.Sprint(data["status"]) == "2"
+}
+
+// roomNotFound reports a lookup that was answered: there is no room.
+func roomNotFound(err error) bool {
+	if errors.Is(err, httpclient.ErrTransientResponse) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "error extracting roomid") ||
+		(strings.Contains(msg, "room id") && strings.Contains(msg, "error")) ||
+		strings.Contains(msg, "never") || strings.Contains(msg, "not found")
 }
 
 // Fetch mirrors fetch() (never panics; errors fold into Info).
@@ -246,6 +271,9 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			resolvedUser = username
 		}
 	}
+	// lookErr is a room lookup that got no answer: a cached room that has ended
+	// then proves nothing.
+	var lookErr error
 	lookedUp := f.LookupFirst && roomID != "" && username != ""
 	if lookedUp {
 		room, ended, err := api.LookupRoom(ctx, username)
@@ -255,6 +283,9 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 		}
 		if ended && room == roomID {
 			return Info{Username: username, RoomID: roomID, Unchanged: true}
+		}
+		if err != nil && !roomNotFound(err) {
+			lookErr = err
 		}
 		if err == nil && room != "" {
 			resolvedRoom = room
@@ -267,10 +298,7 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			if err != nil {
 				msg = err.Error()
 			}
-			roomLookupOffline := strings.Contains(msg, "Error extracting RoomID") ||
-				(strings.Contains(strings.ToLower(msg), "room id") && strings.Contains(strings.ToLower(msg), "error")) ||
-				strings.Contains(strings.ToLower(msg), "never") ||
-				strings.Contains(strings.ToLower(msg), "not found")
+			roomLookupOffline := err != nil && roomNotFound(err)
 			info.Username = resolvedUser
 			info.IsUnknown = !roomLookupOffline
 			if !roomLookupOffline {
@@ -295,7 +323,11 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 
 	// Stale caller-supplied room re-resolution branch.
 	if !alive && !lookedUp && roomID != "" && resolvedUser != "" {
-		if freshRoom, _, ferr := api.LookupRoom(ctx, resolvedUser); ferr == nil && freshRoom != "" && freshRoom != resolvedRoom {
+		freshRoom, _, ferr := api.LookupRoom(ctx, resolvedUser)
+		if ferr != nil && !roomNotFound(ferr) {
+			lookErr = ferr
+		}
+		if ferr == nil && freshRoom != "" && freshRoom != resolvedRoom {
 			resolvedRoom = freshRoom
 			alive2, payload2, streams2, err2 := api.ResolveStream(ctx, resolvedRoom, resolvedUser)
 			if err2 != nil {
@@ -305,6 +337,10 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 			}
 			alive, payload, streams = alive2, payload2, streams2
 		}
+	}
+
+	if !alive && lookErr != nil {
+		return Info{Username: resolvedUser, IsUnknown: true, Error: lookErr.Error()}
 	}
 
 	info.IsLive = alive
@@ -331,6 +367,12 @@ func (f *Fetcher) Fetch(ctx context.Context, username, liveURL, roomID string) I
 		info.CoverURL = parsed.CoverURL
 		info.AvatarURL = parsed.AvatarURL
 		info.RawStatus = parsed.RawStatus
+		info.StartedAt = parsed.StartedAt
+	}
+	// Live according to TikTok but no stream for us: say so instead of a
+	// silent "offline".
+	if !alive && restricted(payload) {
+		info.Error = "LIVE is restricted by TikTok. Adding cookies may allow recording."
 	}
 	if len(info.LiveURLs) > 0 {
 		flv := []string{}

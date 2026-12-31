@@ -806,6 +806,13 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 		accNow.RoomID = info.RoomID
 	}
 	accNow.Streams = streams
+	// How late we saw this LIVE. It was missed if an earlier check that did
+	// answer came after it started. Local counters only.
+	lateBy, missed := int64(0), false
+	if info.IsLive && !wasLive && info.StartedAt > 0 {
+		lateBy = max(time.Now().Unix()-info.StartedAt, 1)
+		missed = accNow.Error == "" && accNow.LastChecked > info.StartedAt
+	}
 	accNow.LastChecked = time.Now().Unix()
 	if info.IsLive {
 		accNow.Error = ""
@@ -866,9 +873,11 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	}
 	base := float64(pollBase)
 	if info.Error != "" {
-		backoff := s.checkBackoff[key] + 1
-		if backoff > 5 {
-			backoff = 5
+		backoff := s.checkBackoff[key]
+		// A rate limit is not this account's fault; the shared cooldown
+		// already backs off.
+		if pacerSnap.Guard().Remaining() <= 0 {
+			backoff = min(backoff+1, 5)
 		}
 		s.checkBackoff[key] = backoff
 		delay := base * float64(int64(1)<<uint(backoff))
@@ -926,6 +935,14 @@ func (s *State) checkAccountClaimed(key, name string) (map[string]any, error) {
 	// Python logs with the (possibly re-resolved) username; accUsername is
 	// the pre-check name, matching on the common path.
 	s.Log(logLevel, msg)
+	if lateBy > 0 {
+		metrics.Bump("detect_count", 1)
+		metrics.Bump("detect_delay_s_total", lateBy)
+		if missed {
+			metrics.Bump("detect_missed", 1)
+		}
+		s.Log("info", fmt.Sprintf("@%s detected %ds after the LIVE started.", accUsername, lateBy))
+	}
 	if !info.IsLive { // the next live gets a fresh set of retries
 		s.mu.Lock()
 		delete(s.deadStreak, key)
@@ -1403,6 +1420,7 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		if accRef, ok := s.accounts[key]; ok {
 			if !superseded {
 				s.lastJobEnd[key] = float64(time.Now().Unix())
+				s.recheckSoonLocked(key)
 				delete(s.jobProgress, key)
 			}
 			// A superseded job still made a recording: count it, but leave
@@ -1493,12 +1511,21 @@ func (s *State) onJobEvent(key, kind string, payload map[string]any, job *record
 		s.mu.Lock()
 		if !superseded {
 			s.lastJobEnd[key] = float64(time.Now().Unix())
+			s.recheckSoonLocked(key)
 			delete(s.jobProgress, key)
 		}
 		s.mu.Unlock()
 		s.Save()
 		s.broadcastAccounts()
 		s.Broadcast("stats", map[string]any{"stats": s.StatsPublic()})
+	}
+}
+
+// recheckSoonLocked brings the next check forward after a recording ends, to
+// learn whether the LIVE is really over. Caller holds s.mu.
+func (s *State) recheckSoonLocked(key string) {
+	if soon := epochNow() + 10; !s.manualStop[key] && s.nextCheck[key] > soon {
+		s.nextCheck[key] = soon
 	}
 }
 

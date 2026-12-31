@@ -133,7 +133,10 @@ type fakeHost struct {
 	saves       int
 	cleanups    int
 	discord     int
+	cooldown    float64
 }
+
+func (h *fakeHost) CooldownRemaining() float64 { return h.cooldown }
 
 var _ Host = (*fakeHost)(nil)
 var _ GateAPI = (*fakeGate)(nil)
@@ -1095,4 +1098,56 @@ func TestStartStopLifecycle(t *testing.T) {
 		defer s.mu.Unlock()
 		return !s.watcherRunning
 	})
+}
+
+func TestFullSweepSkipsAccountsNotDue(t *testing.T) {
+	h := newFakeHost()
+	fastSettings(h)
+	h.add(AccountRef{Key: "later"}, t0+60, 0)
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	s.checkCycle(true, 10, true)
+	if got := h.checkedNames(); len(got) != 0 {
+		t.Fatalf("checked = %v, want none", got)
+	}
+}
+
+func TestReconcileWaitsForACheckAfterTheRecordingEnded(t *testing.T) {
+	h := newFakeHost()
+	h.setAutoRecord(true)
+	h.add(AccountRef{Key: "a", Live: true, AutoRecord: true, LastChecked: t0 - 200}, 0, 0)
+	h.lastEnd["a"] = t0 - 120
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	if n := s.reconcileAutoRecordings(); n != 0 {
+		t.Fatalf("started %d on a stale live flag, want 0", n)
+	}
+	h.add(AccountRef{Key: "a", Live: true, AutoRecord: true, LastChecked: t0 - 100}, 0, 0)
+	if n := s.reconcileAutoRecordings(); n != 1 {
+		t.Fatalf("started %d after a fresh check, want 1", n)
+	}
+}
+
+func TestCooldownLeavesAccountsDue(t *testing.T) {
+	h := newFakeHost()
+	fastSettings(h)
+	h.cooldown = 30
+	h.add(AccountRef{Key: "a"}, 0, 0)
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	s.checkCycle(true, 1, false)
+	if got := h.checkedNames(); len(got) != 0 {
+		t.Fatalf("checked = %v during a cooldown, want none", got)
+	}
+}
+
+func TestDueAccountsAreOrderedByUrgency(t *testing.T) {
+	h := newFakeHost()
+	h.add(AccountRef{Key: "plain"}, 5, 0)
+	h.add(AccountRef{Key: "older"}, 1, 0)
+	h.add(AccountRef{Key: "vip", Priority: 9}, 9, 0)
+	h.add(AccountRef{Key: "auto", AutoRecord: true}, 9, 0)
+	s := newTestScheduler(h, &fakeClock{t: t0})
+	names := h.Order()
+	s.sortByUrgency(names)
+	if want := []string{"auto", "vip", "older", "plain"}; !slicesEq(names, want) {
+		t.Fatalf("order = %v, want %v", names, want)
+	}
 }

@@ -13,8 +13,16 @@ import (
 	"strings"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/fingerprint"
+	"github.com/fervids/Live-Recorder-Studio/internal/httpclient"
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
 )
+
+// lookupError marks a lookup that got no answer, which is not the same as
+// "no room": callers report the account as unknown rather than offline.
+type lookupError struct{}
+
+func (lookupError) Error() string { return "TikTok lookup failed (network or server error)" }
+func (lookupError) Unwrap() error { return httpclient.ErrTransientResponse }
 
 // --- room-id resolution chain (mirror get_room_id_from_user) ---------------
 
@@ -52,6 +60,7 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID s
 	params.Set("sourceType", "54")
 
 	endpoints := []string{APIURL, WebcastURL + "/webcast/user/room/"}
+	answered, failed := false, false
 	for _, endpoint := range endpoints {
 		resp, err := a.getBrowser(ctx, endpoint, fingerprint.KindXHR, BaseURL+"/@"+user, params, true, true)
 		if err != nil {
@@ -59,15 +68,19 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID s
 			if errors.As(err, &rl) {
 				return "", false, err
 			}
+			failed = true
 			continue
 		}
 		if resp.Status != 200 {
+			failed = failed || resp.Status >= 500
 			continue
 		}
 		data, jerr := resp.JSONMap()
 		if jerr != nil || data == nil {
+			failed = true
 			continue
 		}
+		answered = true
 		room := asMap(data["room"])
 		if room == nil {
 			room = asMap(data["data"])
@@ -88,6 +101,9 @@ func (a *API) getRoomIDFromTikTokAPI(ctx context.Context, user string) (roomID s
 			// 4 is the room status for a finished LIVE.
 			return roomID, asMap(room["user"])["status"] == float64(4), nil
 		}
+	}
+	if failed && !answered {
+		return "", false, lookupError{}
 	}
 	return "", false, nil
 }
@@ -116,19 +132,37 @@ var roomIDPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`"room_id"\s*:\s*(\d+)`),
 }
 
-func (a *API) getRoomIDFromLivePage(ctx context.Context, user string) string {
-	metrics.Bump("room_lookup_page", 1)
+// livePage fetches /@user/live. A refusal or no answer is an error; any other
+// non-200 is an empty page.
+func (a *API) livePage(ctx context.Context, user string) (string, error) {
 	resp, err := a.getBrowser(ctx, BaseURL+"/@"+user+"/live", fingerprint.KindNav, "", nil, true, false)
-	if err != nil || resp.Status != 200 {
-		return ""
+	if err != nil {
+		var rl *RateLimitedError
+		if errors.As(err, &rl) {
+			return "", err
+		}
+		return "", lookupError{}
 	}
-	content := resp.Text()
+	switch {
+	case resp.Status == http.StatusTooManyRequests || resp.Status == http.StatusForbidden:
+		return "", &RateLimitedError{Msg: "TikTok is throttling the live page.", Status: resp.Status}
+	case resp.Status >= 500:
+		return "", lookupError{}
+	case resp.Status != 200:
+		return "", nil
+	}
+	return resp.Text(), nil
+}
+
+func (a *API) getRoomIDFromLivePage(ctx context.Context, user string) (string, error) {
+	metrics.Bump("room_lookup_page", 1)
+	content, err := a.livePage(ctx, user)
 	for _, pattern := range roomIDPatterns {
 		if m := pattern.FindStringSubmatch(content); m != nil {
-			return m[1]
+			return m[1], nil
 		}
 	}
-	return ""
+	return "", err
 }
 
 const (
@@ -229,10 +263,16 @@ func (a *API) oldGetRoomIDFromUser(ctx context.Context, user string) (string, er
 }
 
 func (a *API) legacyRoomID(ctx context.Context, user string) (string, error) {
-	if roomID := a.getRoomIDFromLivePage(ctx, user); roomID != "" {
+	roomID, pageErr := a.getRoomIDFromLivePage(ctx, user)
+	if roomID != "" {
 		return roomID, nil
 	}
-	return a.oldGetRoomIDFromUser(ctx, user)
+	roomID, err := a.oldGetRoomIDFromUser(ctx, user)
+	var rl *RateLimitedError
+	if err != nil && pageErr != nil && !errors.As(err, &rl) {
+		return "", pageErr
+	}
+	return roomID, err
 }
 
 // GetRoomIDFromUser mirrors get_room_id_from_user.
@@ -248,7 +288,12 @@ func (a *API) LookupRoom(ctx context.Context, user string) (roomID string, ended
 	if roomID != "" {
 		return roomID, ended, nil
 	}
-	roomID, err = a.roomIDFallback(ctx, user, err)
+	apiErr := err
+	roomID, err = a.roomIDFallback(ctx, user, apiErr)
+	var rl *RateLimitedError
+	if err != nil && errors.Is(apiErr, httpclient.ErrTransientResponse) && !errors.As(err, &rl) {
+		err = apiErr // the fallbacks finding nothing does not make it "offline"
+	}
 	return roomID, false, err
 }
 
@@ -473,23 +518,22 @@ var (
 	hlsURLRe = regexp.MustCompile(`https?://[^\s\"'<>]+\.m3u8[^\s\"'<>]*`)
 )
 
-func (a *API) getStreamURLFromPage(ctx context.Context, user string) string {
-	resp, err := a.getBrowser(ctx, BaseURL+"/@"+user+"/live", fingerprint.KindNav, "", nil, true, false)
-	if err != nil || resp.Status != 200 {
-		return ""
+func (a *API) getStreamURLFromPage(ctx context.Context, user string) (string, error) {
+	content, err := a.livePage(ctx, user)
+	if err != nil {
+		return "", err
 	}
-	content := resp.Text()
 	if matches := flvURLRe.FindAllString(content, -1); len(matches) > 0 {
 		for _, m := range matches {
 			u := html.UnescapeString(strings.TrimRight(m, "\\"))
 			if strings.Contains(u, "_or4") || strings.Contains(u, "_sd") {
-				return u
+				return u, nil
 			}
 		}
-		return html.UnescapeString(strings.TrimRight(matches[0], "\\"))
+		return html.UnescapeString(strings.TrimRight(matches[0], "\\")), nil
 	}
 	if matches := hlsURLRe.FindAllString(content, -1); len(matches) > 0 {
-		return html.UnescapeString(strings.TrimRight(matches[0], "\\"))
+		return html.UnescapeString(strings.TrimRight(matches[0], "\\")), nil
 	}
-	return ""
+	return "", nil
 }

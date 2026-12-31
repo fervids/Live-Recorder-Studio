@@ -1,10 +1,12 @@
 package scheduler
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"sync"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/metrics"
@@ -59,19 +61,18 @@ func (s *Scheduler) checkCycle(automatic bool, cycle int, fullSweep bool) bool {
 	s.mu.Unlock()
 
 	if automatic {
-		// Ordinary ticks only touch accounts whose own deadline has
-		// arrived; a full sweep checks everyone (gate disabled).
-		if !fullSweep {
-			now := s.nowEpoch()
-			due := make([]string, 0, len(names))
-			for _, name := range names {
-				if s.Host.NextCheck(name) <= now {
-					due = append(due, name)
-				}
+		// Only accounts whose own deadline has arrived; a full sweep just
+		// skips the gate.
+		now := s.nowEpoch()
+		due := make([]string, 0, len(names))
+		for _, name := range names {
+			if s.Host.NextCheck(name) <= now {
+				due = append(due, name)
 			}
-			names = due
 		}
-		if len(names) == 0 {
+		names = due
+		s.sortByUrgency(names)
+		if len(names) == 0 || s.Host.CooldownRemaining() > 0 {
 			return true
 		}
 		names = s.batchGate(names, cycle, fullSweep)
@@ -106,6 +107,10 @@ func (s *Scheduler) checkCycle(automatic bool, cycle int, fullSweep bool) bool {
 batches:
 	for start := 0; start < len(names); start += batchSize {
 		if s.stopped() {
+			break
+		}
+		// Leave the rest due rather than hold the watcher through a cooldown.
+		if automatic && s.Host.CooldownRemaining() > 0 {
 			break
 		}
 		end := start + batchSize
@@ -196,6 +201,25 @@ batches:
 	// otherwise a new pool can overlap with the previous one.
 	wg.Wait()
 	return true
+}
+
+// sortByUrgency puts auto-record accounts first, then higher priority, then
+// whoever has waited longest.
+func (s *Scheduler) sortByUrgency(names []string) {
+	slices.SortStableFunc(names, func(a, b string) int {
+		x, _ := s.Host.Account(a)
+		y, _ := s.Host.Account(b)
+		if x.AutoRecord != y.AutoRecord {
+			if x.AutoRecord {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(y.Priority, x.Priority); c != 0 {
+			return c
+		}
+		return cmp.Compare(s.Host.NextCheck(a), s.Host.NextCheck(b))
+	})
 }
 
 // batchGate mirrors _batch_gate: one batched cookie-less check-alive
@@ -359,7 +383,12 @@ func (s *Scheduler) reconcileAutoRecordings() int {
 		if s.Host.IsStarting(key) {
 			continue
 		}
-		if now-s.Host.LastJobEnd(key) < autoDetectIntervalS {
+		lastEnd := s.Host.LastJobEnd(key)
+		if now-lastEnd < autoDetectIntervalS {
+			continue
+		}
+		// The live flag predates the end of the last recording: wait for a check.
+		if acc.LastChecked > 0 && acc.LastChecked <= lastEnd {
 			continue
 		}
 		if s.Host.StartRecording(key, true) != nil {

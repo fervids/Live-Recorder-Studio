@@ -52,6 +52,8 @@ type AccountRef struct {
 	// RoomResolvedAt is the epoch of the last real room lookup; 0 means the
 	// room ID was entered by hand.
 	RoomResolvedAt float64
+	LastChecked    float64 // epoch seconds; 0 if never
+	Priority       int
 }
 
 // GateAPI is the cookie-less batched liveness client used by the batch
@@ -84,6 +86,7 @@ type Host interface {
 	SettingsSnapshot() map[string]any
 	PollInterval() int64
 	PacerAdaptive() float64
+	CooldownRemaining() float64 // seconds left on the rate-limit cooldown
 	PacerNextGap(context string) float64
 	PushDiscordActivity()
 	AutoRecordEnabled() bool
