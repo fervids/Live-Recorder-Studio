@@ -21,7 +21,7 @@ Play the recording from **Recordings**. If chat was saved, it appears beside the
 
 ## Stay within your plan
 
-Euler Stream limits how much each key can use. Once your key is verified, the same setting shows what you have used today.
+Euler Stream limits how much each key can use. Once your key is verified, the sidebar shows what you have used today, just above the coloured bars. Click it for details.
 
 - The app connects only while it is recording a creator with **Chat** on.
 - Recording the same live again on the same day doesn't use another live room.

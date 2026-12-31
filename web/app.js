@@ -758,6 +758,10 @@ function renderShowcase(mode) {
 function openShowcaseSetup() {
   closeReleaseNotes();
   if (chatReady()) { go("accounts"); return; }
+  openChatSettings();
+}
+
+function openChatSettings() {
   go("settings");
   showSettingsSection("integrations");
   $("#setEulerKey").scrollIntoView({ block: "center" });
@@ -6224,15 +6228,17 @@ function renderEulerKey(error = "") {
 let eulerUsageAt = 0;
 
 // Euler allows about 10 of these reads a minute and each load makes two, so
-// this runs only while the section is open, at most every 30 seconds.
+// refresh every 5 minutes for the sidebar, or 30 seconds with the setting open.
 async function loadEulerUsage() {
-  const box = $("#eulerUsage");
-  if (!chatReady()) { box.hidden = true; eulerUsageAt = 0; return; }
-  if (state.page !== "settings" || $(".settings-tab.active")?.dataset.section !== "integrations") return;
-  if (Date.now() - eulerUsageAt < 30000) return;
+  const box = $("#eulerUsage"), quota = $("#engineQuota");
+  if (!chatReady()) { box.hidden = quota.hidden = true; eulerUsageAt = 0; return; }
+  if (document.hidden) return;
+  const open = state.page === "settings" && $(".settings-tab.active")?.dataset.section === "integrations";
+  if (Date.now() - eulerUsageAt < (open ? 30000 : 300000)) return;
   eulerUsageAt = Date.now();
   try {
     renderEulerUsage(await api("/api/euler-usage"));
+    quota.hidden = !chatReady() || !quota.childElementCount;
   } catch (e) {
     const note = document.createElement("p");
     note.textContent = `Usage unavailable: ${e.message}`;
@@ -6241,7 +6247,27 @@ async function loadEulerUsage() {
   box.hidden = !chatReady();
 }
 
+function usageLevel(q) {
+  const share = (q.max - q.remaining) / q.max;
+  return share >= 1 ? " is-full" : share >= 0.8 ? " is-high" : "";
+}
+
 function renderEulerUsage(usage) {
+  const short = (n) => n < 10000 ? fmtNum(n) : new Intl.NumberFormat("en", { notation: "compact" }).format(n);
+  $("#engineQuota").replaceChildren(...[["Chat lives", usage.rooms_day], ["Requests", usage.requests_day]]
+    .filter(([, q]) => q?.max > 0).map(([label, q]) => {
+      const used = Math.max(0, q.max - q.remaining);
+      const gauge = document.createElement("span"), value = document.createElement("b"), num = document.createElement("strong");
+      const bar = document.createElement("span"), fill = document.createElement("i");
+      gauge.className = usageLevel(q).trim();
+      num.textContent = short(used);
+      value.append(num, `/ ${short(q.max)}`);
+      bar.className = `usage-bar${usageLevel(q)}`;
+      fill.style.width = `${Math.min(1, used / q.max) * 100}%`;
+      bar.append(fill);
+      gauge.append(label, value, bar);
+      return gauge;
+    }));
   const items = [
     ["Live rooms today", usage.rooms_day],
     ["Requests today", usage.requests_day],
@@ -6255,7 +6281,7 @@ function renderEulerUsage(usage) {
     if (q.max > 0) {
       const bar = document.createElement("div"), fill = document.createElement("i");
       const share = Math.min(1, used / q.max);
-      bar.className = `usage-bar${share >= 1 ? " is-full" : share >= 0.8 ? " is-high" : ""}`;
+      bar.className = `usage-bar${usageLevel(q)}`;
       fill.style.width = `${share * 100}%`;
       bar.append(fill);
       item.append(bar);
@@ -6994,6 +7020,7 @@ async function bootstrap() {
     loadFeedbackReplies();
     setInterval(loadFeedbackReplies, 2 * 60 * 1000);
     setInterval(refreshLastChecked, 10000);
+    setInterval(loadEulerUsage, 60 * 1000);
     maybeShowCookieGate();
     const firstLive = state.accounts.find((a) => a.live);
     // setView("grid") tears the hero down (styles.css hides it in multiview),
@@ -7854,6 +7881,7 @@ $("#updateInstallBtn").addEventListener("click", () => installUpdate(false));
 $("#notesInstallBtn").addEventListener("click", () => installUpdate(false));
 $("#notesCloseBtn").addEventListener("click", closeReleaseNotes);
 $("#showcaseSetup").addEventListener("click", openShowcaseSetup);
+$("#engineQuota").addEventListener("click", openChatSettings);
 $$("[data-close-notes]").forEach((el) => el.addEventListener("click", closeReleaseNotes));
 $("#recUpdateWait").addEventListener("click", closeRecordingsWarning);
 $$("[data-close-recupdate]").forEach((el) => el.addEventListener("click", closeRecordingsWarning));
