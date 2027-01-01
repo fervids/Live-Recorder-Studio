@@ -6988,6 +6988,9 @@ function handleEvent(msg) {
     case "chat":
       addLiveChat(msg);
       break;
+    case "settings": // saved here or on another device
+      resyncState();
+      break;
     case "euler_key_removed":
       state.settings.euler_api_key = "";
       $("#setEulerKey").value = "";
