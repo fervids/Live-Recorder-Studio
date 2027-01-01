@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="141" height="28" alt="Latest release v9.7.1"></a>
+  <a href="https://github.com/fervids/Live-Recorder-Studio/releases/latest"><img src="assets/badges/release.svg" width="141" height="28" alt="Latest release v9.7.2"></a>
   <a href="#download"><img src="assets/badges/platform.svg" width="151" height="28" alt="Runs on Windows 10 and 11"></a>
   <a href="LICENSE"><img src="assets/badges/license.svg" width="131" height="28" alt="MIT license"></a>
 </p>
@@ -67,7 +67,7 @@ I built it to save streams without a paid service or handing my recordings to so
 
 ## Download
 
-**v9.7.1** is the current release. Get it from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest):
+**v9.7.2** is the current release. Get it from the [Releases page](https://github.com/fervids/Live-Recorder-Studio/releases/latest):
 
 | | File | Good for |
 | --- | --- | --- |
