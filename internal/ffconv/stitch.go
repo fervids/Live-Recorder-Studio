@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -153,6 +154,15 @@ func findConversionProblem(stderr string, expectedDuration *float64) string {
 		return fmt.Sprintf("the MP4 is %.0fs long while %.0fs were recorded", duration, *expectedDuration)
 	}
 	return ""
+}
+
+// KeptRawMessage is the status line after Convert returned false. The MP4 is
+// still there when the conversion finished but looks damaged.
+func KeptRawMessage(output, raw string) string {
+	if mp4 := Renamed(output, ".mp4"); mp4 != raw && fileExists(mp4) {
+		return fmt.Sprintf("Saved %s, but the conversion found problems. Raw capture kept: %s", filepath.Base(mp4), filepath.Base(raw))
+	}
+	return "Conversion failed; raw capture kept: " + filepath.Base(raw)
 }
 
 // preserveRawForRepair keeps both the converted MP4 and the raw FLV capture so

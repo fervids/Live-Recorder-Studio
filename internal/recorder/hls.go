@@ -448,7 +448,7 @@ func (j *Job) finishHLSCapture(output string, stopped bool) error {
 	} else {
 		j.setStats(func(s *Stats) {
 			s.Status = "error"
-			s.Message = fmt.Sprintf("Conversion failed; raw capture kept: %s", filepathBase(final))
+			s.Message = ffconv.KeptRawMessage(output, final)
 		})
 		j.pushStats()
 		j.emit("error", j.Stats().Message)
