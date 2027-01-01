@@ -3913,6 +3913,7 @@ function renderRecordings() {
             ${rec.faststart === false ? `<button class="menu-item" type="button" data-optimize-menu role="menuitem">${icon("bolt")}Optimize for seeking</button>` : ""}
             <a class="menu-item phone-only" role="menuitem" href="/api/recordings/file?path=${encodeURIComponent(rec.path)}" download="${esc(rec.name)}">${icon("download")}Download to phone</a>
             <button class="menu-item" type="button" data-reveal role="menuitem">${icon("folder")}Reveal in folder</button>
+            ${rec.has_chat ? `<button class="menu-item" type="button" data-export-chat role="menuitem">${icon("chat")}Export chat<small>CSV spreadsheet</small></button>` : ""}
             <div class="menu-sep" role="separator"></div>
             <button class="menu-item danger" type="button" data-del role="menuitem">${icon("trash")}Delete</button>
           </div>
@@ -3963,6 +3964,14 @@ function renderRecordings() {
         try {
           await api("/api/recordings/reveal", { method: "POST", body: JSON.stringify({ path: rec.path }) });
         } catch (e) { toast(e.message, "error"); }
+      });
+      row.querySelector("[data-export-chat]")?.addEventListener("click", () => {
+        closeRowMenus();
+        // A download link, so a failed export cannot navigate the app away.
+        const link = document.createElement("a");
+        link.href = `/api/recordings/chat?format=csv&path=${encodeURIComponent(rec.path)}`;
+        link.download = "";
+        link.click();
       });
       row.querySelector("[data-del]").addEventListener("click", () => {
         closeRowMenus();

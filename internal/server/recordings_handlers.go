@@ -1,12 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/csv"
 	"fmt"
 	"mime"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/fervids/Live-Recorder-Studio/internal/eulerchat"
@@ -100,13 +103,57 @@ func (s *Server) recordingChatHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	messages := []eulerchat.Message{}
+	found := false
 	chat := recordings.CompanionPath(rec, recordings.ChatSuffix)
 	if !isSymlink(chat) {
 		if saved, err := eulerchat.Read(chat); err == nil {
-			messages = saved
+			messages, found = saved, true
 		}
 	}
-	s.writeJSON(w, r, 200, map[string]any{"messages": messages})
+	if r.URL.Query().Get("format") != "csv" {
+		s.writeJSON(w, r, 200, map[string]any{"messages": messages})
+		return
+	}
+	if !found {
+		s.writeError(w, r, "No saved chat for this recording", 404)
+		return
+	}
+	name := strings.TrimSuffix(filepath.Base(rec), filepath.Ext(rec)) + ".chat.csv"
+	s.writeBytes(w, r, 200, chatCSV(messages), "text/csv; charset=utf-8", map[string]string{
+		"Content-Disposition": mime.FormatMediaType("attachment", map[string]string{"filename": name}),
+	})
+}
+
+// chatCSV is the saved chat and gifts as a spreadsheet. Viewer counts are left out.
+func chatCSV(messages []eulerchat.Message) []byte {
+	buf := bytes.NewBufferString("\ufeff") // so Excel reads it as UTF-8
+	cw := csv.NewWriter(buf)
+	_ = cw.Write([]string{"time", "type", "user", "message", "gift", "count", "coins"})
+	number := func(n int64) string {
+		if n == 0 {
+			return ""
+		}
+		return strconv.FormatInt(n, 10)
+	}
+	for _, m := range messages {
+		if m.Type != "chat" && m.Type != "gift" {
+			continue
+		}
+		t := int(m.T)
+		_ = cw.Write([]string{fmt.Sprintf("%d:%02d:%02d", t/3600, t/60%60, t%60), m.Type,
+			plainCell(m.User), plainCell(m.Text), plainCell(m.Gift), number(m.Count), number(m.Diamonds)})
+	}
+	cw.Flush()
+	return buf.Bytes()
+}
+
+// plainCell stops a spreadsheet from running a stranger's text as a formula.
+// shortcut: assumes comma-separated import; quote every cell if semicolon locales matter.
+func plainCell(s string) string {
+	if t := strings.TrimLeft(s, " \t\r\n"); t != "" && strings.ContainsRune("=+-@", rune(t[0])) {
+		return "'" + s
+	}
+	return s
 }
 
 func isMP4Path(p string) bool {
