@@ -1,9 +1,10 @@
 # Changelog
 
-## 9.7.2
+## 9.7.3
 
-- **Keep live chat when switching creators.** The chat buffer of a live creator who is not being recorded was dropped as soon as another creator was selected.
-- **Show the live's like count from chat.** Read Euler Stream like events and show the running total beside the viewer count. Likes are not saved with recordings.
+- **Live likes.** With chat connected, the Studio preview shows the live's like count beside the watching count.
+- **Chat stays when you switch.** Looking at another creator no longer clears the chat of a live one you aren't recording.
+- **Clearer conversion status.** A recording that saved an MP4 no longer says "Conversion failed" when the video only looks damaged. The raw capture is still kept.
 
 ## 9.7.1
 
