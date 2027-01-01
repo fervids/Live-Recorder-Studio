@@ -67,6 +67,9 @@ type Server struct {
 	originMu       sync.Mutex
 	previewOrigins *previewOriginPool
 
+	phoneMu sync.Mutex
+	phone   *phoneAccess // nil while phone access is off
+
 	qaMu      sync.Mutex
 	qaCancels map[string]chan struct{}
 
@@ -586,6 +589,8 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, r, 200, map[string]any{"accounts": s.State.AccountsPublic(true)})
 	case p == "/api/settings":
 		s.writeJSON(w, r, 200, map[string]any{"settings": s.State.SettingsSnapshot()})
+	case p == "/api/phone":
+		s.writeJSON(w, r, 200, s.phoneStatus())
 	case p == "/api/update/status":
 		s.writeJSON(w, r, 200, map[string]any{"update": s.updateStatus()})
 	case p == "/api/update/notes":
@@ -1078,6 +1083,8 @@ func (s *Server) doPost(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 		s.writeJSON(w, r, 200, map[string]any{"ok": true, "updated": updated})
 	case p == "/api/euler-key":
 		s.eulerKeyHandler(w, r, ctx)
+	case p == "/api/phone":
+		s.phoneSetHandler(w, r, ctx)
 	case p == "/api/check-all":
 		if s.State.Scheduler() == nil || !s.State.Scheduler().CheckAll() {
 			s.writeError(w, r, "Check all is cooling down. Please wait 65 seconds.", 429)

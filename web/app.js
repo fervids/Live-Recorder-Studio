@@ -6418,6 +6418,7 @@ function fillSettings() {
   $("#setGridMax").value = s.grid_max_tiles ?? 16;
   $("#setRateSaver").checked = s.rate_saver !== false;
   $("#setOfflineBackoff").value = s.offline_backoff_max ?? 900;
+  loadPhoneAccess();
   $("#setUseTikrec").checked = s.use_tikrec !== false;
   $("#setProxy").value = s.proxy || "";
   $("#setWebhook").value = s.webhook_url || "";
@@ -6496,7 +6497,7 @@ let settingsBaselineSnapshot = null;
 function settingsFormSnapshot() {
   const out = {};
   $$("#page-settings input, #page-settings select, #page-settings textarea").forEach((el) => {
-    if (!el.id || el.id === "settingsFilter") return;
+    if (!el.id || el.id === "settingsFilter" || el.id === "setPhoneAccess") return; // applies at once
     if (el.closest(".settings-savebar")) return;
     out[el.id] = el.type === "checkbox" ? (el.checked ? 1 : 0) : el.value;
   });
@@ -8002,6 +8003,34 @@ $("#setFilename").addEventListener("input", renderFilenamePreview);
 $("#eulerKeyCreators").addEventListener("click", () => go("accounts"));
 $("#setEulerKey").addEventListener("keydown", (e) => { if (e.key === "Enter") submitEulerKey(); });
 $("#eulerKeyBtn").addEventListener("click", submitEulerKey);
+function renderPhoneAccess(p) {
+  $("#setPhoneAccess").checked = !!p.enabled;
+  $("#phonePair").hidden = !p.enabled;
+  $("#phoneQr").hidden = !p.qr;
+  $("#phoneHow").hidden = !p.url;
+  if (p.qr) $("#phoneQr").src = p.qr;
+  $("#phoneUrl").textContent = (p.url || "").split("#")[0];
+  $("#phoneCode").textContent = p.code || "";
+  $("#phoneStatus").textContent = p.error
+    || (p.locked ? "Pairing is locked after 5 wrong codes. Turn Phone access off and on."
+    : p.other_urls?.length ? "If that address does not open, try " + p.other_urls.join(" or ")
+    : "Windows may ask to let the app through the firewall. Allow it on private networks.");
+}
+async function loadPhoneAccess() {
+  try { renderPhoneAccess(await api("/api/phone")); } catch (_) {}
+}
+$("#setPhoneAccess").addEventListener("change", async (e) => {
+  const box = e.target, enabled = box.checked;
+  box.disabled = true;
+  try {
+    renderPhoneAccess(await api("/api/phone", { method: "POST", body: JSON.stringify({ enabled }) }));
+  } catch (err) {
+    box.checked = !enabled;
+    toast(err.message || "Could not change Phone access.", "error");
+  } finally {
+    box.disabled = false;
+  }
+});
 const markSettingsDirty = (e) => {
   if (e.target.matches("input, select, textarea") && e.target.id !== "settingsFilter") updateSettingsDirty();
 };
@@ -8047,6 +8076,7 @@ function showSettingsSection(name) {
   });
   $$(".settings-panel").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === name));
   loadEulerUsage();
+  if (name === "integrations") loadPhoneAccess();
 }
 function applySettingsFilter() {
   const input = $("#settingsFilter");

@@ -2544,6 +2544,10 @@ body[data-page="settings"] .content > .update-banner { flex-shrink: 0; }
 .settings-panel-head h2 { margin: 0 0 4px; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
 .settings-panel-head p { margin: 0; font-size: 13px; color: var(--muted); line-height: 1.5; }
 .settings-group { border-top: 1px solid var(--border-soft); }
+.phone-pair { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
+.phone-pair[hidden], .phone-pair img[hidden] { display: none; }
+.phone-pair img { border-radius: var(--radius-sm); image-rendering: pixelated; }
+.phone-pair .setting-copy { flex: 1; min-width: 200px; user-select: text; }
 .setting-row {
   display: grid; grid-template-columns: minmax(180px, 1fr) minmax(200px, 330px);
   gap: 18px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-soft);
