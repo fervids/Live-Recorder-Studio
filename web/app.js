@@ -5374,8 +5374,10 @@ function renderLiveChat() {
   syncChatWatch();
   const active = chatReady() ? state.accounts.filter((a) => a.save_chat
     && (isRecording(a) || (a.live && a.username === state.hero?.username))) : [];
+  // Lines last as long as the live, so switching creators does not lose them.
   for (const key of liveChats.keys()) {
-    if (!active.some((a) => userKey(a.username) === key)) liveChats.delete(key);
+    if (!state.accounts.some((a) => userKey(a.username) === key && a.save_chat
+      && (a.live || isRecording(a)))) liveChats.delete(key);
   }
   const acc = active.find((a) => a.username === state.hero?.username) || active[0];
   const key = acc ? userKey(acc.username) : "";
