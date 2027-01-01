@@ -2,11 +2,14 @@
 
 ## 9.8.0
 
-- **Add opt-in phone access on the local network.** A second listener on port 47800 serves a small page where a paired phone can see which creators are live and start or stop recording. Pairing is a QR code or a 6-digit code. The desktop API stays on loopback.
-- **Export saved chat as CSV.** Adds Export chat to a finished recording's menu when it has saved chat. Viewer names and messages that a spreadsheet would run as formulas are prefixed with an apostrophe.
-- **Give paired phones the full desktop app.** Replaces the one-list phone page. A paired phone now gets the desktop interface laid out for small screens, with a bottom bar and drawer.
-- **Refresh settings changed on another device.**
-- **Showcase phone access after the update.** The What's New window opens on a new stage: a code is scanned, a phone wakes up with the app, and a recording starts.
+- **Use the app from your phone.** Turn on **Settings → Integrations → Phone access**, scan the QR code, and the whole app opens on your phone, laid out for a small screen. It is off until you turn it on.
+- **Everything comes along.** Watch and record lives, manage creators, play and trim recordings, edit cookie profiles, read stats and change settings.
+- **Download recordings to your phone** from a recording's menu.
+- **Your secrets stay on the PC.** A phone can replace saved cookies, keys, proxy and webhook addresses, but never read them back.
+- **Export saved chat as CSV.** A recording with saved chat now has **Export chat** in its menu.
+- **PC and phone stay in step.** A setting saved on one shows up on the other.
+
+Phone access is not encrypted, so turn it on only on a network you trust. Windows may ask you to let the app through the firewall: allow it on private networks.
 
 ## 9.7.3
 
