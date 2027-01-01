@@ -23,6 +23,8 @@ These stay on the PC:
 - Logging in for the cookie helper: its window opens on the PC.
 - Browser pop-up notifications. PC and webhook notifications still work.
 
+While you watch a live, its chat runs over the video; the speech-bubble button hides it. **+** at the top adds a creator.
+
 Multiview on a phone plays up to four feeds at once. Live preview on an iPhone needs iOS 17.1 or newer.
 
 The PC has to be on and awake, with the app running (the tray is enough).

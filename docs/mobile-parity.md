@@ -11,10 +11,11 @@ The first version was a separate page with one list. It had creator status and R
 | Area | Desktop features | On a phone |
 |---|---|---|
 | Navigation | Sidebar with 8 pages, Alt+1 to 8 | Bottom bar (Studio, Accounts, Recordings, Activity) and a **More** drawer holding the whole sidebar |
-| Top bar | Quick add by @username or URL, connection state, test and update banners | Quick add on its own row, banners stacked |
+| Top bar | Quick add by @username or URL, connection state, test and update banners | One row; **+** opens quick add; banners stacked |
 | Studio | Live preview, quality, sound, fullscreen, record, check, open on TikTok | One column, full-width player and buttons |
 | Studio | Live now strip, Multiview grid, add to Multiview, check all | Wrapped toolbar; Multiview in 2 columns (3 or 4 sideways); at most 4 autoplaying tiles |
-| Studio | Sessions, tracked list, live chat and coins | Stacked cards under the player |
+| Studio | Live chat and coins | Laid over the video (beside it sideways), with a button to hide it |
+| Studio | Sessions, tracked list | Stacked cards under the player |
 | Accounts | Table, select and bulk actions, auto-record, chat, check, record, details, cookies check, remove, drag to reorder | One card per creator; row menu is a bottom sheet; **Move up / Move down** replaces dragging |
 | Cookies | Helper, paste, list, edit, delete | Stacked forms. Saved values stay on the PC: editing replaces them |
 | Recordings | Search, sort, select, bulk delete, optimize, repair, player, editor, export, reveal | One card per file, plus **Download** to the phone |
