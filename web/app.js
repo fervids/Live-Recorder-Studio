@@ -222,6 +222,7 @@ async function api(path, opts = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch (_) {}
+  if (res.status === 401) location.reload(); // only a phone whose pairing ended
   if (!res.ok) {
     const err = new Error(data.error || `HTTP ${res.status}`);
     err.status = res.status;
@@ -728,13 +729,14 @@ async function openReleaseNotes(opts = {}) {
   state.modalReturnFocus = document.activeElement;
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
-  $("#notesCloseBtn")?.focus();
+  $("#notesCloseBtn")?.focus({ preventScroll: true });
+  modal.querySelector(".notes-dialog").scrollTop = 0; // phones scroll the dialog as one page
 }
 
 // Presents what a big release brings, once after the update and again whenever
 // the notes are opened from Settings. For the next one, change content and key.
 const SHOWCASE_KEY = "tk.showcase_seen";
-const SHOWCASE_ID = "9.7";
+const SHOWCASE_ID = "9.8";
 
 function renderShowcase(mode) {
   const show = mode === "current" || (mode === "post" && lsGet(SHOWCASE_KEY) !== SHOWCASE_ID);
@@ -744,7 +746,9 @@ function renderShowcase(mode) {
 
 function openShowcaseSetup() {
   closeReleaseNotes();
-  go("accounts");
+  go("settings");
+  showSettingsSection("integrations");
+  $("#setPhoneAccess").closest(".setting-row").scrollIntoView({ block: "center" });
 }
 
 function openChatSettings() {
@@ -1846,7 +1850,7 @@ function destroyGridPlayers() {
 // per-host connection ceiling that used to stall everything past ~5 tiles.
 function gridPlayerLimit() {
   const raw = Number(state.settings && state.settings.grid_max_tiles) || 16;
-  return Math.max(1, Math.min(36, raw));
+  return Math.max(1, Math.min(state.remote ? 4 : 36, raw));
 }
 
 function isGridPlaying(name) {
@@ -2974,6 +2978,8 @@ function buildAccountRow(acc, idx) {
           <button class="icon-btn menu-trigger" type="button" data-menu="account" aria-haspopup="menu" aria-expanded="false" title="More actions for @${esc(acc.username)}" aria-label="More actions for @${esc(acc.username)}">${icon("more")}</button>
           <div class="menu" role="menu" hidden>
             <button class="menu-item" type="button" data-act="open-tiktok" role="menuitem">${icon("external")}Open on TikTok</button>
+            <button class="menu-item phone-only" type="button" data-move="-1" role="menuitem">${icon("step-back")}Move up</button>
+            <button class="menu-item phone-only" type="button" data-move="1" role="menuitem">${icon("step-forward")}Move down</button>
             <div class="menu-sep" role="separator"></div>
             <button class="menu-item danger" type="button" data-act="remove" role="menuitem">${icon("trash")}Remove account</button>
           </div>
@@ -3114,23 +3120,14 @@ function buildAccountRow(acc, idx) {
       e.preventDefault();
       row.classList.remove("drop-target");
       if (state.accountBulkBusy || !dragName || dragName === row.dataset.username) return;
-      const order = state.accounts.map((a) => a.username);
-      const snapshot = state.accounts.slice();
-      const from = order.indexOf(dragName);
-      const to = order.indexOf(row.dataset.username);
-      order.splice(to, 0, order.splice(from, 1)[0]);
-      state.accounts = order.map((n) => state.accounts.find((a) => a.username === n)).filter(Boolean);
-      renderAccounts();
-      renderStrip();
-      renderWatchlist();
-      try {
-        await api("/api/accounts/reorder", { method: "POST", body: JSON.stringify({ order }) });
-      } catch (e) {
-        state.accounts = snapshot;
-        renderAccounts(); renderStrip(); renderWatchlist();
-        toast(e.message, "error");
-      }
+      await moveAccount(dragName, row.dataset.username);
     });
+    row.querySelectorAll("[data-move]").forEach((btn) => btn.addEventListener("click", async () => {
+      closeRowMenus();
+      const names = state.accounts.map((a) => a.username);
+      const other = names[names.indexOf(acc.username) + Number(btn.dataset.move)];
+      if (other && !state.accountBulkBusy) await moveAccount(acc.username, other);
+    }));
     return row;
 }
 
@@ -3140,6 +3137,26 @@ function closeRowMenus() {
     const menu = btn.closest(".menu-wrap")?.querySelector(".menu");
     if (menu) menu.hidden = true;
   });
+}
+
+/* Move one account to another's place, by drag or from the row menu. */
+async function moveAccount(fromName, toName) {
+  const order = state.accounts.map((a) => a.username);
+  const snapshot = state.accounts.slice();
+  const from = order.indexOf(fromName);
+  const to = order.indexOf(toName);
+  order.splice(to, 0, order.splice(from, 1)[0]);
+  state.accounts = order.map((n) => state.accounts.find((a) => a.username === n)).filter(Boolean);
+  renderAccounts();
+  renderStrip();
+  renderWatchlist();
+  try {
+    await api("/api/accounts/reorder", { method: "POST", body: JSON.stringify({ order }) });
+  } catch (e) {
+    state.accounts = snapshot;
+    renderAccounts(); renderStrip(); renderWatchlist();
+    toast(e.message, "error");
+  }
 }
 
 function openAccountDetailsEditor(acc, row) {
@@ -3493,6 +3510,16 @@ function renderCookieProfiles(profiles) {
       try {
         detail = await api(`/api/cookie-profiles/${p.index}/reveal`, { method: "POST" });
       } catch (e) {
+        if (state.remote) {
+          $("#cookieName").value = p.name || "";
+          $("#cookieFormTitle").textContent = `Edit profile: ${p.name} (leave cookies empty to keep them)`;
+          $("#cookieAdd").textContent = "Save profile";
+          $("#cookieAdd").disabled = false;
+          $("#cookieAdd").dataset.editIndex = String(p.index);
+          $("#cookieCancel").hidden = false;
+          $("#cookieName").scrollIntoView({ block: "center" });
+          return;
+        }
         $("#cookieFormTitle").textContent = `${p.name} (values hidden, read-only)`;
         $("#cookieCancel").hidden = false;
         $("#cookieAdd").disabled = true;
@@ -3887,6 +3914,7 @@ function renderRecordings() {
           <div class="menu" role="menu" hidden>
             <button class="menu-item" type="button" data-repair role="menuitem">${icon("wrench")}Repair<small>Re-encode frozen frames</small></button>
             ${rec.faststart === false ? `<button class="menu-item" type="button" data-optimize-menu role="menuitem">${icon("bolt")}Optimize for seeking</button>` : ""}
+            <a class="menu-item phone-only" role="menuitem" href="/api/recordings/file?path=${encodeURIComponent(rec.path)}" download="${esc(rec.name)}">${icon("download")}Download to phone</a>
             <button class="menu-item" type="button" data-reveal role="menuitem">${icon("folder")}Reveal in folder</button>
             ${rec.has_chat ? `<button class="menu-item" type="button" data-export-chat role="menuitem">${icon("chat")}Export chat<small>CSV spreadsheet</small></button>` : ""}
             <div class="menu-sep" role="separator"></div>
@@ -6417,6 +6445,7 @@ function fillSettings() {
   $("#setFilename").value = s.filename_template || DEFAULT_FILENAME_TEMPLATE;
   renderFilenamePreview();
   $("#setFfmpeg").value = s.ffmpeg_path || "ffmpeg";
+  $("#setFfmpeg").disabled = !!state.remote;
   $("#setBitrate").value = s.bitrate || "";
   $("#setEncoder").value = s.encoder || "auto";
   $("#setAutoRecord").checked = !!s.auto_record;
@@ -6962,6 +6991,9 @@ function handleEvent(msg) {
     case "chat":
       addLiveChat(msg);
       break;
+    case "settings": // saved here or on another device
+      resyncState();
+      break;
     case "euler_key_removed":
       state.settings.euler_api_key = "";
       $("#setEulerKey").value = "";
@@ -7325,6 +7357,9 @@ async function bootstrap() {
     applyUpdateStatus(data.update);
     applyTestBuild(data.test_build);
     state.nativeMica = !!data.native_mica;
+    state.remote = !!data.remote; // a paired phone
+    document.body.classList.toggle("remote", state.remote);
+    if (state.remote) $(".side-foot").firstChild.textContent = "Phone · v";
     state.discord = data.discord || {};
     if (data.telemetry) {
       const el = $("#telemetryStatus");
@@ -7685,9 +7720,11 @@ $("#cookieCancel").addEventListener("click", resetCookieForm);
 $("#cookieAdd").addEventListener("click", async () => {
   const name = ($("#cookieName").value || "").trim();
   const raw = ($("#cookieJson").value || "").trim();
-  if (!name || !raw) { toast("Enter a name and cookies JSON", "warn"); return; }
+  const idx = $("#cookieAdd").dataset.editIndex;
+  const renameOnly = state.remote && idx && !raw;
+  if (!name || (!raw && !renameOnly)) { toast("Enter a name and cookies JSON", "warn"); return; }
   let cookies;
-  try { cookies = JSON.parse(raw); }
+  try { if (!renameOnly) cookies = JSON.parse(raw); }
   catch (e) { toast("Cookies must be valid JSON", "error"); return; }
   // Cookie-Editor's JSON export is an array of {name, value, ...}; Studio's
   // API accepts a simple name→value object. Convert both exports faithfully.
@@ -7700,11 +7737,10 @@ $("#cookieAdd").addEventListener("click", async () => {
         .filter(([, value]) => value !== ""),
     );
   }
-  if (!cookies || typeof cookies !== "object" || !Object.keys(cookies).length) {
+  if (!renameOnly && (!cookies || typeof cookies !== "object" || !Object.keys(cookies).length)) {
     toast("Cookies must be a non-empty JSON object or Cookie-Editor export", "error");
     return;
   }
-  const idx = $("#cookieAdd").dataset.editIndex;
   try {
     const res = await api(idx ? `/api/cookie-profiles/${idx}` : "/api/cookie-profiles", {
       method: idx ? "PATCH" : "POST",
@@ -7780,7 +7816,8 @@ $("#fullscreenBtn").addEventListener("click", () => {
   // Fullscreen the whole card so the quality/audio/record controls stay usable.
   const hero = $(".hero");
   if (document.fullscreenElement) document.exitFullscreen();
-  else hero.requestFullscreen?.().catch?.(() => {});
+  else if (hero.requestFullscreen) hero.requestFullscreen().catch(() => {});
+  else $("#hero").webkitEnterFullscreen?.();
 });
 // Fullscreen state settles asynchronously; drive aria-pressed from the event
 // rather than from a snapshot taken before the request resolves.
@@ -8026,6 +8063,7 @@ function renderPhoneAccess(p) {
     : "Windows may ask to let the app through the firewall. Allow it on private networks.");
 }
 async function loadPhoneAccess() {
+  if (state.remote) return; // pairing is managed on the PC
   try { renderPhoneAccess(await api("/api/phone")); } catch (_) {}
 }
 $("#setPhoneAccess").addEventListener("change", async (e) => {

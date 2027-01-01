@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -17,6 +19,7 @@ import (
 	"github.com/fervids/Live-Recorder-Studio/internal/liveinfo"
 	"github.com/fervids/Live-Recorder-Studio/internal/state"
 	"github.com/fervids/Live-Recorder-Studio/internal/store"
+	"github.com/fervids/Live-Recorder-Studio/internal/tiktok"
 )
 
 // phoneFixture is a desktop server plus the state it shares with the phone
@@ -32,7 +35,10 @@ func phoneFixture(t *testing.T) (*Server, *httptest.Server) {
 	dir := t.TempDir()
 	appState := state.New(st, dir, filepath.Join(dir, "cookies.json"))
 	appState.SetFetchOverrideForTest(func(string, string, string) liveinfo.Info { return liveinfo.Info{} })
-	srv := New(appState, fstest.MapFS{"phone.html": {Data: []byte("<html>phone</html>")}}, false, t.TempDir())
+	srv := New(appState, fstest.MapFS{
+		"phone.html": {Data: []byte("pairing page")}, "index.html": {Data: []byte("studio")},
+		"app.js": {Data: []byte("app")}, "mobile.css": {Data: []byte("css")},
+	}, false, t.TempDir())
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)
 	t.Cleanup(srv.ClosePhone)
@@ -102,69 +108,203 @@ func wrongCode(pin string) string {
 	return "000000"
 }
 
+// pairedPhone turns access on and returns a client that has paired.
+func pairedPhone(t *testing.T, ts *httptest.Server) phoneClient {
+	t.Helper()
+	base, pin := enablePhone(t, ts)
+	phone := newPhoneClient(t, base)
+	if code, out := phone.do("POST", "/pair", `{"code":"`+pin+`"}`); code != 200 {
+		t.Fatalf("pair: %d %v", code, out)
+	}
+	return phone
+}
+
+func (c phoneClient) page(path string) (int, string) {
+	c.t.Helper()
+	resp, err := c.http.Get(c.base + path)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
 func TestPhoneAccessOffByDefaultAndPairs(t *testing.T) {
-	srv, ts := phoneFixture(t)
+	_, ts := phoneFixture(t)
 	if code, out, _ := call(t, ts, "GET", "/api/phone", ""); code != 200 || out["enabled"] != false || out["code"] != nil {
 		t.Fatalf("default: %d %v", code, out)
 	}
 	base, pin := enablePhone(t, ts)
 	phone := newPhoneClient(t, base)
-	if code, _ := phone.do("GET", "/api/creators", ""); code != 401 {
-		t.Fatalf("unpaired creators: %d", code)
+	if code, body := phone.page("/"); code != 200 || body != "pairing page" {
+		t.Fatalf("unpaired home: %d %q", code, body)
 	}
-	if code, _ := phone.do("POST", "/api/record", `{"username":"alice"}`); code != 401 {
-		t.Fatalf("unpaired record: %d", code)
+	for _, path := range []string{"/app.js", "/api/bootstrap", "/api/accounts", "/api/events"} {
+		if code, _ := phone.do("GET", path, ""); code != 401 {
+			t.Errorf("unpaired GET %s = %d, want 401", path, code)
+		}
+	}
+	if code, _ := phone.do("POST", "/api/stop-all", ""); code != 401 {
+		t.Fatalf("unpaired stop-all: %d", code)
 	}
 	if code, out := phone.do("POST", "/pair", `{"code":"`+pin+`"}`); code != 200 {
 		t.Fatalf("pair: %d %v", code, out)
 	}
-
-	srv.State.AddAccount("alice")
-	code, out := phone.do("GET", "/api/creators", "")
-	list, _ := out["creators"].([]any)
-	if code != 200 || len(list) != 1 {
-		t.Fatalf("creators: %d %v", code, out)
+	if code, body := phone.page("/"); code != 200 || body != "studio" {
+		t.Fatalf("paired home should be the desktop interface: %d %q", code, body)
 	}
-	for key := range list[0].(map[string]any) {
-		switch key {
-		case "username", "nickname", "live", "recording", "job_status", "elapsed":
-		default:
-			t.Errorf("phone must not receive %q", key)
+}
+
+func TestPhoneUsesTheDesktopAPI(t *testing.T) {
+	srv, ts := phoneFixture(t)
+	srv.SetWhatsNew(map[string]any{"version": "x"})
+	phone := pairedPhone(t, ts)
+
+	code, boot := phone.do("GET", "/api/bootstrap", "")
+	if code != 200 || boot["remote"] != true || boot["whats_new"] != nil {
+		t.Fatalf("bootstrap: %d remote=%v whats_new=%v", code, boot["remote"], boot["whats_new"])
+	}
+	if _, desk, _ := call(t, ts, "GET", "/api/bootstrap", ""); desk["remote"] != false || desk["whats_new"] == nil {
+		t.Fatalf("the phone must not use up the PC's what's-new: %v", desk["whats_new"])
+	}
+	// Account management runs through the same handlers as the desktop.
+	if code, out := phone.do("POST", "/api/accounts", `{"username":"alice"}`); code >= 300 {
+		t.Fatalf("add: %d %v", code, out)
+	}
+	if code, out := phone.do("PATCH", "/api/accounts/alice", `{"auto_record":true,"notes":"n"}`); code != 200 {
+		t.Fatalf("patch: %d %v", code, out)
+	}
+	if acc := srv.State.PublicAccount("alice"); acc["auto_record"] != true || acc["notes"] != "n" {
+		t.Fatalf("patch not applied: %v", acc)
+	}
+	// A disk reserve nothing can satisfy refuses the recording before any network work.
+	srv.State.ApplySettings(map[string]any{"min_free_gb": 1e12})
+	for _, path := range []string{"/api/accounts/alice/record", "/api/accounts/alice/stop", "/api/stop-all"} {
+		if code, out := phone.do("POST", path, ""); code != 200 {
+			t.Errorf("POST %s = %d %v", path, code, out)
 		}
 	}
-
-	// A disk reserve nothing can satisfy refuses the recording before any
-	// network work, which is also the "could not start" path.
-	srv.State.ApplySettings(map[string]any{"min_free_gb": 1e12})
-	code, out = phone.do("POST", "/api/record", `{"username":"@Alice"}`)
-	if code != 200 || out["started"] != false {
-		t.Fatalf("record: %d %v", code, out)
+	if code, out := phone.do("DELETE", "/api/accounts/alice", ""); code != 200 || srv.State.PublicAccount("alice") != nil {
+		t.Fatalf("delete: %d %v", code, out)
 	}
-	if code, out := phone.do("POST", "/api/stop", `{"username":"alice"}`); code != 200 {
-		t.Fatalf("stop: %d %v", code, out)
-	}
-	for _, path := range []string{"/api/record", "/api/stop"} {
-		if code, _ := phone.do("POST", path, `{"username":"nobody"}`); code != 404 {
-			t.Errorf("%s unknown creator: %d", path, code)
+	for _, path := range []string{"/api/recordings", "/api/stats", "/api/logs", "/api/cookie-profiles", "/mobile.css"} {
+		if code, _ := phone.page(path); code != 200 {
+			t.Errorf("GET %s = %d", path, code)
 		}
 	}
 }
 
-func TestPhoneListenerServesOnlyItsOwnRoutes(t *testing.T) {
+func TestPhoneRouteAllowlist(t *testing.T) {
 	_, ts := phoneFixture(t)
-	base, pin := enablePhone(t, ts)
-	phone := newPhoneClient(t, base)
-	phone.do("POST", "/pair", `{"code":"`+pin+`"}`)
-	if code, _ := phone.do("GET", "/", ""); code != 200 {
-		t.Fatalf("page: %d", code)
-	}
-	for _, path := range []string{"/api/settings", "/api/bootstrap", "/api/accounts", "/api/phone", "/api/cookie-profiles", "/index.html", "/app.js"} {
-		if code, _ := phone.do("GET", path, ""); code != 404 {
-			t.Errorf("GET %s on the phone listener = %d, want 404", path, code)
+	phone := pairedPhone(t, ts)
+	for _, route := range []string{
+		"GET /api/phone", "POST /api/phone", "POST /api/pick-folder", "POST /api/ui/show",
+		"POST /api/cookie-profiles/0/reveal", "GET /api/cookie-profiles/0", "GET /phone.html",
+		"POST /api/accounts/a/other", "DELETE /api/settings", "GET /api/anything-new",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		if code, out := phone.do(method, path, ""); code != 404 || out["error"] != "Do this on your PC." {
+			t.Errorf("%s = %d %v, want refused", route, code, out)
 		}
 	}
-	if code, _ := phone.do("POST", "/api/stop-all", `{}`); code != 404 {
-		t.Errorf("stop-all = %d, want 404", code)
+	for _, route := range []string{
+		"GET /vendor/hls.js", "HEAD /api/recordings/file", "GET /api/preview/a", "GET /stream/a",
+		"GET /hls/a/playlist.m3u8", "POST /api/accounts/a/check-cookies", "DELETE /api/cookie-profiles/2",
+		"PATCH /api/cookie-profiles/2", "POST /api/video/trim", "POST /api/recordings/delete",
+		"POST /api/update/install", "GET /api/recordings/chat",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		if !phoneRouteAllowed(method, path) {
+			t.Errorf("%s should be open to a paired phone", route)
+		}
+	}
+}
+
+// Every route the interface calls is either open to phones or deliberately not.
+func TestPhoneAllowlistCoversTheInterface(t *testing.T) {
+	app, err := os.ReadFile(filepath.Join("..", "..", "web", "app.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pcOnly := map[string]bool{"/api/phone": true, "/api/pick-folder": true}
+	seen := 0
+	for _, m := range regexp.MustCompile("api\\(\\s*[\"`](/api/[a-z0-9/-]+)[\"`?]").FindAllStringSubmatch(string(app), -1) {
+		path, ok := m[1], false
+		for _, method := range []string{"GET", "POST", "PUT"} {
+			ok = ok || phoneRouteAllowed(method, path)
+		}
+		seen++
+		if !ok && !pcOnly[path] {
+			t.Errorf("app.js calls %s, which phones cannot reach: list it in phoneRoutes or pcOnly", path)
+		}
+	}
+	if seen < 40 {
+		t.Fatalf("only found %d calls; the pattern needs updating", seen)
+	}
+}
+
+func TestPhoneNeverSeesSavedSecrets(t *testing.T) {
+	srv, ts := phoneFixture(t)
+	const proxy, hook = "http://user:pw@10.0.0.1:8", "https://discord.com/api/webhooks/1/secret"
+	srv.State.ApplySettings(map[string]any{"proxy": proxy, "webhook_url": hook, "euler_api_key": "k-secret"})
+	phone := pairedPhone(t, ts)
+	for _, path := range []string{"/api/bootstrap", "/api/settings"} {
+		_, body := phone.page(path)
+		for _, secret := range []string{"user:pw", "webhooks/1/secret", "k-secret"} {
+			if strings.Contains(body, secret) {
+				t.Errorf("%s leaks %q", path, secret)
+			}
+		}
+	}
+	// A save from the phone echoes the hidden values and must not overwrite them.
+	ffmpeg := srv.State.SettingString("ffmpeg_path")
+	code, out := phone.do("PUT", "/api/settings", `{"proxy":"`+hiddenValue+`","webhook_url":"`+hiddenValue+
+		`","ffmpeg_path":"powershell","telemetry_endpoint":"http://evil.example","poll_interval":120}`)
+	if code != 200 {
+		t.Fatalf("save: %d %v", code, out)
+	}
+	if out["settings"].(map[string]any)["proxy"] != hiddenValue {
+		t.Errorf("the save's reply leaks the proxy: %v", out["settings"])
+	}
+	if srv.State.SettingString("proxy") != proxy || srv.State.SettingString("webhook_url") != hook {
+		t.Errorf("hidden values overwrote the saved ones: %q", srv.State.SettingString("proxy"))
+	}
+	if srv.State.SettingString("ffmpeg_path") != ffmpeg || srv.State.SettingString("telemetry_endpoint") == "http://evil.example" {
+		t.Error("a phone changed a PC-only setting")
+	}
+	if fmt.Sprint(srv.State.Setting("poll_interval")) != "120" {
+		t.Errorf("ordinary setting not saved: %v", srv.State.Setting("poll_interval"))
+	}
+	// New values and clearing still work from the phone.
+	if code, out := phone.do("PUT", "/api/settings", `{"proxy":""}`); code != 200 || srv.State.SettingString("proxy") != "" {
+		t.Errorf("clear: %d %v", code, out)
+	}
+	for _, dir := range []string{`\\evil\share\x`, `//evil/share/x`} {
+		if code, out := phone.do("PUT", "/api/settings", `{"output_dir":"`+dir+`"}`); code != 400 {
+			t.Errorf("network folder %s = %d %v", dir, code, out)
+		}
+	}
+	// The PC still sees the real values.
+	if _, desk, _ := call(t, ts, "GET", "/api/settings", ""); desk["settings"].(map[string]any)["euler_api_key"] != "k-secret" {
+		t.Error("desktop settings were masked")
+	}
+}
+
+func TestPhonePreviewStaysOnThePhoneOrigin(t *testing.T) {
+	srv, ts := phoneFixture(t)
+	srv.SetPreviewOrigins(ts.URL, []string{"http://127.0.0.1:1"})
+	srv.State.AddAccount("alice")
+	srv.State.SetStreamsForTest("alice", []tiktok.Stream{{Label: "HD", URL: "https://cdn.example/a.flv", Format: "flv"}})
+	phone := pairedPhone(t, ts)
+	if code, out := phone.do("GET", "/api/preview/alice", ""); code != 200 || out["url"] != "/stream/alice?q=0" {
+		t.Fatalf("phone preview: %d %v", code, out)
+	}
+	if _, out, _ := call(t, ts, "GET", "/api/preview/alice", ""); out["url"] != "http://127.0.0.1:1/stream/alice?q=0" {
+		t.Fatalf("desktop preview changed: %v", out)
+	}
+	if code, out := phone.do("GET", "/stream/nobody", ""); code != 404 || out["error"] != "Unknown account" {
+		t.Fatalf("phone stream route: %d %v", code, out)
 	}
 }
 
@@ -175,13 +315,13 @@ func TestPhoneRejectsForeignRequests(t *testing.T) {
 	phone.do("POST", "/pair", `{"code":"`+pin+`"}`)
 
 	// DNS rebinding: a hostname, even one resolving to this PC.
-	if code, _ := phone.do("GET", "/api/creators", "", func(r *http.Request) { r.Host = "evil.example:80" }); code != 403 {
+	if code, _ := phone.do("GET", "/api/accounts", "", func(r *http.Request) { r.Host = "evil.example:80" }); code != 403 {
 		t.Errorf("hostname Host = %d, want 403", code)
 	}
-	if code, _ := phone.do("POST", "/api/stop", `{"username":"a"}`, func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") }); code != 403 {
+	if code, _ := phone.do("POST", "/api/stop-all", `{}`, func(r *http.Request) { r.Header.Set("Origin", "http://evil.example") }); code != 403 {
 		t.Errorf("foreign origin = %d, want 403", code)
 	}
-	if code, _ := phone.do("POST", "/api/stop", `{"username":"a"}`, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }); code != 415 {
+	if code, _ := phone.do("POST", "/api/stop-all", `{}`, func(r *http.Request) { r.Header.Set("Content-Type", "text/plain") }); code != 415 {
 		t.Errorf("non-JSON post = %d, want 415", code)
 	}
 
@@ -235,7 +375,7 @@ func TestPhonePairingSurvivesRestartAndDisableRevokes(t *testing.T) {
 	}
 	newBase, _, _ := strings.Cut(out["url"].(string), "#")
 	phone.base = strings.TrimSuffix(newBase, "/") // cookies ignore the port
-	if code, _ := phone.do("GET", "/api/creators", ""); code != 200 {
+	if code, _ := phone.do("GET", "/api/accounts", ""); code != 200 {
 		t.Fatalf("paired phone after restart: %d", code)
 	}
 
@@ -250,33 +390,8 @@ func TestPhonePairingSurvivesRestartAndDisableRevokes(t *testing.T) {
 	}
 	newBase, _ = enablePhone(t, ts2)
 	phone.base = strings.TrimSuffix(newBase, "/")
-	if code, _ := phone.do("GET", "/api/creators", ""); code != 401 {
+	if code, _ := phone.do("GET", "/api/accounts", ""); code != 401 {
 		t.Errorf("old pairing accepted after disable: %d", code)
-	}
-}
-
-func TestPhoneRecordReportsAStartedJob(t *testing.T) {
-	srv, ts := phoneFixture(t)
-	// A proxy that never answers keeps the job running and sends nothing out.
-	proxy, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Cleanups run last-first: drop the connection, then wait for the job.
-	t.Cleanup(srv.State.Shutdown)
-	t.Cleanup(func() { proxy.Close() })
-	srv.State.ApplySettings(map[string]any{
-		"proxy": "http://" + proxy.Addr().String(), "use_tikrec": false, "min_free_gb": 0, "request_timeout_s": 1,
-	})
-	srv.State.AddAccount("alice")
-	base, pin := enablePhone(t, ts)
-	phone := newPhoneClient(t, base)
-	phone.do("POST", "/pair", `{"code":"`+pin+`"}`)
-	if code, out := phone.do("POST", "/api/record", `{"username":"alice"}`); code != 200 || out["started"] != true {
-		t.Fatalf("record: %d %v", code, out)
-	}
-	if code, _ := phone.do("POST", "/api/stop", `{"username":"alice"}`); code != 200 {
-		t.Fatalf("stop: %d", code)
 	}
 }
 

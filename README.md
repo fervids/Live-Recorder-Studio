@@ -57,7 +57,7 @@ I built it to save streams without a paid service or handing my recordings to so
 ## Features
 
 - **Records while you're away.** Pick the creators to auto-record. Studio checks them about every 60 seconds and starts when they go live.
-- **Works from your phone.** Scan a QR code to see who is live and start or stop recording over your home network. Off until you turn it on. [How it works](wiki/Phone-Access.md).
+- **Works from your phone.** Scan a QR code and use the whole app over your home network, laid out for a phone. Off until you turn it on. [How it works](wiki/Phone-Access.md).
 - **Replays the chat.** Save a live's chat and gifts, then watch them play back in time with the video. [Set it up](#save-the-chat-too).
 - **Shows the chat live.** Messages, gifts and a coin total show in Studio while you watch or record.
 - **Watches up to 36 lives at once.** Preview them in one grid and switch quality as you watch.
@@ -147,7 +147,7 @@ Recordings are saved on your PC and the app never uploads them. Cookie profiles 
 - **Telemetry**, on by default, described below.
 - **Room lookup.** When TikTok's own lookup doesn't return a room ID, the app sends that creator's handle to `tikrec.com`, then to `tiktok.eulerstream.com`. You can turn off tikrec in **Settings → Integrations**; the second fallback has no switch.
 - **Chat capture**, off until you verify an Euler Stream key and turn it on for a creator. The app sends the key to `api.eulerstream.com` to check it and show how much of your plan is left. While you watch or record that creator’s live, it sends the key and the creator's handle to `ws.eulerstream.com` and saves viewers' names, picture links, messages and viewer counts. They are saved only for recordings, beside the video. Showing that chat loads the pictures from TikTok, except while a proxy is set.
-- **Phone access**, off until you turn it on. Phones on your network can then list your creators and start or stop recording. The connection is not encrypted, so use it only on a network you trust.
+- **Phone access**, off until you turn it on. A paired phone on your network can then use the app, including deleting recordings. The connection is not encrypted, so use it only on a network you trust.
 - **Webhook and Discord Rich Presence**, both off until you set them up. Webhook messages can include the creator's handle, the live title, the recording's filename, a cookie profile's name and error text, never the recording itself.
 
 Telemetry is **on by default** and feeds a private monitoring dashboard, so breakage shows up from real installs instead of waiting for bug reports. While the app is running, including in the tray, it sends a report at launch, every 5 minutes, at exit, and when a recording starts, finishes or fails. Reports contain a random installation ID, app version, session times, recording durations and sizes, the handles of the creators you track (up to 200) and which one each recording belongs to, some settings and library totals, hardware info (CPU model, RAM, disk space, Windows version) and short error codes. The server uses your public IP to work out a country code and a temporary salted rate-limit hash; it stores the country code with the installation ID, never the IP itself. Telemetry never includes stream URLs, filenames, cookies or any recording content.

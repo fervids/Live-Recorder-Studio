@@ -11,7 +11,7 @@ TikTok Live Recorder Studio is a Go desktop app (MyGo/WebView2). A single Go bin
 - `internal/recorder/` — stream capture, reconnects, timestamp normalization, CDN rotation.
 - `internal/scheduler/` — recording orchestration, concurrency, auto-record monitoring.
 - `internal/liveinfo/` — live status helpers.
-- `internal/server/` — loopback API routes, plus `phone.go`: the opt-in LAN listener (port 47800, its own four routes, paired by code) and `web/phone.html`. It is on while `phone.token` exists in the app-data folder.
+- `internal/server/` — loopback API routes, plus `phone.go`: the opt-in LAN listener (port 47800). A paired phone gets the desktop interface through an allowlist of routes, with secrets hidden; `web/phone.html` only pairs, and `web/mobile.css`/`mobile.js` lay the app out for phones ([parity map](../docs/mobile-parity.md)). It is on while `phone.token` exists in the app-data folder. A new route the interface calls must be added to `phoneRoutes`.
 - `internal/state/` + `internal/store/` — state and SQLite persistence (WAL hardening, backup/restore).
 - `internal/paths/` — paths and data locations.
 - `internal/cookiehelper/` — guided cookie helper.
