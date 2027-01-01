@@ -310,6 +310,9 @@ func TestConvertPreservesRawOnDamageWarningAndShortDuration(t *testing.T) {
 			if ok {
 				t.Fatal("Convert reported success for damaged output")
 			}
+			if msg := KeptRawMessage(src, final); !strings.HasPrefix(msg, "Saved ") {
+				t.Errorf("status = %q, want the saved MP4 named", msg)
+			}
 			if !strings.HasSuffix(final, ".flv") {
 				t.Errorf("final = %q, want kept raw .flv", final)
 			}

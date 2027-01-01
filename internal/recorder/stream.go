@@ -633,7 +633,7 @@ func (j *Job) recordStream(api API, user, roomID string, liveURLs []string, outp
 		} else {
 			j.setStats(func(s *Stats) {
 				s.Status = "error"
-				s.Message = fmt.Sprintf("Conversion failed; raw capture kept: %s", filepath.Base(final))
+				s.Message = ffconv.KeptRawMessage(output, final)
 			})
 			j.pushStats()
 			j.emit("error", j.Stats().Message)
