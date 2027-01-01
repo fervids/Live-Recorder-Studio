@@ -1,6 +1,6 @@
 # Privacy and telemetry
 
-Your recordings are saved on your PC and the app never uploads them. The local server only binds to `127.0.0.1`. Closing the window hides the app in the tray, where it keeps running (and sending telemetry, if that is on) until you quit it from the tray icon. Some other data does leave the PC, and part of that is on by default.
+Your recordings are saved on your PC and the app never uploads them. The local server only binds to `127.0.0.1`. [Phone access](Phone-Access.md), off by default, adds a second listener for your local network that shows paired phones your creators and lets them start or stop recording. Closing the window hides the app in the tray, where it keeps running (and sending telemetry, if that is on) until you quit it from the tray icon. Some other data does leave the PC, and part of that is on by default.
 
 ## What leaves your PC
 

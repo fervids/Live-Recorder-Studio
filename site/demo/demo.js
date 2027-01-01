@@ -225,6 +225,7 @@
     "POST accounts/*/record": (q, b, name) => { const a = need(name); start(a); return { account: a }; },
     "POST accounts/*/stop": (q, b, name) => { const a = need(name); stop(a); return { ok: true, account: a }; },
     "POST chat/watch": () => ({ ok: true }),
+    "GET phone": () => ({ enabled: false }),
     "POST check-all": () => { accounts.forEach((a) => { a.last_checked = Math.floor(now()); }); emit({ type: "accounts", accounts }); return { ok: true }; },
     "GET preview/*": (q, b, name) => {
       if (!need(name).live) throw fail("Offline", 404);
@@ -259,7 +260,7 @@
     "GET update/notes": () => ({ notes: "", version: window.DEMO_VERSION }),
   };
   for (const route of ["POST feedback", "POST backup", "POST open-folder", "POST pick-folder", "POST update/stage",
-    "POST update/install", "POST recordings/reveal", "POST recordings/repair", "POST recordings/optimize",
+    "POST update/install", "POST phone", "POST recordings/reveal", "POST recordings/repair", "POST recordings/optimize",
     "POST recordings/optimize-all", "POST video/trim", "GET video/job", "GET heavy-job", "GET recordings/export",
     "GET stats/export", "POST euler-key", "POST cookie-import/start", "POST cookie-import/finish", "POST cookie-profiles",
     "PATCH cookie-profiles/*", "DELETE cookie-profiles/*", "POST cookie-profiles/*/reveal"]) routes[route] = appOnly;

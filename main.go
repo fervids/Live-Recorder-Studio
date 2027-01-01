@@ -362,6 +362,7 @@ func main() {
 	}
 	srv.SetPreviewOrigins("http://"+ln.Addr().String(), auxOrigins)
 	shutdownHTTP := func() {
+		srv.ClosePhone()
 		for _, ps := range auxServers {
 			_ = ps.Close()
 		}
@@ -373,6 +374,7 @@ func main() {
 	}
 	log.Printf("TikTok Live Recorder UI running at %s", url)
 	appState.Start()
+	srv.StartPhoneAccess()
 	// Show release notes once after a version change (an update was applied).
 	if silentRelaunch {
 		// The update applied itself in the background; don't ambush the user

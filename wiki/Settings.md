@@ -12,6 +12,7 @@
 | Min free disk | 5 GB | Stops recording before the disk fills |
 | Retention | Off | Delete recordings older than N days |
 | Notifications | go-live / finish / error | Desktop alerts, optional sound and a Discord-compatible webhook |
+| Phone access | Off | Start and stop recordings from a phone on your network — see [Phone access](Phone-Access.md) |
 | Discord Rich Presence | Off | Optional "now playing" Discord status — see [Discord Rich Presence](Discord-Rich-Presence.md) |
 | Theme | Dark | Dark, Blackout, Midnight, Tungsten, Phosphor, Light, Paper, Fog, Catppuccin Mocha, Catppuccin Latte, Nord, Dracula, Gruvbox, Tokyo Night or Rosé Pine |
 | Window material | Flat | Flat (default), Liquid Glass, or Mica |

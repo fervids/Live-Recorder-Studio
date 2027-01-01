@@ -6,6 +6,7 @@
 - [Quick start](Quick-Start.md)
 - [The pages](UI-Pages.md)
 - [Recording](Recording.md)
+- [Phone access](Phone-Access.md)
 - [Player and trimming](Player-and-Trimming.md)
 - [Chat replay](Chat-Replay.md)
 - [Cookies](Cookies.md)
