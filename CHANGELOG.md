@@ -1,5 +1,16 @@
 # Changelog
 
+## 9.8.0
+
+- **Use the app from your phone.** Turn on **Settings → Integrations → Phone access**, scan the QR code, and the whole app opens on your phone, laid out for a small screen. It is off until you turn it on.
+- **Everything comes along.** Watch and record lives, manage creators, play and trim recordings, edit cookie profiles, read stats and change settings.
+- **Download recordings to your phone** from a recording's menu.
+- **Your secrets stay on the PC.** A phone can replace saved cookies, keys, proxy and webhook addresses, but never read them back.
+- **Export saved chat as CSV.** A recording with saved chat now has **Export chat** in its menu.
+- **PC and phone stay in step.** A setting saved on one shows up on the other.
+
+Phone access is not encrypted, so turn it on only on a network you trust. Windows may ask you to let the app through the firewall: allow it on private networks.
+
 ## 9.7.3
 
 - **Live likes.** With chat connected, the Studio preview shows the live's like count beside the watching count.
