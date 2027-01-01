@@ -16,6 +16,7 @@ import (
 
 const bundle = `{"messages":[
  {"type":"workerInfo","data":{}},
+ {"type":"WebcastLikeMessage","data":{"count":3,"total":"120"}},
  {"type":"WebcastChatMessage","data":{"user":{"nickname":"Ann","avatarThumb":{"urlList":["http://no","https://pic/a"]}},"comment":"hi"}},
  {"type":"WebcastGiftMessage","data":{"user":{"uniqueId":"bo"},"repeatCount":2,"repeatEnd":0,"giftDetails":{"giftName":"Rose","giftType":1,"diamondCount":1}}},
  {"type":"WebcastGiftMessage","data":{"user":{"uniqueId":"bo"},"repeatCount":"5","repeatEnd":1,"giftDetails":{"giftName":"Rose","giftType":1,"diamondCount":1}}}
@@ -25,6 +26,13 @@ func TestParseViewers(t *testing.T) {
 	got := Parse([]byte(`{"messages":[{"type":"WebcastRoomUserSeqMessage","data":{"viewerCount":603,"totalUser":15867}},{"type":"WebcastRoomUserSeqMessage","data":{}}]}`))
 	if len(got) != 1 || got[0].Type != "viewers" || got[0].Count != 603 {
 		t.Errorf("viewers = %+v", got)
+	}
+}
+
+func TestParseLikes(t *testing.T) {
+	got := Parse([]byte(`{"messages":[{"type":"WebcastLikeMessage","data":{"count":15,"total":"48210"}},{"type":"WebcastLikeMessage","data":{"likeCount":2,"totalLikeCount":48212}},{"type":"WebcastLikeMessage","data":{"count":1}}]}`))
+	if len(got) != 2 || got[0].Type != "likes" || got[0].Count != 48210 || got[1].Count != 48212 {
+		t.Errorf("likes = %+v", got)
 	}
 }
 

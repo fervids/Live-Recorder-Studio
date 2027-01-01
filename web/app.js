@@ -1707,6 +1707,10 @@ function renderHero() {
     stage.classList.remove("has-ambient");
   }
   renderHeroEmpty();
+  // Likes come with chat, so there is no number for creators without it.
+  const likes = acc?.live && acc.save_chat ? chatLikes.get(coinKey(acc)) : 0;
+  $("#ovLikesStat").hidden = !likes;
+  $("#ovLikes").textContent = fmtNum(likes || 0);
   if (!acc) {
     $("#heroName").textContent = "No stream selected";
     const live = state.accounts.filter((a) => a.live).length;
@@ -5312,8 +5316,12 @@ function addLiveChat({ username, messages }) {
   const t = state.jobs[key]?.elapsed;
   const viewers = messages.findLast((m) => m.type === "viewers")?.count;
   const acc = state.accounts.find((a) => userKey(a.username) === key);
-  if (acc?.live && viewers) { acc.viewers = viewers; renderStudioLive(); }
-  const added = messages.filter((m) => m.type !== "viewers").map((m) => ({ ...m, t: isRecording(acc || {}) ? t : null }));
+  const likes = messages.findLast((m) => m.type === "likes")?.count;
+  if (acc?.live && viewers) acc.viewers = viewers;
+  // The total only grows, so a late event cannot lower it.
+  if (acc?.live && likes) chatLikes.set(coinKey(acc), Math.max(likes, chatLikes.get(coinKey(acc)) || 0));
+  if (acc?.live && (viewers || likes)) renderStudioLive();
+  const added = messages.filter((m) => m.type !== "viewers" && m.type !== "likes").map((m) => ({ ...m, t: isRecording(acc || {}) ? t : null }));
   if (!added.length) return;
   addChatCoins(acc, added);
   liveChats.set(key, [...(liveChats.get(key) || []), ...added].slice(-LIVE_CHAT_MAX));
@@ -5332,6 +5340,7 @@ function addLiveChat({ username, messages }) {
 // shortcut: counts only what arrived while this window was connected; keep the
 // total in the app if people need it to survive a reload.
 const chatCoins = new Map();
+const chatLikes = new Map(); // the live's like total, by the same key
 const coinKey = (acc) => `${userKey(acc.username)}|${acc.room_id || ""}`;
 
 function addChatCoins(acc, messages) {
