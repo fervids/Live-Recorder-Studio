@@ -2,12 +2,9 @@
 
 ## 9.7.3
 
-- **Say when a damaged conversion still saved an MP4.** Timestamp warnings keep both the MP4 and the raw FLV, but the status said the conversion failed.
-
-## 9.7.2
-
 - **Live likes.** With chat connected, the Studio preview shows the live's like count beside the watching count.
 - **Chat stays when you switch.** Looking at another creator no longer clears the chat of a live one you aren't recording.
+- **Clearer conversion status.** A recording that saved an MP4 no longer says "Conversion failed" when the video only looks damaged. The raw capture is still kept.
 
 ## 9.7.1
 
