@@ -1,5 +1,13 @@
 # Changelog
 
+## 9.8.1
+
+- **Chat on the preview, on your phone.** Comments now run over the video, so you can read them without scrolling. The speech-bubble button hides them.
+- **Everything on one screen.** The video, chat and record button fit together.
+- **Roomier screens.** Adding an account is a **+** button at the top, and account and recording cards have more space.
+- **Replay chat stays in view** under a recording on your phone.
+- **Fixed:** System health, Backup, Check for updates and What's new could not be reached on a phone.
+
 ## 9.8.0
 
 - **Use the app from your phone.** Turn on **Settings → Integrations → Phone access**, scan the QR code, and the whole app opens on your phone, laid out for a small screen. It is off until you turn it on.
