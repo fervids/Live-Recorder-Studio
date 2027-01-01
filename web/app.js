@@ -729,13 +729,14 @@ async function openReleaseNotes(opts = {}) {
   state.modalReturnFocus = document.activeElement;
   modal.classList.add("open");
   modal.setAttribute("aria-hidden", "false");
-  $("#notesCloseBtn")?.focus();
+  $("#notesCloseBtn")?.focus({ preventScroll: true });
+  modal.querySelector(".notes-dialog").scrollTop = 0; // phones scroll the dialog as one page
 }
 
 // Presents what a big release brings, once after the update and again whenever
 // the notes are opened from Settings. For the next one, change content and key.
 const SHOWCASE_KEY = "tk.showcase_seen";
-const SHOWCASE_ID = "9.7";
+const SHOWCASE_ID = "9.8";
 
 function renderShowcase(mode) {
   const show = mode === "current" || (mode === "post" && lsGet(SHOWCASE_KEY) !== SHOWCASE_ID);
@@ -745,7 +746,9 @@ function renderShowcase(mode) {
 
 function openShowcaseSetup() {
   closeReleaseNotes();
-  go("accounts");
+  go("settings");
+  showSettingsSection("integrations");
+  $("#setPhoneAccess").closest(".setting-row").scrollIntoView({ block: "center" });
 }
 
 function openChatSettings() {

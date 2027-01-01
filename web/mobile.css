@@ -178,7 +178,8 @@ body.remote label.switch:has(#setPhoneAccess) { display: none; }
   /* Release notes scroll as one page, so the feature banner cannot squeeze the text. */
   .notes-dialog, .notes-dialog:has(.showcase:not([hidden])) { display: block; }
   .notes-dialog .notes-body { overflow: visible; max-height: none; }
-  .notes-dialog .sc-scene { display: none; }
+  .notes-dialog .sc-scene { zoom: .8; max-width: none; }
+  .notes-dialog, .notes-dialog:has(.showcase:not([hidden])) { padding-bottom: 0; }
   .notes-foot { flex-wrap: wrap; position: sticky; bottom: 0; background: var(--panel); }
 
   .player-dialog, .editor-dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; border: 0; border-radius: 0; display: flex; flex-direction: column; overflow-y: auto; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
