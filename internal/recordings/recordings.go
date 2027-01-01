@@ -56,6 +56,7 @@ type Entry struct {
 	Recording bool            `json:"recording,omitempty"`
 	Metadata  json.RawMessage `json:"metadata"`
 	Thumbnail string          `json:"thumbnail"`
+	HasChat   bool            `json:"has_chat,omitempty"` // saved chat that can be exported
 }
 
 // Library is the recordings library. OutputDir is a func so callers can
@@ -406,6 +407,9 @@ func (l *Library) listEntry(p string, seen map[string]struct{}) (Entry, bool) {
 	// and round-trips through any standard query parser.
 	if tst, err := os.Stat(ExistingCompanion(p, ".jpg")); err == nil && !tst.IsDir() {
 		entry.Thumbnail = "/api/recordings/thumb?path=" + url.QueryEscape(p)
+	}
+	if cst, err := os.Lstat(CompanionPath(p, ChatSuffix)); err == nil && cst.Mode().IsRegular() {
+		entry.HasChat = true
 	}
 	return entry, true
 }

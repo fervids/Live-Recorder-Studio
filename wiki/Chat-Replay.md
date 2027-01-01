@@ -23,6 +23,12 @@ Play the recording from **Recordings**. If chat was saved, it appears beside the
 
 Above the timeline, a graph shows how many people were watching. Click it to jump there, or click **Peak** for the busiest moment. **Top gifters** in the chat panel lists who sent the most coins. Recordings made before this was added have no graph.
 
+## Export it
+
+Once a recording has finished, open its ⋯ menu on **Recordings** and press **Export chat**. You get a CSV file that opens in Excel or Google Sheets, with one row per message or gift: the time in the video, the sender, the text, the gift, how many, and the coins. The item only appears on recordings with saved chat.
+
+Text that a spreadsheet would run as a formula starts with an apostrophe.
+
 ## Stay within your plan
 
 Euler Stream limits how much each key can use. Once your key is verified, the sidebar shows what you have used today, just above the coloured bars. Click it for details.
