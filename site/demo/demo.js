@@ -224,6 +224,7 @@
     "POST accounts/*/check-cookies": (q, b, name) => ({ cookie_status: "ok", account: need(name) }),
     "POST accounts/*/record": (q, b, name) => { const a = need(name); start(a); return { account: a }; },
     "POST accounts/*/stop": (q, b, name) => { const a = need(name); stop(a); return { ok: true, account: a }; },
+    "POST chat/watch": () => ({ ok: true }),
     "POST check-all": () => { accounts.forEach((a) => { a.last_checked = Math.floor(now()); }); emit({ type: "accounts", accounts }); return { ok: true }; },
     "GET preview/*": (q, b, name) => {
       if (!need(name).live) throw fail("Offline", 404);
