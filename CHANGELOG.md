@@ -1,10 +1,16 @@
 # Changelog
 
+## 9.7.2
+
+- **Keep live chat when switching creators.** The chat buffer of a live creator who is not being recorded was dropped as soon as another creator was selected.
+- **Show the live's like count from chat.** Read Euler Stream like events and show the running total beside the viewer count. Likes are not saved with recordings.
+
 ## 9.7.1
 
-- **Keep the watching count live from Euler while recording.**
-- **Show live chat while watching, with a coin total.**
-- **Move the viewer graph marker with the scrub bar.** It only moved on the video's own time events, so it trailed the bar while dragging.
+- **Live chat without recording.** Watching a creator with Chat on now shows their chat in Studio. It uses your Euler Stream plan while you watch, and watched chat isn't saved.
+- **Coins sent.** Live chat now totals the coins and gifts received since it connected.
+- **A live watching count.** With chat connected, the number of viewers updates as it changes.
+- **Smoother replay graph.** The viewer graph's marker now moves with the player bar while you drag.
 
 ## 9.7.0
 
