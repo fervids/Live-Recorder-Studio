@@ -1,5 +1,9 @@
 # Changelog
 
+## 9.8.1
+
+- **Show live chat on the preview and loosen phone screens.** Live chat sits over the video on a phone, so comments no longer need a scroll, and the video, chat and record button fit one screen. The add box opens from a + button, account and recording cards are rearranged, and the recording player keeps saved chat in view.
+
 ## 9.8.0
 
 - **Use the app from your phone.** Turn on **Settings → Integrations → Phone access**, scan the QR code, and the whole app opens on your phone, laid out for a small screen. It is off until you turn it on.
