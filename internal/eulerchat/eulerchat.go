@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -124,7 +125,7 @@ func get(ctx context.Context, apiKey, path string, out any) error {
 type Message struct {
 	At       float64 `json:"at,omitempty"`
 	T        float64 `json:"t"`
-	Type     string  `json:"type"` // "chat", "gift" or "viewers" (Count is how many were watching)
+	Type     string  `json:"type"` // "chat", "gift", "viewers" (Count is how many were watching) or "likes" (Count is the live's total)
 	User     string  `json:"user"`
 	Avatar   string  `json:"avatar,omitempty"` // TikTok picture link; it expires
 	Text     string  `json:"text,omitempty"`
@@ -255,7 +256,9 @@ func readFrame(conn *websocket.Conn) (data []byte, code int, err error) {
 }
 
 func (c *Capture) write(messages []Message) {
-	if c.spool == "" {
+	// Likes are a running total for the screen, not part of the chat.
+	messages = slices.DeleteFunc(slices.Clone(messages), func(m Message) bool { return m.Type == "likes" })
+	if c.spool == "" || len(messages) == 0 {
 		return // shown on screen only
 	}
 	c.mu.Lock()
@@ -397,6 +400,11 @@ func Parse(frame []byte) []Message {
 			m.Gift = text(gift, "giftName", "name")
 			m.Count = max(1, number(e.Data, "repeatCount"))
 			m.Diamonds = number(gift, "diamondCount") * m.Count
+		case "WebcastLikeMessage":
+			m.Type = "likes"
+			if m.Count = number(e.Data, "total", "totalLikeCount"); m.Count <= 0 {
+				continue
+			}
 		case "WebcastRoomUserSeqMessage":
 			m.Type = "viewers"
 			if m.Count = number(e.Data, "viewerCount"); m.Count <= 0 {

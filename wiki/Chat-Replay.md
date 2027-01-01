@@ -17,7 +17,7 @@ Now record as usual, by hand or with auto-record.
 
 ## Watch it
 
-When a creator with **Chat** on is live, new messages appear in **Live chat** on the **Studio** page while you watch or record them, with a total of the coins gifted since chat connected. Watching without recording saves nothing, but it does use your Euler Stream quota.
+When a creator with **Chat** on is live, new messages appear in **Live chat** on the **Studio** page while you watch or record them, with a total of the coins gifted since chat connected. The live's like count appears beside **watching** in the preview; likes are not saved with recordings. Watching without recording saves nothing, but it does use your Euler Stream quota.
 
 Play the recording from **Recordings**. If chat was saved, it appears beside the video and follows along when you skip forwards or back. There is no panel if nothing was saved.
 
