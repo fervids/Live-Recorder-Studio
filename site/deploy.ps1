@@ -38,9 +38,9 @@ Copy-Item "$PSScriptRoot\demo\clips" "$demo\clips" -Recurse
 Copy-Item "$PSScriptRoot\demo\demo.js", "$PSScriptRoot\demo\phone.html", "$root\web\glass.js", "$root\web\favicon.svg", "$root\web\banner.png" $demo
 $utf8 = New-Object Text.UTF8Encoding $false
 $version = (Get-Content "$root\mygo.json" -Raw | ConvertFrom-Json).version
-foreach ($name in "app.js", "styles.css", "glass.css", "mica.css", "index.html") {
+foreach ($name in "app.js", "styles.css", "glass.css", "mica.css", "mobile.css", "mobile.js", "index.html") {
     $text = [IO.File]::ReadAllText("$root\web\$name")
-    $text = [regex]::Replace($text, '(["''(])/(favicon\.svg|banner\.png|styles\.css|glass\.css|mica\.css|glass\.js|app\.js)', '$1/demo/$2')
+    $text = [regex]::Replace($text, '(["''(])/(favicon\.svg|banner\.png|styles\.css|glass\.css|mica\.css|mobile\.css|mobile\.js|glass\.js|app\.js)', '$1/demo/$2')
     if ($name -eq "index.html") {
         $banner = [IO.File]::ReadAllText("$PSScriptRoot\demo\banner.html")
         $text = [regex]::Replace($text, '<script src="/vendor/[^"]+"></script>\s*', '')

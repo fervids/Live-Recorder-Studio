@@ -1,28 +1,33 @@
 package server
 
-// Phone access: an opt-in second listener for the local network. It is a
-// separate handler with its own few routes, never the desktop API, which stays
-// on loopback. It is plain HTTP, so it is meant for a trusted home network.
+// Phone access: an opt-in second listener for the local network. A paired
+// phone gets the same interface as the desktop, but only through this gate: it
+// checks where the request came from, allows listed routes only, hides saved
+// secrets and hands the rest to the desktop handlers. It is plain HTTP, so it
+// is meant for a trusted home network.
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"rsc.io/qr"
-
-	"github.com/fervids/Live-Recorder-Studio/internal/state"
 )
 
 const (
@@ -32,7 +37,13 @@ const (
 	phoneTokenFile = "phone.token"
 	phoneCookie    = "lrs_phone"
 	phonePairTries = 5
+	// hiddenValue stands in for a saved secret in anything sent to a phone.
+	hiddenValue = "••••••••"
 )
+
+// secretSettings would cross the network unencrypted, so a phone can replace
+// or clear them but never read them.
+var secretSettings = []string{"proxy", "webhook_url", "euler_api_key"}
 
 type phoneAccess struct {
 	srv   *http.Server
@@ -96,10 +107,10 @@ func (s *Server) startPhoneLocked() error {
 		_ = ln.Close()
 		return errors.New("could not save the pairing file")
 	}
+	// No read or write timeout: live events and previews stay open.
 	srv := &http.Server{
 		Handler:           http.HandlerFunc(s.phoneHandler),
 		ReadHeaderTimeout: 12 * time.Second,
-		ReadTimeout:       30 * time.Second,
 	}
 	s.phone = &phoneAccess{
 		srv: srv, addr: ln.Addr().(*net.TCPAddr), token: token,
@@ -202,6 +213,113 @@ func (s *Server) phoneSetHandler(w http.ResponseWriter, r *http.Request, ctx *re
 }
 
 // ---------------------------------------------------------------------------
+// What a phone may reach
+// ---------------------------------------------------------------------------
+
+// phoneRoutes is an allowlist: a route added to the desktop API stays closed to
+// phones until it is listed. Left out on purpose: reading cookie values, the
+// folder picker, raising the desktop window and phone access itself.
+var phoneRoutes = func() map[string]bool {
+	out := map[string]bool{"PUT /api/settings": true}
+	for _, path := range []string{
+		"/", "/index.html", "/favicon.svg", "/banner.png", "/app.js", "/styles.css",
+		"/glass.js", "/glass.css", "/mica.css", "/mobile.js", "/mobile.css",
+		"/api/bootstrap", "/api/accounts", "/api/settings", "/api/events", "/api/logs", "/api/health",
+		"/api/update/status", "/api/update/notes",
+		"/api/recordings", "/api/recordings/file", "/api/recordings/thumb", "/api/recordings/filmstrip",
+		"/api/recordings/chat", "/api/recordings/metadata", "/api/recordings/scrub-proxy",
+		"/api/recordings/export", "/api/stats", "/api/stats/export", "/api/request-stats",
+		"/api/heavy-job", "/api/video/job", "/api/telemetry/status", "/api/feedback/replies",
+		"/api/ui/heartbeat", "/api/euler-usage",
+		"/api/cookie-gate", "/api/cookie-profiles", "/api/cookie-import/status",
+	} {
+		out["GET "+path] = true
+	}
+	for _, path := range []string{
+		"/api/accounts", "/api/accounts/quick-add", "/api/accounts/quick-add-cancel",
+		"/api/accounts/reorder", "/api/accounts/bulk-delete", "/api/accounts/bulk-auto-record",
+		"/api/check-all", "/api/stop-all", "/api/retry", "/api/chat/watch",
+		"/api/update/check", "/api/update/stage", "/api/update/install",
+		"/api/euler-key", "/api/feedback", "/api/backup", "/api/logs/clear",
+		"/api/request-stats/reset", "/api/ui/heartbeat", "/api/maintenance/retention",
+		"/api/cookie-gate/ack", "/api/cookie-profiles",
+		"/api/cookie-import/start", "/api/cookie-import/finish", "/api/cookie-import/cancel",
+		"/api/recordings/scrub-proxy", "/api/recordings/delete", "/api/recordings/optimize",
+		"/api/recordings/optimize-all", "/api/recordings/repair", "/api/recordings/reveal",
+		"/api/recordings/play", "/api/video/trim", "/api/open-folder",
+	} {
+		out["POST "+path] = true
+	}
+	return out
+}()
+
+// phonePatterns are the routes that carry a name or number.
+var phonePatterns = regexp.MustCompile(`^(GET /(vendor|stream|hls)/.+` +
+	`|GET /api/preview/[^/]+` +
+	`|(PATCH|DELETE) /api/accounts/[^/]+` +
+	`|POST /api/accounts/[^/]+/(check|check-cookies|record|stop)` +
+	`|(PATCH|DELETE) /api/cookie-profiles/[0-9]+)$`)
+
+func phoneRouteAllowed(method, path string) bool {
+	if method == http.MethodHead {
+		method = http.MethodGet
+	}
+	route := method + " " + path
+	return phoneRoutes[route] || phonePatterns.MatchString(route)
+}
+
+type remoteKey struct{}
+
+// isRemote reports whether a request came from a phone through phoneHandler.
+func isRemote(r *http.Request) bool {
+	v, _ := r.Context().Value(remoteKey{}).(bool)
+	return v
+}
+
+// visibleSettings hides saved secrets from a phone.
+func visibleSettings(r *http.Request, settings map[string]any) map[string]any {
+	if !isRemote(r) {
+		return settings
+	}
+	out := maps.Clone(settings)
+	for _, k := range secretSettings {
+		if v, _ := out[k].(string); v != "" {
+			out[k] = hiddenValue
+		}
+	}
+	return out
+}
+
+// phoneSettings drops from a phone's save what it may not change: the program
+// the PC runs, the telemetry address, and secrets it only saw as hidden.
+func phoneSettings(body []byte, current map[string]any) ([]byte, *requestError) {
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(body, &raw) != nil {
+		return body, nil // the desktop handler reports malformed bodies
+	}
+	delete(raw, "ffmpeg_path")
+	delete(raw, "telemetry_endpoint")
+	for _, k := range secretSettings {
+		if v, ok := rawString(raw[k]); ok && v == hiddenValue {
+			delete(raw, k)
+		}
+	}
+	// Opening a network path sends the PC's Windows login to that server.
+	if dir, ok := rawString(raw["output_dir"]); ok &&
+		strings.HasPrefix(strings.ReplaceAll(strings.TrimSpace(dir), "/", `\`), `\\`) {
+		if dir != current["output_dir"] {
+			return nil, errf(400, "Set a network output folder on your PC.")
+		}
+		delete(raw, "output_dir")
+	}
+	out, err := json.Marshal(raw)
+	if err != nil {
+		return nil, errf(400, "Malformed JSON body")
+	}
+	return out, nil
+}
+
+// ---------------------------------------------------------------------------
 // Phone listener
 // ---------------------------------------------------------------------------
 
@@ -238,79 +356,63 @@ func (s *Server) phonePaired(r *http.Request) bool {
 
 func (s *Server) phoneHandler(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
 	if !s.phoneRequestAllowed(r) {
 		s.writeError(w, r, "Forbidden", 403)
 		return
 	}
-	var data map[string]any
-	if r.Method == http.MethodPost {
-		ctype, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
-		if !strings.EqualFold(strings.TrimSpace(ctype), "application/json") {
-			s.writeError(w, r, "Unsupported Media Type", 415)
+	if r.Method == http.MethodPost && r.URL.Path == "/pair" {
+		s.phonePair(w, r)
+		return
+	}
+	if !s.phonePaired(r) {
+		if r.Method == http.MethodGet && r.URL.Path == "/" {
+			s.serveStatic(w, r, "phone.html")
 			return
 		}
+		s.writeError(w, r, "Pair this phone with the code shown on your PC.", 401)
+		return
+	}
+	if !phoneRouteAllowed(r.Method, r.URL.Path) {
+		s.writeError(w, r, "Do this on your PC.", 404)
+		return
+	}
+	// The checks above stand in for the desktop's loopback Host and Origin.
+	local := r.Clone(context.WithValue(r.Context(), remoteKey{}, true))
+	local.Host = net.JoinHostPort("127.0.0.1", strconv.Itoa(s.expectedPort(r)))
+	local.Header.Del("Origin")
+	if r.Method == http.MethodPut && r.URL.Path == "/api/settings" {
 		body, rerr := readBodyBytes(r)
 		if rerr == nil {
-			data, rerr = (&reqCtx{body: body}).bodyObject()
+			body, rerr = phoneSettings(body, s.State.SettingsSnapshot())
 		}
 		if rerr != nil {
 			s.fail(w, r, rerr)
 			return
 		}
+		local.Body = io.NopCloser(strings.NewReader(string(body)))
+		local.ContentLength = int64(len(body))
 	}
-	route := r.Method + " " + r.URL.Path
-	switch route {
-	case "GET /":
-		s.serveStatic(w, r, "phone.html")
-	case "POST /pair":
-		s.phonePair(w, r, data)
-	case "GET /api/creators", "POST /api/record", "POST /api/stop":
-		if !s.phonePaired(r) {
-			s.writeError(w, r, "Pair this phone with the code shown on your PC.", 401)
-			return
-		}
-		if route == "GET /api/creators" {
-			creators := []map[string]any{}
-			for _, acc := range s.State.AccountsPublic(false) {
-				creators = append(creators, phoneCreator(acc))
-			}
-			s.writeJSON(w, r, 200, map[string]any{"creators": creators})
-			return
-		}
-		raw, _ := data["username"].(string)
-		name := state.SanitizeUsername(raw)
-		if name == "" || s.State.PublicAccount(name) == nil {
-			s.writeError(w, r, "Creator not found", 404)
-			return
-		}
-		if route == "POST /api/stop" {
-			s.State.StopRecording(name)
-			s.writeJSON(w, r, 200, map[string]any{"ok": true})
-			return
-		}
-		s.State.StartRecording(name, false)
-		// A new job sets its status from its own goroutine, so ask whether one
-		// is running rather than reading the account's "recording" flag.
-		started := slices.Contains(s.State.ActiveRecordingNames(), strings.ToLower(name))
-		s.writeJSON(w, r, 200, map[string]any{"started": started})
-	default:
-		s.writeError(w, r, "Not found", 404)
-	}
+	s.serveHTTP(w, local)
 }
 
-// phoneCreator is all a phone learns about an account.
-func phoneCreator(acc map[string]any) map[string]any {
-	out := map[string]any{}
-	for _, k := range []string{"username", "nickname", "live", "recording", "job_status", "elapsed"} {
-		out[k] = acc[k]
+func (s *Server) phonePair(w http.ResponseWriter, r *http.Request) {
+	ctype, _, _ := strings.Cut(r.Header.Get("Content-Type"), ";")
+	if !strings.EqualFold(strings.TrimSpace(ctype), "application/json") {
+		s.writeError(w, r, "Unsupported Media Type", 415)
+		return
 	}
-	return out
-}
-
-func (s *Server) phonePair(w http.ResponseWriter, r *http.Request, data map[string]any) {
+	body, rerr := readBodyBytes(r)
+	var data map[string]any
+	if rerr == nil {
+		data, rerr = (&reqCtx{body: body}).bodyObject()
+	}
+	if rerr != nil {
+		s.fail(w, r, rerr)
+		return
+	}
 	code, _ := data["code"].(string)
 	s.phoneMu.Lock()
 	p := s.phone

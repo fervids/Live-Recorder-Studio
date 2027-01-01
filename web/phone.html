@@ -4,160 +4,63 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#070a0e">
-<title>Live Recorder</title>
+<title>Pair with Live Recorder</title>
 <style>
-  :root { color-scheme: dark; --bg: #070a0e; --panel: #141b23; --border: #2a3644; --text: #f2f6fa; --muted: #94a3b2; --accent: #58d6e8; --live: #ff7f8c; }
+  :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 16px max(16px, env(safe-area-inset-right)) 96px max(16px, env(safe-area-inset-left)); background: var(--bg); color: var(--text); font: 16px/1.4 system-ui, sans-serif; }
-  main { max-width: 520px; margin: 0 auto; }
-  h1 { font-size: 20px; margin: 4px 0 16px; }
-  ul { list-style: none; margin: 0; padding: 0; }
-  li { display: flex; align-items: center; gap: 12px; padding: 12px; margin-bottom: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; }
-  .who { flex: 1; min-width: 0; }
-  .who b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .who span { color: var(--muted); font-size: 14px; }
-  .live .who span { color: var(--live); font-weight: 600; }
-  button, input { font: inherit; border-radius: 10px; min-height: 44px; }
-  button { padding: 0 18px; border: 1px solid var(--border); background: transparent; color: var(--text); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #041418; font-weight: 600; }
-  button.stop { border-color: var(--live); color: var(--live); }
-  button:disabled { opacity: .5; }
-  input { width: 100%; padding: 0 12px; margin: 8px 0 12px; background: var(--panel); border: 1px solid var(--border); color: var(--text); letter-spacing: .3em; text-align: center; }
-  [role="status"] { color: var(--muted); }
-  /* With a list on screen a message must not push the buttons under a finger. */
-  body:has(#creators li) #message { position: fixed; left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: 520px; margin: 0 auto; padding: 12px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; color: var(--text); }
-  [hidden] { display: none !important; }
+  body { margin: 0; padding: 24px 20px; background: #070a0e; color: #f2f6fa; font: 16px/1.45 system-ui, sans-serif; }
+  main { max-width: 360px; margin: 10vh auto 0; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  input, button { font: inherit; width: 100%; min-height: 48px; border-radius: 10px; }
+  input { margin: 10px 0 12px; background: #141b23; border: 1px solid #2a3644; color: inherit; text-align: center; letter-spacing: .3em; }
+  button { border: 0; background: #58d6e8; color: #041418; font-weight: 600; }
+  [role="status"] { color: #94a3b2; }
+  [hidden] { display: none; }
 </style>
 </head>
 <body>
 <main>
-  <h1>Live Recorder</h1>
+  <h1>Live Recorder Studio</h1>
   <p id="message" role="status">Connecting…</p>
   <form id="pair" hidden>
     <label for="code">Enter the code shown on your PC, under Settings → Integrations → Phone access.</label>
     <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-    <button class="primary" type="submit">Pair this phone</button>
+    <button type="submit">Pair this phone</button>
   </form>
-  <ul id="creators"></ul>
 </main>
 <script>
 const $ = (id) => document.getElementById(id);
-const rows = new Map();
-const busy = new Set();
-let notice = ""; // stays up across refreshes for a while
+const paired = () => fetch("/api/ui/heartbeat", { cache: "no-store" }).then((r) => r.ok);
 
-async function call(path, body) {
-  const res = await fetch(path, body
-    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : { cache: "no-store" });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong."), { status: res.status });
-  return data;
+function ask(text) {
+  $("message").textContent = text;
+  $("pair").hidden = false;
 }
 
-function say(text) {
-  if ($("message").textContent !== text) $("message").textContent = text;
-  $("message").hidden = !text;
-}
-
-function fail(err) {
-  if (err.status === 401) {
-    $("pair").hidden = false;
-    $("creators").hidden = true;
-  }
-  say(err.status ? err.message : "Can't reach your PC. Check that the app is running and you're on the same Wi-Fi.");
-}
-
-const clock = (s) => {
-  const t = Math.floor(s || 0);
-  const mm = String(Math.floor(t / 60) % 60).padStart(2, "0");
-  return (t >= 3600 ? Math.floor(t / 3600) + ":" : "") + mm + ":" + String(t % 60).padStart(2, "0");
-};
-
-// Rows are updated in place so a refresh never moves focus or eats a tap.
-function row(c) {
-  let r = rows.get(c.username);
-  if (!r) {
-    const li = document.createElement("li");
-    li.innerHTML = '<div class="who"><b></b><span></span></div><button type="button"></button>';
-    r = { li, name: li.querySelector("b"), state: li.querySelector("span"), button: li.querySelector("button") };
-    r.button.addEventListener("click", () => toggle(r));
-    rows.set(c.username, r);
-  }
-  r.creator = c;
-  const working = c.job_status === "stopping" || c.job_status === "converting";
-  r.name.textContent = "@" + c.username;
-  r.state.textContent = c.recording ? "Recording " + clock(c.elapsed)
-    : working ? "Saving…" : c.live ? "Live" : "Offline";
-  r.li.className = c.live || c.recording ? "live" : "";
-  r.button.textContent = c.recording ? "Stop" : "Record";
-  r.button.className = c.recording ? "stop" : c.live ? "primary" : "";
-  r.button.setAttribute("aria-label", r.button.textContent + " @" + c.username);
-  r.button.disabled = working || busy.has(c.username);
-  return r;
-}
-
-async function toggle(r) {
-  const { username, recording } = r.creator;
-  busy.add(username);
-  r.button.disabled = true;
+async function start(code) {
   try {
-    const { started } = await call(recording ? "/api/stop" : "/api/record", { username });
-    busy.delete(username);
-    await refresh();
-    if (!recording && !started) {
-      notice = "Couldn't start @" + username + ". Check Activity on your PC.";
-      say(notice);
-      setTimeout(() => { notice = ""; }, 10000);
+    if (code) {
+      const res = await fetch("/pair", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+      // An already paired phone carries on even if the code is stale.
+      if (!res.ok && !(await paired())) return ask((await res.json()).error);
+    } else if (!(await paired())) {
+      return ask("");
     }
-  } catch (err) {
-    busy.delete(username);
-    r.button.disabled = false;
-    fail(err);
-  }
-}
-
-async function refresh() {
-  try {
-    const { creators } = await call("/api/creators");
-    const rank = (c) => (c.recording ? 0 : c.live ? 1 : 2);
-    creators.sort((a, b) => rank(a) - rank(b));
-    $("pair").hidden = true;
-    $("creators").hidden = false;
-    const list = $("creators");
-    creators.forEach((c, i) => {
-      const li = row(c).li;
-      if (list.children[i] !== li) list.insertBefore(li, list.children[i] || null);
-    });
-    while (list.children.length > creators.length) list.lastElementChild.remove();
-    say(creators.length ? notice : "No creators yet. Add them in the app on your PC.");
-  } catch (err) {
-    fail(err);
-  }
-}
-
-async function pair(code) {
-  try {
-    await call("/pair", { code });
-    await refresh();
-  } catch (err) {
-    await refresh(); // an already paired phone carries on
-    if (!$("pair").hidden) say(err.message);
+    location.replace("/");
+  } catch (_) {
+    ask("Can't reach your PC. Check that the app is running and you're on the same Wi-Fi.");
   }
 }
 
 $("pair").addEventListener("submit", (e) => {
   e.preventDefault();
-  pair($("code").value.trim());
+  start($("code").value.trim());
 });
 
 // A scanned QR code carries the pairing code after "#"; drop it from the bar.
 const scanned = location.hash.slice(1);
-if (scanned) history.replaceState(null, "", location.pathname);
-(scanned ? pair(scanned) : refresh()).then(() => {
-  setInterval(() => { if (!document.hidden && $("pair").hidden) refresh(); }, 4000);
-});
-document.addEventListener("visibilitychange", () => { if (!document.hidden && $("pair").hidden) refresh(); });
+if (scanned) history.replaceState(null, "", "/");
+start(scanned);
 </script>
 </body>
 </html>

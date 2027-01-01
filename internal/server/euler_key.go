@@ -36,7 +36,7 @@ func (s *Server) eulerKeyHandler(w http.ResponseWriter, r *http.Request, ctx *re
 			return
 		}
 	}
-	s.writeJSON(w, r, 200, map[string]any{"settings": s.State.ApplySettings(map[string]any{"euler_api_key": key})})
+	s.writeJSON(w, r, 200, map[string]any{"settings": visibleSettings(r, s.State.ApplySettings(map[string]any{"euler_api_key": key}))})
 }
 
 // eulerUsageHandler reports what is left of the saved key's plan.

@@ -2,10 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
 <title>TikTok Live Recorder — Studio</title>
 <link rel="icon" href="/favicon.svg" />
 <link rel="stylesheet" href="/styles.css" />
+<link rel="stylesheet" href="/mobile.css" />
 </head>
 <body data-page="studio">
 <!-- Every icon, drawn once on a 24 grid. In app.js, use icon().
@@ -618,7 +619,7 @@
                   <input class="input" id="setFilename" placeholder="{creator} - {date} {time}" maxlength="120" spellcheck="false" />
                 </div>
                 <div class="setting-row setting-row-stack">
-                  <div class="setting-copy"><label for="setFfmpeg">ffmpeg path</label><span>A name on PATH (ffmpeg / ffmpeg.exe) or a binary inside the app folder. Used for conversion, repair, optimize and bitrate changes.</span></div>
+                  <div class="setting-copy"><label for="setFfmpeg">ffmpeg path</label><span>A name on PATH (ffmpeg / ffmpeg.exe) or a binary inside the app folder. Used for conversion, repair, optimize and bitrate changes.</span><span class="remote-note">Change this on your PC.</span></div>
                   <input class="input" id="setFfmpeg" placeholder="ffmpeg" spellcheck="false" />
                 </div>
                 <div class="setting-row">
@@ -759,7 +760,7 @@
                   <div class="euler-usage" id="eulerUsage" hidden></div>
                 </div>
                 <div class="setting-row">
-                  <div class="setting-copy"><label for="setPhoneAccess">Phone access</label><span>See who is live and start or stop recording from a phone on your network. The connection is not encrypted, so use it only on a network you trust. Turning this off signs every phone out.</span></div>
+                  <div class="setting-copy"><label for="setPhoneAccess">Phone access</label><span>Use this app from a phone on your network: watch, record and manage as you do here. The connection is not encrypted, so use it only on a network you trust. Turning this off signs every phone out.</span><span class="remote-note">You are connected from a phone. Change this on the PC.</span></div>
                   <label class="switch"><input type="checkbox" id="setPhoneAccess" /><i></i></label>
                   <div class="phone-pair" id="phonePair" hidden>
                     <img id="phoneQr" width="168" height="168" alt="QR code that opens Live Recorder on your phone" />
@@ -1504,5 +1505,6 @@
 <script src="/vendor/hls.js"></script>
 <script src="/glass.js"></script>
 <script src="/app.js"></script>
+<script src="/mobile.js"></script>
 </body>
 </html>

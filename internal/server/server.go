@@ -387,7 +387,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			s.scrubProxyGetHandler(w, r)
 			return
 		}
-		if isPreviewRoute(r.URL.Path) && !s.previewPoolActive() {
+		if isPreviewRoute(r.URL.Path) && (!s.previewPoolActive() || isRemote(r)) {
 			s.dispatchPreview(w, r)
 			return
 		}
@@ -434,6 +434,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 var staticAllowlist = map[string]bool{
 	"/app.js": true, "/styles.css": true, "/favicon.svg": true, "/banner.png": true,
 	"/glass.css": true, "/glass.js": true, "/mica.css": true,
+	"/mobile.css": true, "/mobile.js": true,
 }
 
 func (s *Server) serveStatic(w http.ResponseWriter, r *http.Request, rel string) {
@@ -530,7 +531,11 @@ func (s *Server) writeRecordingUpdateBlock(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s *Server) bootstrap() map[string]any {
+func (s *Server) bootstrap(r *http.Request) map[string]any {
+	var whatsNew map[string]any
+	if !isRemote(r) { // shown once, on the PC
+		whatsNew = s.takeWhatsNew()
+	}
 	logs := s.State.Logs()
 	if len(logs) > 150 {
 		logs = logs[len(logs)-150:]
@@ -551,11 +556,12 @@ func (s *Server) bootstrap() map[string]any {
 	return map[string]any{
 		"version":       state.Version,
 		"update":        s.updateStatus(),
-		"whats_new":     s.takeWhatsNew(),
+		"whats_new":     whatsNew,
 		"test_build":    s.TestBuild,
-		"native_mica":   s.NativeMica,
+		"native_mica":   s.NativeMica && !isRemote(r),
+		"remote":        isRemote(r),
 		"accounts":      s.State.AccountsPublic(true),
-		"settings":      s.State.SettingsSnapshot(),
+		"settings":      visibleSettings(r, s.State.SettingsSnapshot()),
 		"stats":         s.State.StatsPublic(),
 		"recordings":    firstRecordings,
 		"storage_bytes": storageBytes,
@@ -584,11 +590,11 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/vendor/") || staticAllowlist[p]:
 		s.serveStatic(w, r, strings.TrimPrefix(p, "/"))
 	case p == "/api/bootstrap":
-		s.writeJSON(w, r, 200, s.bootstrap())
+		s.writeJSON(w, r, 200, s.bootstrap(r))
 	case p == "/api/accounts":
 		s.writeJSON(w, r, 200, map[string]any{"accounts": s.State.AccountsPublic(true)})
 	case p == "/api/settings":
-		s.writeJSON(w, r, 200, map[string]any{"settings": s.State.SettingsSnapshot()})
+		s.writeJSON(w, r, 200, map[string]any{"settings": visibleSettings(r, s.State.SettingsSnapshot())})
 	case p == "/api/phone":
 		s.writeJSON(w, r, 200, s.phoneStatus())
 	case p == "/api/update/status":
@@ -679,7 +685,7 @@ func (s *Server) doGet(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(p, "/stream/"), strings.HasPrefix(p, "/hls/"):
 		// Once auxiliary preview origins exist, the main origin serves no
 		// media: clients must use the absolute URL from /api/preview.
-		if s.previewPoolActive() {
+		if s.previewPoolActive() && !isRemote(r) {
 			s.writeError(w, r, "Not found", 404)
 			return
 		}

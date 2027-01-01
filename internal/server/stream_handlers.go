@@ -184,7 +184,9 @@ func (s *Server) previewHandler(w http.ResponseWriter, r *http.Request, name str
 		mode = "flv"
 		localURL = fmt.Sprintf("/stream/%s?q=%d", quoted, idx)
 	}
-	localURL = s.previewStreamURL(localURL)
+	if !isRemote(r) { // a phone cannot reach the PC's loopback preview ports
+		localURL = s.previewStreamURL(localURL)
+	}
 	qualities := make([]map[string]any, len(streams))
 	for i, st := range streams {
 		qualities[i] = map[string]any{"label": st.Label, "format": st.Format}

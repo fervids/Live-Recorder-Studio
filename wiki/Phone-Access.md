@@ -1,6 +1,6 @@
 # Phone access
 
-See who is live and start or stop recording from a phone on the same network as your PC. It is off until you turn it on.
+Use Live Recorder Studio from a phone on the same network as your PC. It is the desktop app laid out for a small screen. It is off until you turn it on.
 
 ## Set it up
 
@@ -11,9 +11,19 @@ See who is live and start or stop recording from a phone on the same network as 
 
 Without a camera, type the address shown under the switch into your phone's browser and enter the 6-digit code.
 
-## What the phone can do
+## What you can do from the phone
 
-List your tracked creators with their live status, and start or stop a recording. Adding creators, settings, cookies, keys and recorded files stay on the PC.
+Everything in the app: watch live previews and chat, start and stop recording, manage creators, play, trim, download and delete recordings, manage cookie profiles, read stats and activity, change settings and install updates. A bar at the bottom switches between sections; **More** opens the rest.
+
+These stay on the PC:
+
+- The FFmpeg path, network (`\\server`) output folders and the folder picker.
+- Saved cookie values, and the saved Euler key, proxy and webhook address. The phone shows them as dots and can replace or remove them.
+- The Phone access switch and pairing code.
+- Logging in for the cookie helper: its window opens on the PC.
+- Browser pop-up notifications. PC and webhook notifications still work.
+
+Multiview on a phone plays up to four feeds at once. Live preview on an iPhone needs iOS 17.1 or newer.
 
 The PC has to be on and awake, with the app running (the tray is enough).
 
@@ -22,7 +32,7 @@ The PC has to be on and awake, with the app running (the tray is enough).
 - Only local network addresses are answered. The desktop interface still listens on `127.0.0.1` only.
 - Five wrong codes lock pairing until you turn the switch off and on.
 - Turning **Phone access** off closes the port and signs every phone out.
-- The connection is **not encrypted**. Anyone who can intercept traffic on your network could copy a phone's sign-in and start or stop recordings. Turn it on only on a network you trust.
+- The connection is **not encrypted**. Anyone who can intercept traffic on your network could copy a phone's sign-in and do what the phone can, including deleting recordings and installing updates. Turn it on only on a network you trust.
 
 ## If the phone can't connect
 

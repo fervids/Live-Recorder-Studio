@@ -671,5 +671,5 @@ func (s *Server) doPut(w http.ResponseWriter, r *http.Request, ctx *reqCtx) {
 	if s.OnSettingsSaved != nil {
 		s.OnSettingsSaved(settings)
 	}
-	s.writeJSON(w, r, 200, map[string]any{"settings": settings})
+	s.writeJSON(w, r, 200, map[string]any{"settings": visibleSettings(r, settings)})
 }
